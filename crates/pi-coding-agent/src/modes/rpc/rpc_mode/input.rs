@@ -325,7 +325,7 @@ async fn dispatch_worker_or_session_command(
 ) -> Result<Option<JsValue>, CallbackError> {
     match tag {
         "compact_before_stop" => {
-            session.compact_before_stop().await?;
+            session.compact_before_stop(command["wakeAtMs"].as_f64()).await?;
             command_response(command, true, None).map(Some)
         }
         "get_loop_active" => {

@@ -156,7 +156,7 @@ async fn question_wait_prepares_one_compaction_only_when_blocking() {
             .unwrap();
 
         if should_generate {
-            fixture.session.compact_before_stop().await.unwrap();
+            fixture.session.compact_before_stop(None).await.unwrap();
         }
         assert_saved_question(&fixture, blocking, should_generate);
         if !blocking {

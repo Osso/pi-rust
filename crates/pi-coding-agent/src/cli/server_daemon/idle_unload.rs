@@ -441,7 +441,8 @@ async fn stop_if_idle(
     // Never hold the daemon-wide activity lock while waiting on a worker RPC.
     check_worker_loop(worker).await?;
     still_idle(worker, path, id, db, mode)?;
-    crate::cli::server_command_handlers::compact_before_stop(worker).await;
+    let wake_at_ms = scheduled_wake(db, id, path)?;
+    crate::cli::server_command_handlers::compact_before_stop(worker, wake_at_ms).await;
     let _activity = lock_session_activity().await;
     if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
         return Err("stale_runtime".to_owned());
@@ -462,6 +463,14 @@ async fn stop_if_idle(
     Ok(())
 }
 
+fn scheduled_wake(db: &JsString, id: &JsString, path: &JsString) -> Result<Option<i64>, String> {
+    let pending = crate::core::session_control_db::list_scheduled_resumes(db).map_err(|error| error.to_string())?;
+    Ok(pending
+        .into_iter()
+        .find(|row| &row.session_id == id && &row.session_path == path)
+        .map(|row| row.due_ms))
+}
+
 /// Re-read the same blockers under the activity lock before stopping a worker.
 fn still_idle(
     worker: &SharedWorker,
@@ -477,12 +486,7 @@ fn still_idle(
             Unload::Automatic { keep_open }
         }
         Unload::Scheduled => {
-            let pending =
-                crate::core::session_control_db::list_scheduled_resumes(db).map_err(|error| error.to_string())?;
-            if !pending
-                .iter()
-                .any(|row| &row.session_id == id && &row.session_path == path)
-            {
+            if scheduled_wake(db, id, path)?.is_none() {
                 return Err("schedule cancelled".into());
             }
             mode

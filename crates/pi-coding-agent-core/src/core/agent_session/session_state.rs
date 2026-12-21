@@ -43,6 +43,7 @@ pub(super) struct ThinkingTimeoutDispatch {
 pub(super) struct IdleCompactionTarget {
     pub(super) identity: pi_agent_core::agent::AgentMessageIdentity,
     pub(super) due_at: f64,
+    pub(super) expires_at: f64,
 }
 #[derive(Default)]
 pub(super) struct SharedChannelDrainState {

@@ -259,6 +259,7 @@ struct Inner {
     pending_settlements: tokio::sync::watch::Sender<usize>,
     thinking_phase_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     idle_compaction_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    idle_compaction_running: AtomicBool,
     thinking_phase_timeout_error: Mutex<Option<AgentSessionError>>,
     disable_runtime_coordination_inbound: AtomicBool,
     keep_runtime_liveness: bool,

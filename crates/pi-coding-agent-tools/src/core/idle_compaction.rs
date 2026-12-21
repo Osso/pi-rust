@@ -25,7 +25,11 @@ pub fn warm_idle_compaction_due_at(message: &AssistantMessage, now_ms: f64) -> O
 }
 
 pub fn cache_is_warm(message: &AssistantMessage, now_ms: f64) -> bool {
-    now_ms < message.timestamp + cache_lifetime_ms(message)
+    now_ms < cache_expires_at(message)
+}
+
+pub fn cache_expires_at(message: &AssistantMessage) -> f64 {
+    message.timestamp + cache_lifetime_ms(message)
 }
 
 fn cache_lifetime_ms(message: &AssistantMessage) -> f64 {

@@ -422,8 +422,11 @@ async fn stop_unloaded(context: &CommandContext<'_>, id: &JsString) -> Result<()
     Ok(())
 }
 
-pub(super) async fn compact_before_stop(worker: &SharedWorker) {
-    let command = rpc_command_frame("compact_before_stop");
+pub(super) async fn compact_before_stop(worker: &SharedWorker, wake_at_ms: Option<i64>) {
+    let mut command = rpc_command_frame("compact_before_stop");
+    if let Some(wake_at_ms) = wake_at_ms {
+        command.insert("wakeAtMs".into(), pi_js_compat::js_json!(wake_at_ms));
+    }
     match crate::cli::server_worker::rpc_command_until_exit(worker, command).await {
         Ok(reply) if reply["success"].as_bool() == Some(true) => {}
         Ok(reply) => eprintln!("pi server: pre-stop compaction failed: {:?}", reply["error"]),
@@ -449,7 +452,7 @@ async fn handle_stop_session(context: &CommandContext<'_>) -> Result<(), JsStrin
     let stop_path = worker.lock().expect("worker state lock").session_path.clone();
     let running = find_session_summary(context.state, &session_id)?;
     if !worker.lock().expect("worker state lock").turn.busy {
-        compact_before_stop(&worker).await;
+        compact_before_stop(&worker, None).await;
     }
     end_worker(&worker, context.state).await?;
     let db = control_db_path().map_err(|error| error.message().clone())?;

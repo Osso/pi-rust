@@ -152,6 +152,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         pending_settlements: tokio::sync::watch::Sender::new(0),
         thinking_phase_timer: Mutex::new(None),
         idle_compaction_timer: Mutex::new(None),
+        idle_compaction_running: AtomicBool::new(false),
         thinking_phase_timeout_error: Mutex::new(None),
         disable_runtime_coordination_inbound: AtomicBool::new(inbound_disabled),
         keep_runtime_liveness: config.keep_runtime_liveness,

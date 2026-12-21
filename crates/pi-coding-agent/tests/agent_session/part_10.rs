@@ -146,20 +146,60 @@ fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
 }
 
 #[tokio::test]
-async fn expired_context_does_not_start_a_speculative_summary_before_the_next_prompt() {
-    let fixture = idle_fixture(
-        "openai-codex-responses",
-        json!({"compaction":{"keepRecentMessages":1,"backgroundStartTokens":100000}}),
-    )
-    .await;
-    restore_idle_compaction_context(&fixture, "expired");
-    fixture
-        .faux
-        .set_responses(vec![completed_timeout_response("Reply to the new prompt")]);
-    fixture.session.prompt("New prompt", Default::default()).await.unwrap();
-    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
-    assert_eq!(idle_compaction_count(&fixture), 0);
-    fixture.session.dispose();
+async fn cold_context_does_not_start_a_speculative_summary_before_the_next_prompt() {
+    for cause in ["expired", "model switch"] {
+        let fixture = idle_fixture(
+            "openai-codex-responses",
+            json!({"compaction":{"keepRecentMessages":1,"backgroundStartTokens":100000}}),
+        )
+        .await;
+        restore_idle_compaction_context(&fixture, cause);
+        if cause == "model switch" {
+            let mut model = fixture.session.model();
+            model.id = "switched".to_owned();
+            fixture.session.set_model(model).await.unwrap();
+        }
+        fixture
+            .faux
+            .set_responses(vec![completed_timeout_response("Reply to the new prompt")]);
+        fixture.session.prompt("New prompt", Default::default()).await.unwrap();
+        assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1, "{cause}");
+        assert_eq!(idle_compaction_count(&fixture), 0, "{cause}");
+        fixture.session.dispose();
+    }
+}
+
+#[tokio::test]
+async fn scheduled_wake_skips_or_cancels_the_summary_before_stop() {
+    // The restored cache expires about one second after setup.
+    for (wake_delay_ms, expected_calls) in [(300, 0), (2_000, 1)] {
+        let fixture = idle_fixture("openai-codex-responses", json!({"compaction":{"keepRecentMessages":1}})).await;
+        restore_idle_compaction_context(&fixture, "delayed");
+        fixture
+            .faux
+            .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                |_, options, _, _| {
+                    let signal = options.and_then(|options| options.stream.request.signal);
+                    Box::pin(async move {
+                        signal.expect("summary abort signal").wait().await;
+                        Ok(faux_assistant_message("cancelled", Default::default()))
+                    })
+                },
+            ))]);
+        let wake_at = pi_ai::request::now_millis() + wake_delay_ms;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            fixture.session.compact_before_stop(Some(wake_at as f64)),
+        )
+        .await
+        .expect("the scheduled wake bounds the summary")
+        .unwrap();
+        let finished_early = pi_ai::request::now_millis() < wake_at;
+        assert_eq!(finished_early, expected_calls == 0, "wake in {wake_delay_ms} ms");
+        assert_eq!(fixture.faux.state().lock().unwrap().call_count, expected_calls);
+        assert_eq!(idle_compaction_count(&fixture), 0);
+        fixture.session.dispose();
+    }
 }
 
 #[tokio::test(start_paused = true)]

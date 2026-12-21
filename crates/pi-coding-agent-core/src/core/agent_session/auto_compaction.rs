@@ -75,7 +75,11 @@ impl AgentSession {
             return None;
         }
         let due_at = crate::core::idle_compaction::warm_idle_compaction_due_at(&message, now_millis() as f64)?;
-        Some(IdleCompactionTarget { identity, due_at })
+        Some(IdleCompactionTarget {
+            identity,
+            due_at,
+            expires_at: crate::core::idle_compaction::cache_expires_at(&message),
+        })
     }
 
     pub(super) fn idle_message_precedes_compaction(
@@ -118,12 +122,48 @@ impl AgentSession {
     }
 
     /// Use the last warm opportunity before a graceful worker stop. Never interrupt a turn.
-    pub async fn compact_before_stop(&self) -> Result<(), AgentSessionError> {
+    /// A scheduled wake bounds the work: do not start when the cache outlives the wait, and
+    /// cancel an unfinished idle summary at the wake time.
+    pub async fn compact_before_stop(&self, wake_at_ms: Option<f64>) -> Result<(), AgentSessionError> {
         if self.is_streaming() {
             return Ok(());
         }
-        // An idle timer may already be writing the summary. Join it at the turn lock.
+        let Some(wake_at_ms) = wake_at_ms else {
+            // An idle timer may already be writing the summary. Join it at the turn lock.
+            return self.run_idle_compaction(None).await;
+        };
+        let compaction = self.compact_before_wake(wake_at_ms);
+        tokio::pin!(compaction);
+        let remaining_ms = (wake_at_ms - now_millis() as f64).max(0.0) as u64;
+        tokio::select! {
+            result = &mut compaction => return result,
+            () = tokio::time::sleep(std::time::Duration::from_millis(remaining_ms)) => {}
+        }
+        self.abort_idle_compaction();
+        compaction.await
+    }
+
+    async fn compact_before_wake(&self, wake_at_ms: f64) -> Result<(), AgentSessionError> {
+        let wakes_warm = self
+            .find_idle_compaction_target()
+            .is_some_and(|target| wake_at_ms < target.expires_at);
+        if wakes_warm {
+            // Do not start a summary, but let one that the timer already started finish.
+            drop(self.inner.turn_start_lock.lock().await);
+            return Ok(());
+        }
         self.run_idle_compaction(None).await
+    }
+
+    /// Leaves required and manual compaction running.
+    fn abort_idle_compaction(&self) {
+        if !self.inner.idle_compaction_running.load(Ordering::SeqCst) {
+            return;
+        }
+        let controller = lock(&self.inner.auto_compaction_abort_controller).clone();
+        if let Some(controller) = controller {
+            controller.abort(None);
+        }
     }
 
     async fn run_idle_compaction(
@@ -142,8 +182,10 @@ impl AgentSession {
         if scheduled.is_some_and(|identity| target.identity != identity) {
             return Ok(());
         }
-        self.run_auto_compaction("idle", false, false).await?;
-        Ok(())
+        self.inner.idle_compaction_running.store(true, Ordering::SeqCst);
+        let result = self.run_auto_compaction("idle", false, false).await;
+        self.inner.idle_compaction_running.store(false, Ordering::SeqCst);
+        result.map(|_| ())
     }
 
     /// Cancels in-progress compaction-summary materialization.
@@ -213,7 +255,8 @@ impl AgentSession {
         if self.has_ready_background_compaction()? {
             return self.run_auto_compaction("threshold", false, false).await;
         }
-        if crate::core::idle_compaction::cache_is_warm(assistant_message, now_millis() as f64) {
+        // Another model's cache is cold for the current model.
+        if same_model && crate::core::idle_compaction::cache_is_warm(assistant_message, now_millis() as f64) {
             self.start_background_compaction(context_tokens, context_window).await?;
         }
         Ok(false)
