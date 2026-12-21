@@ -98,11 +98,13 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     fixture.session.dispose();
 }
 
+const CACHE_TTL_MS: i64 = 12 * 60 * 60 * 1000;
+
 fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
-    let age = if scenario == "expired" {
-        12 * 60 * 60 * 1000
-    } else {
-        CODEX_IDLE_DUE_MS + 1000
+    let age = match scenario {
+        "expired" => CACHE_TTL_MS,
+        "delayed" => CACHE_TTL_MS - 1000,
+        _ => CODEX_IDLE_DUE_MS as i64 + 1000,
     };
     let timestamp = pi_ai::request::now_millis() as f64 - age as f64;
     let mut manager = fixture.session.session_manager();
@@ -145,7 +147,9 @@ fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
 
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error() {
-    for scenario in ["expired", "startup", "reload", "observer", "error", "aborted"] {
+    for scenario in [
+        "expired", "delayed", "startup", "reload", "observer", "error", "aborted",
+    ] {
         let fixture = fixture_with_multi_agent(
             serde_json::from_value(json!({"compaction":{"keepRecentMessages":1}})).unwrap(),
             Vec::new(),
@@ -189,9 +193,17 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
         } else {
             fixture.session.bind_extensions(Default::default()).await.unwrap();
         }
+        if scenario == "delayed" {
+            // Simulate a suspended worker: the wall clock advances while the timer cannot run.
+            let last = fixture.session.messages().pop().unwrap();
+            let expiry = last.as_assistant().unwrap().timestamp as i64 + CACHE_TTL_MS;
+            let remaining = expiry - pi_ai::request::now_millis();
+            assert!(remaining > 0, "the cache must be warm when the timer is armed");
+            std::thread::sleep(std::time::Duration::from_millis(remaining as u64));
+        }
         tokio::task::yield_now().await;
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
-        if ["expired", "reload", "observer", "error"].contains(&scenario) {
+        if ["expired", "delayed", "reload", "observer", "error"].contains(&scenario) {
             for _ in 0..100 {
                 tokio::task::yield_now().await;
             }
