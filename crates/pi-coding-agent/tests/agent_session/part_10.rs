@@ -99,7 +99,12 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
 }
 
 fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
-    let timestamp = pi_ai::request::now_millis() as f64 - CODEX_IDLE_DUE_MS as f64 - 1000.0;
+    let age = if scenario == "expired" {
+        12 * 60 * 60 * 1000
+    } else {
+        CODEX_IDLE_DUE_MS + 1000
+    };
+    let timestamp = pi_ai::request::now_millis() as f64 - age as f64;
     let mut manager = fixture.session.session_manager();
     for index in [0, 1] {
         manager
@@ -140,7 +145,7 @@ fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
 
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error() {
-    for scenario in ["startup", "reload", "observer", "error", "aborted"] {
+    for scenario in ["expired", "startup", "reload", "observer", "error", "aborted"] {
         let fixture = fixture_with_multi_agent(
             serde_json::from_value(json!({"compaction":{"keepRecentMessages":1}})).unwrap(),
             Vec::new(),
@@ -186,7 +191,7 @@ async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observe
         }
         tokio::task::yield_now().await;
         tokio::time::advance(std::time::Duration::from_secs(1)).await;
-        if ["reload", "observer", "error"].contains(&scenario) {
+        if ["expired", "reload", "observer", "error"].contains(&scenario) {
             for _ in 0..100 {
                 tokio::task::yield_now().await;
             }

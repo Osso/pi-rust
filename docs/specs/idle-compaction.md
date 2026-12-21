@@ -6,12 +6,12 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 - [x] Schedule after dispatch finalization; compact once at the due time with reason `idle`, without retrying the turn.
 - [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference.
-- [x] Schedule restored contexts at session-start/reload and skip observers/errors; aborted messages remain eligible, matching the source's error-only exclusion.
+- [x] At session start, schedule restored contexts only while the estimated cache is warm. Check expiry again after acquiring the turn lock. Do not catch up after expiry. Skip observers and errors; aborted messages remain eligible.
 - [x] Defer across busy tools and replace the deadline from the latest request timestamp.
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it.
 - [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
-- [x] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
+- [x] Compute due time at 90% of the cache lifetime: a positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
 - [x] Preserve numeric timestamps, including negative and fractional values.
 - Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
 

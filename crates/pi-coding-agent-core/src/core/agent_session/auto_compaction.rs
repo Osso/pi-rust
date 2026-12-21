@@ -73,7 +73,7 @@ impl AgentSession {
         if self.idle_message_precedes_compaction(&message, &identity) {
             return None;
         }
-        let due_at = crate::core::idle_compaction::compute_idle_compaction_due_at(&message)?;
+        let due_at = crate::core::idle_compaction::warm_idle_compaction_due_at(&message, now_millis() as f64)?;
         Some(IdleCompactionTarget { identity, due_at })
     }
 

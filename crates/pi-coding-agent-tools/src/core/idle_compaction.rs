@@ -11,6 +11,14 @@ const CODEX_PROMPT_CACHE_TTL_MS: f64 = 12.0 * HOUR_MS;
 const DEFAULT_PROMPT_CACHE_TTL_MS: f64 = 5.0 * MINUTE_MS;
 
 pub fn compute_idle_compaction_due_at(message: &AssistantMessage) -> Option<f64> {
+    eligible_idle_deadline(message, None)
+}
+
+pub fn warm_idle_compaction_due_at(message: &AssistantMessage, now_ms: f64) -> Option<f64> {
+    eligible_idle_deadline(message, Some(now_ms))
+}
+
+fn eligible_idle_deadline(message: &AssistantMessage, now_ms: Option<f64>) -> Option<f64> {
     // A 1h cache write proves 1h retention for aliased Claude routes such as `proxy/opus`.
     let one_hour_write = message.usage.cache_write_1h.is_some_and(|tokens| tokens > 0.0);
     let cache_ttl_ms = if one_hour_write || message.model.starts_with("claude-") {
@@ -21,6 +29,9 @@ pub fn compute_idle_compaction_due_at(message: &AssistantMessage) -> Option<f64>
         DEFAULT_PROMPT_CACHE_TTL_MS
     };
     if calculate_context_tokens(&message.usage) < MIN_IDLE_CONTEXT_TOKENS {
+        return None;
+    }
+    if now_ms.is_some_and(|now| now >= message.timestamp + cache_ttl_ms) {
         return None;
     }
     Some(message.timestamp + cache_ttl_ms * IDLE_COMPACTION_TTL_FRACTION)
