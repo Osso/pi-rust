@@ -6,7 +6,7 @@ use super::{
 use crate::cli::server_worker::{control_db_path, supervisor_session_id};
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
-    enqueue_stored_runtime_mailbox_message, read_live_runtime_mailbox_session_agent_ids,
+    enqueue_stored_runtime_mailbox_message,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 mod host;
@@ -79,10 +79,14 @@ pub(super) fn list(state: &ServerState) -> io::Result<JsValue> {
     js_json::to_value(&host::directory(state, true)?).map_err(io::Error::other)
 }
 
+/// Whether `mailbox_send` can reach this main: running, still starting or wakeable.
 pub(super) fn target(state: &ServerState, payload: &JsValue) -> io::Result<JsValue> {
     let id = payload["sessionId"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+    if host_main(state, id) || live_project_main(state, id) {
+        return Ok(JsValue::Bool(true));
+    }
     let wakeable =
         crate::cli::server_daemon::wakeable_main(state, id).map_err(|error| io::Error::other(error.to_utf8_lossy()))?;
     Ok(JsValue::Bool(wakeable))
@@ -112,12 +116,8 @@ pub(super) async fn send(
         return Err(recipient_missing());
     }
     if host_main(state, id) {
-        let db = control_db_path().map_err(io::Error::other)?;
-        let listeners = read_live_runtime_mailbox_session_agent_ids(&db, id).map_err(io::Error::other)?;
-        if !listeners.contains(&None) {
-            return Err(recipient_missing());
-        }
-        enqueue(db, project, mail, None)?;
+        // A starting main has no listener yet. Its startup drain takes the durable row.
+        enqueue(control_db_path().map_err(io::Error::other)?, project, mail, None)?;
     } else if live_project_main(state, id) {
         host::forward(state, mail).await?;
     } else {
