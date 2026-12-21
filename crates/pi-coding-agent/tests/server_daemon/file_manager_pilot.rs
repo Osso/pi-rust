@@ -976,6 +976,106 @@ async fn managed_stdio_lists_and_sends_to_a_host_main() {
     fixture.stop(&mut server).await;
 }
 
+/// Sends from the managed `pilot` main the way `send_agent_message` does: resolve, then send.
+async fn send_from_project(client: &mut Client, project: &Value, recipient: &str, body: &str) {
+    for (method, payload) in [
+        ("mailbox_target", json!({"sessionId":recipient})),
+        ("mailbox_send", json!({"recipientSessionId":recipient,"body":body})),
+    ] {
+        // Like a worker's own request, `call_tool` does not wait for a session that is starting.
+        let probe = json!({"type":"call_tool","probe":{"method":method,"payload":payload}});
+        let reply = daemon_rpc(client, project, probe).await["response"]["data"].clone();
+        assert_eq!(reply["success"], true, "{method}: {reply}");
+        assert_ne!(reply["data"], false, "{method} does not know the recipient");
+    }
+}
+
+/// Session workers of the daemon that have left the `systemd-run` scope wrapper.
+fn worker_pids(server: &tokio::process::Child) -> Vec<i32> {
+    let tasks = std::fs::read_dir(format!("/proc/{}/task", server.id().unwrap())).unwrap();
+    tasks
+        .filter_map(|task| std::fs::read_to_string(task.unwrap().path().join("children")).ok())
+        .flat_map(|pids| {
+            pids.split_whitespace()
+                .map(|pid| pid.parse().unwrap())
+                .collect::<Vec<i32>>()
+        })
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/cmdline"))
+                .is_ok_and(|line| line.contains("--session") && !line.contains("systemd-run"))
+        })
+        .collect()
+}
+
+/// Stops the next worker before it reports ready.
+async fn pause_new_worker(server: &tokio::process::Child, running: &[i32]) -> rustix::process::Pid {
+    let pid = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(pid) = worker_pids(server).into_iter().find(|pid| !running.contains(pid)) {
+                return rustix::process::Pid::from_raw(pid).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the host worker starts");
+    rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
+    pid
+}
+
+async fn assert_saved_once(path: &Path, body: &str) {
+    let saved = || std::fs::read_to_string(path).unwrap().matches(body).count();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while saved() == 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the host main receives the message");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(saved(), 1, "delivered once");
+}
+
+#[tokio::test]
+async fn managed_main_reaches_an_unloaded_or_starting_host_main_once() {
+    const SCHEDULED_PROMPT: &str = "scheduled follow-up of the host main";
+    for starting in [false, true] {
+        let fixture = RealDaemonFixture::new();
+        let id = "sleeping-host";
+        let path = fixture.seed_ended_session(id);
+        let (mut server, mut client) = start(&fixture).await;
+        let resume = json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+        let host = daemon_data(daemon_request(&mut client, resume.clone()).await)["session"].clone();
+        let launch = json!({"id":"managed","type":"start_session","cwd":ROOT});
+        let project = daemon_data(daemon_request(&mut client, launch).await)["session"].clone();
+        let attach = json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"});
+        daemon_data(daemon_request(&mut client, attach).await);
+        let unload = json!({"id":"unload","type":"unload_session","sessionId":id,
+            "runtimeInstanceId":host["runtimeInstanceId"]});
+        daemon_data(daemon_request(&mut client, unload).await);
+        let body = "project text for the sleeping host main";
+        if starting {
+            use pi_coding_agent::core::session_control_db::{ScheduledResume, schedule_resume};
+            let running = worker_pids(&server);
+            let wake = ScheduledResume {
+                session_id: id.into(),
+                session_path: path.to_str().unwrap().into(),
+                due_ms: pi_ai::request::now_millis(),
+                prompt: SCHEDULED_PROMPT.into(),
+            };
+            schedule_resume(&fixture.db(), &wake).unwrap();
+            let worker = pause_new_worker(&server, &running).await;
+            send_from_project(&mut client, &project, id, body).await;
+            rustix::process::kill_process(worker, rustix::process::Signal::CONT).unwrap();
+            assert_saved_once(&path, SCHEDULED_PROMPT).await;
+        } else {
+            send_from_project(&mut client, &project, id, body).await;
+        }
+        assert_saved_once(&path, body).await;
+        fixture.stop(&mut server).await;
+    }
+}
+
 #[tokio::test]
 async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
     let fixture = RealDaemonFixture::new();
