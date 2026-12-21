@@ -212,15 +212,7 @@ fn unload_idle_sessions(
     schedules: &HashMap<JsString, JsString>,
     unloads: &mut PendingUnloads,
 ) -> Result<(), crate::core::session_control_db::ControlDbError> {
-    while let Some(outcome) = unloads.try_join_next() {
-        match outcome {
-            Ok((id, Err(reason))) => record_idle_defer(idle_reasons, &id, &reason),
-            Ok((id, Ok(()))) => {
-                idle_reasons.remove(&id);
-            }
-            Err(error) => eprintln!("pi server: idle unload task failed: {error}"),
-        }
-    }
+    collect_unloads(unloads, idle_reasons);
     let db = control_db_path()?;
     let now = Instant::now();
     let workers = state.workers.lock().expect("server worker map lock").clone();
@@ -251,20 +243,39 @@ fn unload_idle_sessions(
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, delay) {
             continue;
         }
-        // A provider request must not block other workers' unloads, mail or scheduled wakes.
-        let state = Arc::clone(state);
-        let db = db.clone();
-        unloads.spawn(async move {
-            let result = stop_if_idle(&state, &worker, &path, &id, &db, mode).await;
-            if result.is_ok() {
-                (state.publish_updates)();
-            }
-            (id, result)
-        });
+        unloads.spawn(unload_worker(Arc::clone(state), worker, path, id, db.clone(), mode));
     }
     idle_since.retain(|id, _| seen.contains(id));
     idle_reasons.retain(|id, _| seen.contains(id));
     Ok(())
+}
+
+fn collect_unloads(unloads: &mut PendingUnloads, idle_reasons: &mut HashMap<JsString, String>) {
+    while let Some(outcome) = unloads.try_join_next() {
+        match outcome {
+            Ok((id, Err(reason))) => record_idle_defer(idle_reasons, &id, &reason),
+            Ok((id, Ok(()))) => {
+                idle_reasons.remove(&id);
+            }
+            Err(error) => eprintln!("pi server: idle unload task failed: {error}"),
+        }
+    }
+}
+
+/// A provider request must not block other workers' unloads, mail or scheduled wakes.
+async fn unload_worker(
+    state: Arc<ServerState>,
+    worker: SharedWorker,
+    path: JsString,
+    id: JsString,
+    db: JsString,
+    mode: Unload,
+) -> (JsString, Result<(), String>) {
+    let result = stop_if_idle(&state, &worker, &path, &id, &db, mode).await;
+    if result.is_ok() {
+        (state.publish_updates)();
+    }
+    (id, result)
 }
 
 fn unload_policy(scheduled: bool, keep_open: bool, timeout: Duration) -> (Unload, Duration) {

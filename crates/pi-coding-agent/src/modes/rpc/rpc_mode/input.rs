@@ -314,7 +314,16 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     if let Some(response) = super::info::dispatch_info(state, &session, command, &tag).await? {
         return Ok(Some(response));
     }
-    match tag.as_str() {
+    dispatch_worker_or_session_command(state, &session, command, &tag).await
+}
+
+async fn dispatch_worker_or_session_command(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
+    match tag {
         "compact_before_stop" => {
             session.compact_before_stop().await?;
             command_response(command, true, None).map(Some)
@@ -344,7 +353,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         tag @ ("get_agents" | "get_agent_messages" | "steer_agent" | "detach_agent_tool") => {
             dispatch_rpc_agent_command(state, &session, command, tag).await
         }
-        tag => dispatch_session_command(state, &session, command, tag).await.map(Some),
+        tag => dispatch_session_command(state, session, command, tag).await.map(Some),
     }
 }
 
