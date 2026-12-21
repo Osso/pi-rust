@@ -21,6 +21,25 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 - [x] Recheck immediately before the provider request that the captured model still matches the active provider/model/API and that the idle target is warm. Cancel stale attempts without a failure cooldown. Keep transient and shorter `Length` retries inside the cache expiry.
 
+### Summary request
+
+- [x] A cache-driven summary (idle, warm stop, blocking question or speculative generation) continues the cached conversation. Build the request with the code that builds a normal turn: same model, system prompt, tools, thinking settings, output limit and messages. Append only one user message with the summary instruction and the continuation rules, so that the provider reads the prefix from its cache.
+- [x] Do not set `tool_choice` or remove tools to prevent tool calls: that changes the request that the provider cached. Tell the model not to call tools, never run a tool call from the reply, and reject a reply that stops for a tool call. The session keeps its history when a summary fails.
+- [x] Threshold (without a prepared summary), overflow and manual compaction keep the standalone text request. An overflowed context may not fit another request, and these run whether or not the cache is warm.
+- [x] Skip cache-driven compaction for Claude Bridge. It writes every summary in an isolated process that cannot read the conversation's cache. Its threshold, overflow and manual compaction are unchanged.
+
+Measured on 2026-12-21 through CLIProxy, one early compaction per method on copies of the same session:
+
+| Model, context | Cached conversation | Previous text request |
+|---|---|---|
+| `opus`, 106k, mostly user text | 105,066 cache read, 1,081 cache write | 29,701 cache write (1 h), 2 requests |
+| `opus`, 200k, mostly tool results | 198,651 cache read, 1,467 cache write | 30,245 cache write (1 h), 2 requests |
+| `astra`, 104k | 103,375 of 103,950 cached | 0 of 100,375 cached |
+| `deepseek-flash`, 117k | 116,224 of 117,029 cached | 0 of 111,547 cached |
+| `gemini-4-neon`, 132k | 128,885 of 131,585 cached | no cached tokens reported for 126,147, 2 requests |
+
+The previous request was smaller than the context because it leaves out the recent messages that stay and cuts each tool result to 2,000 characters.
+
 ### Other opportunities
 
 - [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session` of a worker that is not in a busy turn, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started an idle summary, wait for it to finish, even if the unload deadline or cache expiry passes. A failed attempt does not block the stop. Do not start new work for daemon shutdown or forced termination.
@@ -55,7 +74,12 @@ The idle timer does not change required compaction (threshold or overflow recove
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
 - `crates/pi-coding-agent/tests/own_key_tables.rs::idle_compaction_deadlines_preserve_fractional_timestamps_and_token_boundaries`: TTL precedence, 90% delays, threshold and truthy token total, negative and fractional timestamps.
 
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests/cached_summary.rs`: the summary request extends the last turn's request without changing its prefix or options; Claude Bridge starts no cache-driven summary.
+- `crates/pi-coding-agent/tests/compaction_generation/part_1.rs`: a cached summary keeps its shorter retry inside the cache window and rejects a reply that calls a tool.
+
 ## Known gaps (current cycle)
+
+- [ ] `glm-5.3` was not measured: its monthly provider limit was used up on 2026-12-21.
 
 - [ ] Pi cannot detect before a request that the upstream model behind an alias such as `proxy/opus` changed. CLIProxy gives no upstream ID or route revision before dispatch. After such a change, one proactive summary can start on a cold cache.
 
@@ -63,4 +87,4 @@ The idle timer does not change required compaction (threshold or overflow recove
 
 ## Out of scope
 
-- Real provider caches; tests use faux responses without network calls.
+- Real provider caches in automated tests; they use faux responses without network calls.
