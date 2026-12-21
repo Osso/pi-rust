@@ -48,7 +48,8 @@ The idle timer does not change required compaction (threshold or overflow recove
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::cold_context_does_not_start_a_speculative_summary_before_the_next_prompt`: expired cache and model switch.
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::scheduled_wake_skips_or_cancels_the_summary_before_stop`: skip for a warm wake; cancel at a later wake.
 - `crates/pi-coding-agent/tests/agent_session/question_compaction.rs`: blocking questions prepare one summary and persist it after the answer without a second request on stop; nonblocking questions do not trigger idle preparation.
-- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::warm_idle_compaction_persists_before_unload_and_graceful_stop`: verify persisted summaries on idle unload, including an in-flight timer, explicit stop, and scheduled release with a late wake; no summary for a wake before expiry.
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::warm_idle_compaction_persists_before_unload_and_graceful_stop`: verify persisted summaries on idle unload, including an in-flight timer and explicit stop.
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::scheduled_release_compacts_only_when_the_cache_expires_before_the_wake`: one summary for a late wake, none for a wake before expiry.
 
 - `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
