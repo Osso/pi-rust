@@ -298,6 +298,9 @@ mod part_10;
 #[path = "agent_session/part_11.rs"]
 mod part_11;
 
+#[path = "agent_session/question_compaction.rs"]
+mod question_compaction;
+
 use support_1::*;
 use support_2::*;
 use support_3::*;

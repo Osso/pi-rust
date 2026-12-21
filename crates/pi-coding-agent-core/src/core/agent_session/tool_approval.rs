@@ -24,6 +24,19 @@ impl AgentSession {
         &self,
         context: BeforeToolCallContext,
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
+        let result = self.resolve_tool_approval(&context).await?;
+        if result.as_ref().is_none_or(|result| result.block != Some(true))
+            && let Err(error) = self.start_compaction_before_blocking_question(&context).await
+        {
+            eprintln!("Failed to prepare compaction before the blocking question: {error}");
+        }
+        Ok(result)
+    }
+
+    async fn resolve_tool_approval(
+        &self,
+        context: &BeforeToolCallContext,
+    ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         use crate::core::permissions::orchestrator::{ApprovalOrchestratorOptions, orchestrate_tool_approval};
 
         self.clear_thinking_phase_deadline();
@@ -38,7 +51,7 @@ impl AgentSession {
                 )),
             }));
         }
-        if let Some(blocked) = self.block_remote_call_without_network(&context) {
+        if let Some(blocked) = self.block_remote_call_without_network(context) {
             return Ok(Some(blocked));
         }
         let runner = self.extension_runner();

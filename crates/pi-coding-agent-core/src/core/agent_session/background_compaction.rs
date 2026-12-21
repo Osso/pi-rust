@@ -1,21 +1,54 @@
 use super::*;
 
+// A blocking question can use the idle threshold without changing the ordinary start threshold.
+enum BackgroundCompactionStart {
+    Threshold { context_tokens: f64, context_window: f64 },
+    WarmIdle,
+}
+
 impl AgentSession {
     pub(super) async fn start_background_compaction_during_tool_turn(
         &self,
         message: &AssistantMessage,
     ) -> Result<(), AgentSessionError> {
-        if message.stop_reason != StopReason::ToolUse {
+        let Some((context_tokens, context_window)) = self.tool_turn_background_tokens(message)? else {
             return Ok(());
+        };
+        self.start_background_compaction(context_tokens, context_window).await
+    }
+
+    /// A warm, eligible idle context may prepare its summary while a blocking question waits.
+    pub(super) async fn start_compaction_before_blocking_question(
+        &self,
+        context: &BeforeToolCallContext,
+    ) -> Result<(), AgentSessionError> {
+        if context.tool_call.name != crate::core::tools::ask_questions::NAME {
+            return Ok(());
+        }
+        let blocking = lock(&context.args).get("blocking").and_then(JsValue::as_bool) == Some(true);
+        if !blocking || self.tool_turn_background_tokens(&context.assistant_message)?.is_none() {
+            return Ok(());
+        }
+        if self.find_idle_compaction_target().is_none() {
+            return Ok(());
+        }
+        self.spawn_background_compaction(BackgroundCompactionStart::WarmIdle)
+            .await
+    }
+
+    /// Shared eligibility gates: current model, usable tokens and no required foreground compaction.
+    fn tool_turn_background_tokens(&self, message: &AssistantMessage) -> Result<Option<(f64, f64)>, AgentSessionError> {
+        if message.stop_reason != StopReason::ToolUse {
+            return Ok(None);
         }
         let model = self.inner.agent.model();
         if !self.inner.model_registry.is_message_from_model(message, &model) {
-            return Ok(());
+            return Ok(None);
         }
         let context_window = model.context_window;
         let context_tokens = crate::core::compaction::calculate_context_tokens(&message.usage);
         if context_tokens <= 0.0 || context_window <= 0.0 {
-            return Ok(());
+            return Ok(None);
         }
         let settings = compaction_settings(&self.inner.settings_manager)?;
         if crate::core::compaction::should_compact(
@@ -29,9 +62,9 @@ impl AgentSession {
         )
         .map_err(|failure| error(failure.message().clone()))?
         {
-            return Ok(());
+            return Ok(None);
         }
-        self.start_background_compaction(context_tokens, context_window).await
+        Ok(Some((context_tokens, context_window)))
     }
 
     pub(super) fn compaction_retry_cooldown_active(&self) -> bool {
@@ -61,23 +94,37 @@ impl AgentSession {
         context_tokens: f64,
         context_window: f64,
     ) -> Result<(), AgentSessionError> {
-        let now_ms = pi_js_compat::date::js_now_millis();
-        if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
-            return Ok(());
-        }
-        if context_window <= 0.0 {
-            return Ok(());
-        }
+        self.spawn_background_compaction(BackgroundCompactionStart::Threshold {
+            context_tokens,
+            context_window,
+        })
+        .await
+    }
+
+    fn background_start_tokens(&self, context_window: f64) -> Result<f64, AgentSessionError> {
         let merged_settings = lock(&self.inner.settings_manager).get_merged_settings();
         let configured_start_tokens = merged_settings
             .get("compaction")
             .and_then(JsValue::as_object)
             .and_then(|settings| settings.get("backgroundStartTokens"));
-        let start_tokens =
+        Ok(
             crate::core::compaction_threshold::parse_background_compaction_start_tokens(configured_start_tokens)
                 .map_err(|failure| error(failure.message().clone()))?
-                .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO);
-        if context_tokens < start_tokens {
+                .unwrap_or(context_window * BACKGROUND_COMPACTION_CONTEXT_RATIO),
+        )
+    }
+
+    async fn spawn_background_compaction(&self, start: BackgroundCompactionStart) -> Result<(), AgentSessionError> {
+        let now_ms = pi_js_compat::date::js_now_millis();
+        if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
+            return Ok(());
+        }
+        if let BackgroundCompactionStart::Threshold {
+            context_tokens,
+            context_window,
+        } = start
+            && (context_window <= 0.0 || context_tokens < self.background_start_tokens(context_window)?)
+        {
             return Ok(());
         }
         let now_ms = pi_js_compat::date::js_now_millis();
