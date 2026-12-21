@@ -203,6 +203,19 @@ impl RealDaemonFixture {
     }
 }
 
+/// Resumes a stopped worker even when an assertion fails, so that it sees its closed pipe and exits.
+#[cfg(target_os = "linux")]
+struct ResumeOnDrop(rustix::process::Pid);
+
+#[cfg(target_os = "linux")]
+impl Drop for ResumeOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = rustix::process::kill_process(self.0, rustix::process::Signal::CONT) {
+            eprintln!("resume fixture worker: {error}");
+        }
+    }
+}
+
 async fn daemon_request(
     client: &mut tokio::io::BufReader<UnixStream>,
     request: serde_json::Value,

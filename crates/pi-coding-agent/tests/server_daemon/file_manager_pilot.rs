@@ -1008,7 +1008,7 @@ fn worker_pids(server: &tokio::process::Child) -> Vec<i32> {
 }
 
 /// Stops the next worker before it reports ready.
-async fn pause_new_worker(server: &tokio::process::Child, running: &[i32]) -> rustix::process::Pid {
+async fn pause_new_worker(server: &tokio::process::Child, running: &[i32]) -> ResumeOnDrop {
     let pid = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(pid) = worker_pids(server).into_iter().find(|pid| !running.contains(pid)) {
@@ -1020,7 +1020,7 @@ async fn pause_new_worker(server: &tokio::process::Child, running: &[i32]) -> ru
     .await
     .expect("the host worker starts");
     rustix::process::kill_process(pid, rustix::process::Signal::STOP).unwrap();
-    pid
+    ResumeOnDrop(pid)
 }
 
 async fn assert_saved_once(path: &Path, body: &str) {
@@ -1066,7 +1066,7 @@ async fn managed_main_reaches_an_unloaded_or_starting_host_main_once() {
             schedule_resume(&fixture.db(), &wake).unwrap();
             let worker = pause_new_worker(&server, &running).await;
             send_from_project(&mut client, &project, id, body).await;
-            rustix::process::kill_process(worker, rustix::process::Signal::CONT).unwrap();
+            drop(worker);
             assert_saved_once(&path, SCHEDULED_PROMPT).await;
         } else {
             send_from_project(&mut client, &project, id, body).await;

@@ -130,15 +130,6 @@ async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
     use rustix::process::{Pid, Signal, kill_process};
     use serde_json::json;
 
-    struct ResumeOnDrop(Pid);
-    impl Drop for ResumeOnDrop {
-        fn drop(&mut self) {
-            if let Err(error) = kill_process(self.0, Signal::CONT) {
-                eprintln!("resume fixture worker: {error}");
-            }
-        }
-    }
-
     let fixture = RealDaemonFixture::new();
     let (mut daemon, mut client) = fixture.start().await;
     let hello = daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
