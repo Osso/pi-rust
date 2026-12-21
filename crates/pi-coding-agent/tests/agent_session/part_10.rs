@@ -145,6 +145,23 @@ fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
     message
 }
 
+#[tokio::test]
+async fn expired_context_does_not_start_a_speculative_summary_before_the_next_prompt() {
+    let fixture = idle_fixture(
+        "openai-codex-responses",
+        json!({"compaction":{"keepRecentMessages":1,"backgroundStartTokens":100000}}),
+    )
+    .await;
+    restore_idle_compaction_context(&fixture, "expired");
+    fixture
+        .faux
+        .set_responses(vec![completed_timeout_response("Reply to the new prompt")]);
+    fixture.session.prompt("New prompt", Default::default()).await.unwrap();
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
+    assert_eq!(idle_compaction_count(&fixture), 0);
+    fixture.session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error() {
     for scenario in [

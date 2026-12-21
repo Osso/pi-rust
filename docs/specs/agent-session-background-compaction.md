@@ -6,7 +6,8 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 
 ### Speculative generation
 
-- [x] Start only when a current-model tool-use result reaches the configured background threshold, remains below foreground compaction, and no background or foreground compaction blocks it.
+- [x] Do not start a speculative summary for expired history before a prompt or continuation. Reuse valid prepared results. Required threshold and overflow compaction still take precedence.
+- [x] Start below the foreground threshold only when no background or foreground compaction blocks it. A blocking question can use [idle eligibility](idle-compaction.md) before the normal background threshold.
 - [x] After a tool result crosses the background threshold but stays below the foreground threshold, start generation before the next provider request.
 - [x] Let the foreground request continue while a `background_compaction_start` handler is pending; run its synchronous prefix before the next provider request.
 - [x] Use `backgroundStartTokens` when set; otherwise use 70% of the context window.

@@ -213,7 +213,9 @@ impl AgentSession {
         if self.has_ready_background_compaction()? {
             return self.run_auto_compaction("threshold", false, false).await;
         }
-        self.start_background_compaction(context_tokens, context_window).await?;
+        if crate::core::idle_compaction::cache_is_warm(assistant_message, now_millis() as f64) {
+            self.start_background_compaction(context_tokens, context_window).await?;
+        }
         Ok(false)
     }
 
