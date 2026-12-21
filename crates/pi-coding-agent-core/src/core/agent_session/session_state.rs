@@ -40,6 +40,12 @@ pub(super) struct ThinkingTimeoutDispatch {
     pub(super) settled_by_compaction: bool,
 }
 
+#[derive(Default)]
+pub(super) struct IdleCompactionState {
+    pub(super) timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub(super) running: AtomicBool,
+}
+
 pub(super) struct IdleCompactionTarget {
     pub(super) identity: pi_agent_core::agent::AgentMessageIdentity,
     pub(super) due_at: f64,

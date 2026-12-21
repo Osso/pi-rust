@@ -250,7 +250,7 @@ impl AgentSession {
         self.abort_bash();
         self.inner.agent.abort();
         self.clear_thinking_phase_deadline();
-        if let Some(timer) = lock(&self.inner.idle_compaction_timer).take() {
+        if let Some(timer) = lock(&self.inner.idle_compaction.timer).take() {
             timer.abort();
         }
         *lock(&self.inner.thinking_phase_timeout_error) = None;

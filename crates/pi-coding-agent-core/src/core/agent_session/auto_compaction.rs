@@ -14,7 +14,7 @@ enum AssistantOccurrence {
 
 impl AgentSession {
     pub(super) fn schedule_idle_compaction(&self) {
-        if let Some(timer) = lock(&self.inner.idle_compaction_timer).take() {
+        if let Some(timer) = lock(&self.inner.idle_compaction.timer).take() {
             timer.abort();
         }
         let Some(target) = self.find_idle_compaction_target() else {
@@ -36,12 +36,12 @@ impl AgentSession {
                 return;
             };
             let session = Self { inner };
-            *lock(&session.inner.idle_compaction_timer) = None;
+            *lock(&session.inner.idle_compaction.timer) = None;
             if let Err(error) = session.run_idle_compaction(Some(target.identity)).await {
                 crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
             }
         });
-        *lock(&self.inner.idle_compaction_timer) = Some(timer);
+        *lock(&self.inner.idle_compaction.timer) = Some(timer);
     }
 
     pub(super) fn find_idle_compaction_target(&self) -> Option<IdleCompactionTarget> {
@@ -157,7 +157,7 @@ impl AgentSession {
 
     /// Leaves required and manual compaction running.
     fn abort_idle_compaction(&self) {
-        if !self.inner.idle_compaction_running.load(Ordering::SeqCst) {
+        if !self.inner.idle_compaction.running.load(Ordering::SeqCst) {
             return;
         }
         let controller = lock(&self.inner.auto_compaction_abort_controller).clone();
@@ -182,9 +182,9 @@ impl AgentSession {
         if scheduled.is_some_and(|identity| target.identity != identity) {
             return Ok(());
         }
-        self.inner.idle_compaction_running.store(true, Ordering::SeqCst);
+        self.inner.idle_compaction.running.store(true, Ordering::SeqCst);
         let result = self.run_auto_compaction("idle", false, false).await;
-        self.inner.idle_compaction_running.store(false, Ordering::SeqCst);
+        self.inner.idle_compaction.running.store(false, Ordering::SeqCst);
         result.map(|_| ())
     }
 
