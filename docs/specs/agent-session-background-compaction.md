@@ -8,6 +8,7 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 
 - [x] During prompt and continuation compaction checks, do not start a speculative summary for expired history. Reuse valid prepared results. Required threshold and overflow compaction still take precedence.
 - [x] Start below the foreground threshold only when no background or foreground compaction or retry cooldown blocks it. A blocking question can use [idle eligibility](idle-compaction.md) instead of the normal background start threshold.
+- [x] Start background generation only when the latest assistant message matches the current provider/model and is warm; unknown, cold and mismatched contexts skip without a request or failure cooldown. Take the expiry from that message, recheck model and warmth before the provider request, and keep transient and shorter `Length` retries inside that expiry.
 - [x] After a tool result crosses the background threshold but stays below the foreground threshold, start generation before the next provider request.
 - [x] Let the foreground request continue while a `background_compaction_start` handler is pending; run its synchronous prefix before the next provider request.
 - [x] Use `backgroundStartTokens` when set; otherwise use 70% of the context window.
@@ -33,6 +34,7 @@ Frozen `packages/coding-agent/src/core/agent-session-background-compaction.ts` s
 
 - `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: retryable failure, local cooldown, foreground cooldown isolation, and the frozen overflow request sequence.
 - `crates/pi-coding-agent/tests/agent_session_compaction_extensions.rs`: lifecycle events, cancellation, disabled local generation, configured start-token threshold, stale-summary rejection, cache installation, extension results, start-handler abort, and one pool-member overflow compaction/retry.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests.rs`: proactive expiry/retry, cold-skip, tool-turn and switched-model background gates.
 - `crates/pi-coding-agent/tests/agent_session.rs`: large tool-result start timing and idle-compaction scheduling/rechecks.
 
 ## Known gaps (current cycle)

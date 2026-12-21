@@ -275,7 +275,7 @@ impl AgentSession {
                 return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
             };
             let summarized = self
-                .run_local_compaction(&preparation, &auth, custom_instructions, abort)
+                .run_local_compaction(&preparation, &auth, custom_instructions, abort, None)
                 .await;
             match summarized {
                 Err(_) if abort.aborted() => return Err(error("Compaction cancelled")),

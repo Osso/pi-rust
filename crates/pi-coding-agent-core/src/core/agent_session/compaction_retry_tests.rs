@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
+const DEFAULT_PROMPT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
+const NEAR_EXPIRY_MARGIN_MS: f64 = 10_000.0;
 
 #[cfg(target_os = "linux")]
 mod memory;
@@ -148,6 +150,42 @@ fn append_message_to_session_and_agent(
         .expect("session message identity");
     drop(manager);
     identity
+}
+
+fn append_usage_anchor_at(session: &AgentSession, timestamp: f64, tokens: f64) {
+    let mut anchor = faux_assistant_message(
+        "usage anchor",
+        FauxAssistantMessageOptions {
+            timestamp: Some(timestamp),
+            ..Default::default()
+        },
+    );
+    anchor.usage.input = tokens;
+    anchor.usage.total_tokens = tokens;
+    append_message_to_session_and_agent(session, AgentMessage::Assistant(Box::new(anchor)));
+}
+
+fn response_stream(message: pi_ai::types::AssistantMessage) -> pi_ai::utils::event_stream::AssistantMessageEventStream {
+    let reason = match message.stop_reason {
+        pi_ai::types::StopReason::Error => pi_ai::types::DoneReason::Error,
+        pi_ai::types::StopReason::Length => pi_ai::types::DoneReason::Length,
+        pi_ai::types::StopReason::ToolUse => pi_ai::types::DoneReason::ToolUse,
+        _ => pi_ai::types::DoneReason::Stop,
+    };
+    let (sender, stream) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
+    sender.push(pi_ai::types::AssistantMessageEvent::Start {
+        partial: message.clone(),
+    });
+    sender.push(pi_ai::types::AssistantMessageEvent::Done { reason, message });
+    stream
+}
+
+fn rate_limited_error_response(model: &Model) -> pi_ai::types::AssistantMessage {
+    let mut response =
+        pi_ai::types::AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+    response.stop_reason = pi_ai::types::StopReason::Error;
+    response.error_message = Some(JsString::from("429 Too Many Requests: rate limit reached for requests"));
+    response
 }
 
 fn seed_compactable_session(manager: &mut SessionManager) {
@@ -703,5 +741,245 @@ async fn threshold_compaction_is_skipped_when_disabled_without_a_compaction_exte
     session.prompt("go", PromptOptions::default()).await.expect("prompt");
 
     assert!(compaction_events.lock().unwrap().is_empty(), "{compaction_events:?}");
+    session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn proactive_idle_summary_stops_retries_at_cache_expiry_and_disables_provider_retries() {
+    const CONNECTION_RESET: &str = "ECONNRESET: The socket connection was closed unexpectedly";
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    append_usage_anchor_at(
+        &session,
+        now - DEFAULT_PROMPT_CACHE_TTL_MS + NEAR_EXPIRY_MARGIN_MS,
+        150_000.0,
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let retries = Arc::new(Mutex::new(Vec::new()));
+    let calls_for_stream = Arc::clone(&calls);
+    let retries_for_stream = Arc::clone(&retries);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, options| {
+        calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        retries_for_stream
+            .lock()
+            .expect("provider retry settings")
+            .push(options.stream.request.max_retries);
+        let mut response =
+            pi_ai::types::AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+        response.stop_reason = pi_ai::types::StopReason::Error;
+        response.error_message = Some(JsString::from(CONNECTION_RESET));
+        response.retry_after_ms = Some(15_000.0);
+        Box::pin(async move { Ok(response_stream(response)) })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    let continued = session
+        .run_auto_compaction("idle", false, false)
+        .await
+        .expect("idle compaction attempt");
+
+    assert!(!continued);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(retries.lock().expect("provider retry settings").as_slice(), [Some(0.0)]);
+    session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn proactive_background_summary_stops_retries_at_cache_expiry_and_disables_provider_retries() {
+    const CONNECTION_RESET: &str = "ECONNRESET: The socket connection was closed unexpectedly";
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    append_usage_anchor_at(
+        &session,
+        now - DEFAULT_PROMPT_CACHE_TTL_MS + NEAR_EXPIRY_MARGIN_MS,
+        100_000.0,
+    );
+    let calls = Arc::new(AtomicUsize::new(0));
+    let retries = Arc::new(Mutex::new(Vec::new()));
+    let first_call = Arc::new(tokio::sync::Semaphore::new(0));
+    let calls_for_stream = Arc::clone(&calls);
+    let retries_for_stream = Arc::clone(&retries);
+    let first_call_for_stream = Arc::clone(&first_call);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, options| {
+        let call_index = calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        retries_for_stream
+            .lock()
+            .expect("provider retry settings")
+            .push(options.stream.request.max_retries);
+        let mut response =
+            pi_ai::types::AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 0.0);
+        response.stop_reason = pi_ai::types::StopReason::Error;
+        response.error_message = Some(JsString::from(CONNECTION_RESET));
+        response.retry_after_ms = Some(15_000.0);
+        let first_call = Arc::clone(&first_call_for_stream);
+        Box::pin(async move {
+            if call_index == 0 {
+                first_call
+                    .acquire()
+                    .await
+                    .expect("release first background request")
+                    .forget();
+            }
+            Ok(response_stream(response))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .await
+        .expect("start background compaction");
+    let generation = lock(&session.inner.background_compaction_cache)
+        .as_ref()
+        .expect("background cache")
+        .generation
+        .clone();
+    first_call.add_permits(1);
+    generation.await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(retries.lock().expect("provider retry settings").as_slice(), [Some(0.0)]);
+    session.dispose();
+}
+
+#[tokio::test]
+async fn cold_idle_summary_cancels_before_request_without_failure_cooldown() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    append_usage_anchor_at(&session, now - DEFAULT_PROMPT_CACHE_TTL_MS - 1_000.0, 150_000.0);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_stream = Arc::clone(&calls);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, _options| {
+        calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        let response = rate_limited_error_response(&model);
+        Box::pin(async move { Ok(response_stream(response)) })
+    });
+    session.agent().set_stream_fn(stream_fn);
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let ends_for_listener = Arc::clone(&ends);
+    session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            ends_for_listener.lock().expect("compaction ends").push((
+                end.reason.clone(),
+                end.aborted,
+                end.error_message.clone(),
+            ));
+        }
+    }));
+
+    let continued = session
+        .run_auto_compaction("idle", false, false)
+        .await
+        .expect("cold idle compaction");
+
+    assert!(!continued);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        ends.lock().expect("compaction ends").as_slice(),
+        [("idle".to_owned(), true, None)]
+    );
+    assert!(!session.compaction_retry_cooldown_active_at(pi_js_compat::date::js_now_millis()));
+    session.dispose();
+}
+
+#[tokio::test]
+async fn cold_background_summary_cancels_before_request_without_failure_cooldown() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    append_usage_anchor_at(&session, now - DEFAULT_PROMPT_CACHE_TTL_MS - 1_000.0, 100_000.0);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let release_request = Arc::new(tokio::sync::Semaphore::new(0));
+    let calls_for_stream = Arc::clone(&calls);
+    let release_for_stream = Arc::clone(&release_request);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, _options| {
+        calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        let response = rate_limited_error_response(&model);
+        let release = Arc::clone(&release_for_stream);
+        Box::pin(async move {
+            release
+                .acquire()
+                .await
+                .expect("release cold background request")
+                .forget();
+            Ok(response_stream(response))
+        })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .await
+        .expect("start cold background compaction");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+    assert!(!session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
+    assert!(!session.compaction_retry_cooldown_active_at(pi_js_compat::date::js_now_millis()));
+    session.dispose();
+}
+
+#[tokio::test]
+async fn expired_tool_turn_context_skips_background_compaction() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    let mut tool_turn = faux_assistant_message(
+        "tool turn",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            timestamp: Some(now - DEFAULT_PROMPT_CACHE_TTL_MS - 1_000.0),
+            ..Default::default()
+        },
+    );
+    tool_turn.usage.input = 80_000.0;
+    tool_turn.usage.total_tokens = 80_000.0;
+    append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(tool_turn.clone())));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_stream = Arc::clone(&calls);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, _options| {
+        calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        let response = rate_limited_error_response(&model);
+        Box::pin(async move { Ok(response_stream(response)) })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction_during_tool_turn(&tool_turn)
+        .await
+        .expect("tool turn background check");
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+    assert!(!session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
+    assert!(!session.compaction_retry_cooldown_active_at(pi_js_compat::date::js_now_millis()));
+    session.dispose();
+}
+
+#[tokio::test]
+async fn switched_model_skips_background_compaction_spawn() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let now = pi_js_compat::date::js_now_millis();
+    append_usage_anchor_at(&session, now, 80_000.0);
+    let mut other_model = session.model();
+    other_model.id = "faux-other".to_owned();
+    session.set_model(other_model).await.expect("switch active model");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_for_stream = Arc::clone(&calls);
+    let stream_fn: StreamFn = Arc::new(move |model, _context, _options| {
+        calls_for_stream.fetch_add(1, Ordering::SeqCst);
+        let response = rate_limited_error_response(&model);
+        Box::pin(async move { Ok(response_stream(response)) })
+    });
+    session.agent().set_stream_fn(stream_fn);
+
+    session
+        .start_background_compaction(80_000.0, 100_000.0)
+        .await
+        .expect("background start gate");
+
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+    assert!(!session.background_compaction_retry_active(pi_js_compat::date::js_now_millis()));
+    assert!(!session.compaction_retry_cooldown_active_at(pi_js_compat::date::js_now_millis()));
     session.dispose();
 }

@@ -443,3 +443,117 @@ async fn cancelled_background_compaction_still_emits_the_final_end_event() {
             .any(|entry| entry.entry_type() == "compaction")
     );
 }
+
+#[tokio::test]
+async fn idle_dispatch_rechecks_model_after_hook_before_provider_request() {
+    let env = env_with_pool(
+        json!({"enabled": true, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        Some(Arc::new(|_: &CompactionEvent| None)),
+        Some(json!({"overflow": ["faux/faux-1"]})),
+    )
+    .await;
+    let compaction_started = Arc::new(tokio::sync::Notify::new());
+    let compaction_release = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut captured = env.captured.lock().expect("captured");
+        captured.compaction_started = Some(Arc::clone(&compaction_started));
+        captured.compaction_release = Some(Arc::clone(&compaction_release));
+    }
+    append_usage_anchor(&env.session, 150_000.0);
+
+    let session = env.session.clone();
+    let task = tokio::spawn(async move { session.compact_before_stop(None).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), compaction_started.notified())
+        .await
+        .expect("idle compaction hook started");
+    let pool = env
+        .session
+        .model_registry()
+        .find("pool", "overflow")
+        .expect("configured pool");
+    env.session.set_model(pool).await.expect("switch model");
+    compaction_release.notify_one();
+    task.await.expect("idle compaction task").expect("idle compaction");
+
+    assert_eq!(env.faux.state().lock().expect("provider state").call_count, 0);
+    let events = env.events.lock().expect("events");
+    let end = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            AgentSessionEvent::CompactionEnd(end) if end.reason == "idle" => Some(end),
+            _ => None,
+        })
+        .expect("idle compaction end");
+    assert!(end.aborted && end.result.is_none() && end.error_message.is_none());
+    drop(events);
+    assert!(
+        !env.session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .any(|entry| entry.entry_type() == "compaction")
+    );
+    env.session.dispose();
+}
+
+#[tokio::test]
+async fn background_dispatch_rechecks_model_after_hook_before_provider_request() {
+    let env = env_with_pool(
+        json!({"enabled": true, "keepRecentMessages": 1, "reserveTokens": 0}),
+        None,
+        Some(Arc::new(|_: &CompactionEvent| None)),
+        Some(json!({"overflow": ["faux/faux-1"]})),
+    )
+    .await;
+    let compaction_started = Arc::new(tokio::sync::Notify::new());
+    let compaction_release = Arc::new(tokio::sync::Notify::new());
+    {
+        let mut captured = env.captured.lock().expect("captured");
+        captured.compaction_started = Some(Arc::clone(&compaction_started));
+        captured.compaction_release = Some(Arc::clone(&compaction_release));
+    }
+    env.faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::StopReason::Error),
+                error_message: Some("fatal".into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    append_usage_anchor(&env.session, 80_000.0);
+    env.session
+        .prompt("first", pi_coding_agent::core::agent_session::PromptOptions::default())
+        .await
+        .expect("first prompt");
+    tokio::time::timeout(std::time::Duration::from_secs(5), compaction_started.notified())
+        .await
+        .expect("background summary hook started");
+    assert_eq!(env.faux.state().lock().expect("provider state").call_count, 1);
+    let pool = env
+        .session
+        .model_registry()
+        .find("pool", "overflow")
+        .expect("configured pool");
+    env.session.set_model(pool).await.expect("switch model");
+    compaction_release.notify_one();
+    wait_for_background_compaction_end(&env.captured).await;
+
+    assert_eq!(
+        env.faux.state().lock().expect("provider state").call_count,
+        1,
+        "the stale background summary must not reach the provider"
+    );
+    assert!(
+        !env.session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .any(|entry| entry.entry_type() == "compaction")
+    );
+    env.session.dispose();
+}

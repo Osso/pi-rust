@@ -145,14 +145,20 @@ pub(crate) async fn complete_summarization(
     context: Context,
     mut options: SimpleStreamOptions,
     stream_fn: Option<&StreamFn>,
+    retry_until_ms: Option<f64>,
 ) -> Result<AssistantMessage, pi_agent_core::AgentError> {
     options.stream.cache_retention = Some(CacheRetention::None);
+    if retry_until_ms.is_some() {
+        // Proactive summaries keep every request inside their own cache window.
+        options.stream.request.max_retries = Some(0.0);
+    }
     let signal = options.stream.request.signal.clone();
     let stream_fn = stream_fn.cloned();
     let model = model.clone();
     crate::core::compaction::summarization_retry::retry_transient_summarization(
         move || complete_summary_once(model.clone(), context.clone(), options.clone(), stream_fn.clone()),
         signal.as_ref(),
+        retry_until_ms,
     )
     .await
 }
@@ -171,6 +177,7 @@ pub struct GenerateSummaryOptions<'a> {
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub session_id: Option<JsString>,
+    pub retry_until_ms: Option<f64>,
 }
 
 /// Result of materializing a provider-native compaction checkpoint into plaintext.
@@ -283,6 +290,7 @@ pub async fn materialize_compaction_summary(
             options.session_id.clone(),
         ),
         options.stream_fn,
+        None,
     )
     .await
     .map_err(|error| CompactionError::new(error.message()))?;
@@ -408,15 +416,27 @@ async fn request_summary(
     shorter: bool,
 ) -> Result<AssistantMessage, CompactionError> {
     let (context, completion_options) = build_summary_request(options, shorter)?;
-    complete_summarization(options.model, context, completion_options, options.stream_fn)
-        .await
-        .map_err(|error| CompactionError::new(error.message()))
+    complete_summarization(
+        options.model,
+        context,
+        completion_options,
+        options.stream_fn,
+        options.retry_until_ms,
+    )
+    .await
+    .map_err(|error| CompactionError::new(error.message()))
 }
 
 /// Generate a summary of the conversation using the LLM.
 pub async fn generate_summary(options: &GenerateSummaryOptions<'_>) -> Result<JsString, CompactionError> {
     let mut response = request_summary(options, false).await?;
-    if response.stop_reason == StopReason::Length && !options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+    let retry_window_open = options
+        .retry_until_ms
+        .is_none_or(|expiry| pi_js_compat::date::js_now_millis() < expiry);
+    if response.stop_reason == StopReason::Length
+        && !options.signal.as_ref().is_some_and(AbortSignal::aborted)
+        && retry_window_open
+    {
         response = request_summary(options, true).await?;
     }
     read_summarization_text(
@@ -436,6 +456,7 @@ pub struct CompactionSummaryOptions<'a> {
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub session_id: Option<JsString>,
+    pub retry_until_ms: Option<f64>,
 }
 
 fn build_history_summary_options<'a>(
@@ -455,6 +476,7 @@ fn build_history_summary_options<'a>(
         stream_fn: options.stream_fn,
         env: options.env.clone(),
         session_id: options.session_id.clone(),
+        retry_until_ms: options.retry_until_ms,
     }
 }
 
@@ -468,6 +490,7 @@ struct TurnPrefixSummaryRequestOptions<'a> {
     signal: Option<AbortSignal>,
     custom_instructions: Option<&'a JsString>,
     session_id: Option<JsString>,
+    retry_until_ms: Option<f64>,
 }
 
 /// Half the reserve, capped by the model output limit when it has one.
@@ -520,9 +543,15 @@ async fn generate_turn_prefix_summary(
     stream_fn: Option<&StreamFn>,
 ) -> Result<JsString, CompactionError> {
     let (context, request_options) = build_turn_prefix_summary_request(options)?;
-    let response = complete_summarization(options.model, context, request_options, stream_fn)
-        .await
-        .map_err(|error| CompactionError::new(error.message()))?;
+    let response = complete_summarization(
+        options.model,
+        context,
+        request_options,
+        stream_fn,
+        options.retry_until_ms,
+    )
+    .await
+    .map_err(|error| CompactionError::new(error.message()))?;
     read_summarization_text(
         &response,
         "Turn prefix summarization failed",
@@ -554,6 +583,7 @@ async fn generate_split_turn_summary(
             signal: options.signal.clone(),
             custom_instructions: options.custom_instructions,
             session_id: options.session_id.clone(),
+            retry_until_ms: options.retry_until_ms,
         },
         options.stream_fn,
     )

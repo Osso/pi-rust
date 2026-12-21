@@ -211,6 +211,7 @@ async fn generates_a_summary_with_the_exact_request_shape() {
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: Some(JsString::from("session-abc")),
+        retry_until_ms: None,
     })
     .await
     .expect("summary succeeds");
@@ -250,6 +251,7 @@ async fn uses_the_update_prompt_with_a_previous_summary_and_custom_focus() {
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: None,
+        retry_until_ms: None,
     })
     .await
     .expect("summary succeeds");
@@ -287,7 +289,7 @@ async fn honors_provider_retry_after_for_transient_summary_failures() {
         async move { Ok(response) }
     };
 
-    let result = retry_transient_summarization(request, None)
+    let result = retry_transient_summarization(request, None, None)
         .await
         .expect("the retry returns its successful response");
 
@@ -323,6 +325,7 @@ async fn retries_transient_summary_failures_and_returns_success() {
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: None,
+        retry_until_ms: None,
     })
     .await
     .expect("transient error is retried");
@@ -356,6 +359,7 @@ async fn stops_after_four_transient_summary_attempts() {
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: None,
+        retry_until_ms: None,
     })
     .await
     .expect_err("four transient failures remain an error");
@@ -391,6 +395,7 @@ async fn does_not_retry_rate_limits_or_deterministic_summary_errors() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: None,
+            retry_until_ms: None,
         })
         .await
         .expect_err("non-transient provider failure remains an error");
@@ -424,6 +429,7 @@ async fn stops_retrying_when_summary_generation_is_cancelled() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: None,
+            retry_until_ms: None,
         })
         .await
     });
@@ -456,6 +462,7 @@ async fn reports_summarization_failures_with_provider_detail() {
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: None,
+        retry_until_ms: None,
     })
     .await
     .expect_err("error response must fail");
@@ -488,6 +495,7 @@ async fn regenerates_a_shorter_summary_once_when_the_first_response_hits_the_tok
         stream_fn: Some(&stream_fn),
         env: None,
         session_id: None,
+        retry_until_ms: None,
     })
     .await
     .expect("the shorter regeneration succeeds");
@@ -510,6 +518,76 @@ async fn regenerates_a_shorter_summary_once_when_the_first_response_hits_the_tok
                 .contains("\n\nAdditional compaction focus requested by the user:\nfocus on blockers")
         );
     }
+}
+
+#[tokio::test]
+async fn length_and_provider_retry_policy_respects_the_cache_window() {
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+    let warm = pi_js_compat::date::js_now_millis() + 60_000.0;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![
+            response(StopReason::Length, "partial summary", None),
+            response(StopReason::Stop, "Concise summary", None),
+        ],
+    );
+    let result = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: None,
+        headers: None,
+        signal: None,
+        custom_instructions: None,
+        previous_summary: None,
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+        retry_until_ms: Some(warm),
+    })
+    .await
+    .expect("a warm shorter summary succeeds");
+    assert_eq!(result, "Concise summary");
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| call.max_retries == Some(0.0)));
+
+    let expired = pi_js_compat::date::js_now_millis() - 1.0;
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![
+            response(StopReason::Length, "partial summary", None),
+            response(StopReason::Stop, "Cold summary", None),
+        ],
+    );
+    let error = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: None,
+        headers: None,
+        signal: None,
+        custom_instructions: None,
+        previous_summary: None,
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+        retry_until_ms: Some(expired),
+    })
+    .await
+    .expect_err("a cold cache does not send the shorter request");
+    assert_eq!(
+        error.message(),
+        "Summarization failed: generation hit the token cap and the summary is incomplete"
+    );
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].max_retries, Some(0.0));
 }
 
 #[tokio::test]
@@ -543,6 +621,7 @@ async fn rejects_partial_summaries_after_a_second_cap_or_cancellation() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: None,
+            retry_until_ms: None,
         })
         .await
         .expect_err("partial summaries must not be used");
@@ -577,6 +656,7 @@ async fn compacts_with_file_operations_and_source_details() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: Some(JsString::from("session-abc")),
+            retry_until_ms: None,
         },
     )
     .await
@@ -625,6 +705,7 @@ async fn compact_rejects_an_empty_first_kept_entry_id() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: None,
+            retry_until_ms: None,
         },
     )
     .await
@@ -663,6 +744,7 @@ async fn split_turn_compaction_combines_history_and_prefix_summaries() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: Some(JsString::from("session-abc")),
+            retry_until_ms: None,
         },
     )
     .await
@@ -717,6 +799,7 @@ async fn carries_previous_summary_when_split_turn_has_no_history() {
             stream_fn: Some(&stream_fn),
             env: None,
             session_id: None,
+            retry_until_ms: None,
         },
     )
     .await

@@ -23,10 +23,15 @@ fn sample_jittered_delay(base_ms: u64) -> Result<Duration, AgentError> {
     Ok(Duration::from_secs_f64(delay_ms / 1_000.0))
 }
 
+fn retry_window_open(retry_until_ms: Option<f64>) -> bool {
+    retry_until_ms.is_none_or(|expiry| pi_js_compat::date::js_now_millis() < expiry)
+}
+
 /// Repeat a request after transient failures. Rate limits and deterministic errors return at once.
 pub async fn retry_transient_summarization<F, Fut>(
     mut request: F,
     signal: Option<&AbortSignal>,
+    retry_until_ms: Option<f64>,
 ) -> Result<AssistantMessage, AgentError>
 where
     F: FnMut() -> Fut,
@@ -36,6 +41,7 @@ where
     for base_delay_ms in SUMMARIZATION_RETRY_DELAYS_MS {
         if classify_provider_error(&response).kind != ProviderErrorKind::Transient
             || signal.is_some_and(AbortSignal::aborted)
+            || !retry_window_open(retry_until_ms)
         {
             return Ok(response);
         }
@@ -48,6 +54,12 @@ where
             _ => Duration::ZERO,
         };
         let delay = delay.max(retry_after);
+        if let Some(expiry) = retry_until_ms {
+            let remaining_ms = expiry - pi_js_compat::date::js_now_millis();
+            if remaining_ms <= 0.0 || delay.as_secs_f64() * 1_000.0 >= remaining_ms {
+                return Ok(response);
+            }
+        }
         if let Some(signal) = signal {
             tokio::select! {
                 () = tokio::time::sleep(delay) => {}
@@ -56,7 +68,7 @@ where
         } else {
             tokio::time::sleep(delay).await;
         }
-        if signal.is_some_and(AbortSignal::aborted) {
+        if signal.is_some_and(AbortSignal::aborted) || !retry_window_open(retry_until_ms) {
             return Ok(response);
         }
         response = request().await?;
@@ -94,7 +106,7 @@ mod tests {
             async { Ok(transient_error_response()) }
         };
 
-        let last_response = retry_transient_summarization(request, None)
+        let last_response = retry_transient_summarization(request, None, None)
             .await
             .expect("transient responses return after the bounded retries");
         assert_eq!(
@@ -125,7 +137,7 @@ mod tests {
         controller.abort(None);
         let signal = controller.signal();
 
-        let response = retry_transient_summarization(request, Some(&signal))
+        let response = retry_transient_summarization(request, Some(&signal), None)
             .await
             .expect("the previous response is returned when already aborted");
         assert_eq!(response.error_message.as_ref(), Some(&JsString::from(TRANSIENT_ERROR)));
@@ -141,10 +153,53 @@ mod tests {
             async { Err::<AssistantMessage, AgentError>(AgentError::new("summary request rejected")) }
         };
 
-        let error = retry_transient_summarization(request, None)
+        let error = retry_transient_summarization(request, None, None)
             .await
             .expect_err("request errors propagate");
         assert_eq!(error.message(), &JsString::from("summary request rejected"));
+        assert_eq!(request_count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retries_while_warm_and_skips_delays_that_end_after_expiry() {
+        let request_count = Arc::new(AtomicUsize::new(0));
+        let request_count_for_call = Arc::clone(&request_count);
+        let request = move || {
+            request_count_for_call.fetch_add(1, Ordering::SeqCst);
+            async { Ok(transient_error_response()) }
+        };
+
+        let warm = pi_js_compat::date::js_now_millis() + 60_000.0;
+        let _ = retry_transient_summarization(request, None, Some(warm))
+            .await
+            .expect("warm retries return the last response");
+        assert_eq!(request_count.load(Ordering::SeqCst), 4);
+
+        request_count.store(0, Ordering::SeqCst);
+        let mut retry_after = transient_error_response();
+        retry_after.retry_after_ms = Some(15_000.0);
+        let request_count_for_call = Arc::clone(&request_count);
+        let request = move || {
+            request_count_for_call.fetch_add(1, Ordering::SeqCst);
+            let retry_after = retry_after.clone();
+            async move { Ok(retry_after) }
+        };
+        let cold_after_delay = pi_js_compat::date::js_now_millis() + 10_000.0;
+        let _ = retry_transient_summarization(request, None, Some(cold_after_delay))
+            .await
+            .expect("a retry that would become cold is not sent");
+        assert_eq!(request_count.load(Ordering::SeqCst), 1);
+
+        request_count.store(0, Ordering::SeqCst);
+        let request_count_for_call = Arc::clone(&request_count);
+        let request = move || {
+            request_count_for_call.fetch_add(1, Ordering::SeqCst);
+            async { Ok(transient_error_response()) }
+        };
+        let expired = pi_js_compat::date::js_now_millis() - 1.0;
+        let _ = retry_transient_summarization(request, None, Some(expired))
+            .await
+            .expect("an expired policy returns the first response");
         assert_eq!(request_count.load(Ordering::SeqCst), 1);
     }
 }

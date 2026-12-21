@@ -118,6 +118,15 @@ impl AgentSession {
             return Ok(());
         }
         let model = self.inner.agent.model();
+        let Some(trigger) = self.find_last_assistant_message() else {
+            return Ok(());
+        };
+        if !self.inner.model_registry.is_message_from_model(&trigger, &model)
+            || !crate::core::idle_compaction::cache_is_warm(&trigger, now_ms)
+        {
+            return Ok(());
+        }
+        let cache_expires_at = crate::core::idle_compaction::cache_expires_at(&trigger);
         let settings = compaction_settings(&self.inner.settings_manager)?;
         if !settings.enabled && !self.extension_runner().has_handlers("compaction") {
             return Ok(());
@@ -157,6 +166,7 @@ impl AgentSession {
             model_provider: model.provider.clone(),
             model_id: model.id.clone(),
             model_api: model.api.clone(),
+            cache_expires_at,
             thinking_level: self.thinking_level(),
             system_prompt: self.system_prompt(),
             runner: self.extension_runner(),
@@ -228,6 +238,10 @@ impl AgentSession {
         let branch_entries = cache.branch_entries;
         let abort = cache.abort.signal();
         let runner = cache.runner;
+        let expected_provider = cache.model_provider.clone();
+        let expected_id = cache.model_id.clone();
+        let expected_api = cache.model_api.clone();
+        let cache_expires_at = cache.cache_expires_at;
         let started_at = now_millis();
         let extension_compaction =
             match emit_compaction_event(&runner, &preparation, &branch_entries, None, "threshold", false, &abort).await
@@ -240,10 +254,29 @@ impl AgentSession {
         let generated = match extension_compaction {
             Some(compaction) => Ok(compaction),
             None if !cache.settings.enabled => return,
-            None => match self.get_compaction_request_auth(&model).await {
-                Ok(auth) => self.run_local_compaction(&preparation, &auth, None, &abort).await,
-                Err(error) => Err(error),
-            },
+            None => {
+                let auth = self.get_compaction_request_auth(&model).await;
+                if !self.background_dispatch_is_current(
+                    &model,
+                    &expected_provider,
+                    &expected_id,
+                    &expected_api,
+                    cache_expires_at,
+                ) {
+                    let mut pending = lock(&self.inner.background_compaction_cache);
+                    if pending.as_ref().is_some_and(|cache| cache.token == token) {
+                        *pending = None;
+                    }
+                    return;
+                }
+                match auth {
+                    Ok(auth) => {
+                        self.run_local_compaction(&preparation, &auth, None, &abort, Some(cache_expires_at))
+                            .await
+                    }
+                    Err(error) => Err(error),
+                }
+            }
         };
         if abort.aborted() {
             return;
@@ -307,12 +340,27 @@ impl AgentSession {
         }
     }
 
+    fn background_dispatch_is_current(
+        &self,
+        captured_model: &Model,
+        expected_provider: &str,
+        expected_id: &str,
+        expected_api: &str,
+        cache_expires_at: f64,
+    ) -> bool {
+        let current_model = self.inner.agent.model();
+        let matches =
+            |model: &Model| model.provider == expected_provider && model.id == expected_id && model.api == expected_api;
+        matches(captured_model) && matches(&current_model) && pi_js_compat::date::js_now_millis() < cache_expires_at
+    }
+
     pub(super) async fn run_local_compaction(
         &self,
         preparation: &crate::core::compaction::CompactionPreparation,
         auth: &CompactionRequestAuth,
         custom_instructions: Option<&JsString>,
         abort: &AbortSignal,
+        retry_until_ms: Option<f64>,
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
         let stream_fn = self.inner.agent.stream_fn();
         let summary_options = crate::core::compaction::CompactionSummaryOptions {
@@ -325,6 +373,7 @@ impl AgentSession {
             stream_fn: Some(&stream_fn),
             env: auth.env.clone(),
             session_id: Some(self.session_id()),
+            retry_until_ms,
         };
         crate::core::compaction::compact(preparation, &auth.model, &summary_options)
             .await

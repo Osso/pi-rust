@@ -74,6 +74,7 @@ struct CapturedCall {
     cache_retention: Option<pi_ai::types::CacheRetention>,
     session_id: Option<JsString>,
     api_key: Option<JsString>,
+    max_retries: Option<f64>,
 }
 
 fn first_user_text(context: &Context) -> JsString {
@@ -109,6 +110,7 @@ fn scripted_stream(log: Arc<Mutex<Vec<CapturedCall>>>, responses: Vec<AssistantM
                 cache_retention: options.stream.cache_retention,
                 session_id: options.stream.session_id.clone(),
                 api_key: options.stream.request.api_key,
+                max_retries: options.stream.request.max_retries,
             });
         let message = responses
             .lock()

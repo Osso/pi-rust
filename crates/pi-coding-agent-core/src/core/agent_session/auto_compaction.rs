@@ -366,6 +366,7 @@ impl AgentSession {
         will_retry: bool,
         continue_after_compaction: bool,
     ) -> Result<bool, AgentSessionError> {
+        let idle_request_model = (reason == "idle").then(|| self.inner.agent.model());
         let settings = compaction_settings(&self.inner.settings_manager)?;
         if self.compaction_retry_cooldown_active() {
             return Ok(false);
@@ -414,10 +415,24 @@ impl AgentSession {
                 self.append_compaction_result(compaction, Some(from_extension), duration_ms)
                     .map(|result| (result, false))
             }
-            None => {
-                self.generate_builtin_auto_compaction(settings.enabled, &preparation, &abort, started_at)
-                    .await
-            }
+            None => match self
+                .generate_builtin_auto_compaction(
+                    reason,
+                    idle_request_model.as_ref(),
+                    settings.enabled,
+                    &preparation,
+                    &abort,
+                    started_at,
+                )
+                .await
+            {
+                Ok(Some(result)) => Ok(result),
+                Ok(None) => {
+                    self.cancel_auto_compaction(reason, &controller_abort);
+                    return Ok(false);
+                }
+                Err(error) => Err(error),
+            },
         };
         let should_continue = self
             .finish_auto_compaction(
@@ -473,28 +488,53 @@ impl AgentSession {
 
     pub(super) async fn generate_builtin_auto_compaction(
         &self,
+        reason: &str,
+        idle_request_model: Option<&Model>,
         enabled: bool,
         preparation: &crate::core::compaction::CompactionPreparation,
         abort: &AbortSignal,
         started_at: i64,
-    ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
+    ) -> Result<Option<(crate::core::compaction::CompactionResult, bool)>, AgentSessionError> {
         if !enabled {
-            Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE))
-        } else {
-            let model = self.inner.agent.model();
-            let generated = match self.get_compaction_request_auth(&model).await {
-                Ok(auth) => self.run_local_compaction(preparation, &auth, None, abort).await,
-                Err(error) => Err(error),
+            return Err(error(BUILT_IN_COMPACTION_DISABLED_MESSAGE));
+        }
+        let model = idle_request_model.cloned().unwrap_or_else(|| self.inner.agent.model());
+        let auth = self.get_compaction_request_auth(&model).await;
+        if abort.aborted() {
+            return Err(error("Compaction cancelled"));
+        }
+        let retry_until_ms = if reason == "idle" {
+            let Some(target) = self.find_idle_compaction_target() else {
+                return Ok(None);
             };
-            if abort.aborted() {
-                Err(error("Compaction cancelled"))
-            } else {
-                generated.and_then(|compaction| {
+            let current_model = self.inner.agent.model();
+            let same_model = current_model.provider == model.provider
+                && current_model.id == model.id
+                && current_model.api == model.api;
+            if !same_model {
+                return Ok(None);
+            }
+            Some(target.expires_at)
+        } else {
+            None
+        };
+        let generated = match auth {
+            Ok(auth) => {
+                self.run_local_compaction(preparation, &auth, None, abort, retry_until_ms)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
+        if abort.aborted() {
+            Err(error("Compaction cancelled"))
+        } else {
+            generated
+                .and_then(|compaction| {
                     let duration_ms = (now_millis() - started_at) as f64;
                     self.append_compaction_result(compaction, Some(false), duration_ms)
                         .map(|result| (result, false))
                 })
-            }
+                .map(Some)
         }
     }
 

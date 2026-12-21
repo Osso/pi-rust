@@ -25,6 +25,7 @@ async fn coding_compaction_propagates_failed_stream_message_without_adding_a_pre
     let error = generate_summary(&GenerateSummaryOptions {
         current_messages: &[],
         session_id: None,
+        retry_until_ms: None,
         model: &model,
         reserve_tokens: 100.0,
         api_key: None,

@@ -17,6 +17,10 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 - [x] Preserve numeric timestamps, including negative and fractional values.
 - Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
 
+### Dispatch freshness and retries
+
+- [x] Recheck immediately before the provider request that the captured model still matches the active provider/model/API and that the idle target is warm. Cancel stale attempts without a failure cooldown. Keep transient and shorter `Length` retries inside the cache expiry.
+
 ### Other opportunities
 
 - [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session` of a worker that is not in a busy turn, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started an idle summary, wait for it to finish, even if the unload deadline or cache expiry passes. A failed attempt does not block the stop. Do not start new work for daemon shutdown or forced termination.

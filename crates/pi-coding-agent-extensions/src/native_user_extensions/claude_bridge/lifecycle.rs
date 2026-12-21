@@ -249,6 +249,7 @@ async fn run_compaction_takeover(
                         stream_fn: Some(&stream),
                         env: None,
                         session_id: Some(ctx.session_manager()?.get_session_id().clone()),
+                        retry_until_ms: None,
                     },
                 )
                 .await
