@@ -4,16 +4,25 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 ## What it must do
 
-- [x] Schedule after dispatch finalization; compact once at the due time with reason `idle`, without retrying the turn.
-- [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference.
-- [x] At session start, schedule restored contexts only while the estimated cache is warm. Check expiry again after acquiring the turn lock. Do not catch up after expiry. Skip observers and errors; aborted messages remain eligible.
-- [x] Defer across busy tools and replace the deadline from the latest request timestamp.
-- [x] Re-arm idle compaction for a persisted session after a new process resumes it.
+### Timer and expiry
+
+- [x] Schedule after dispatch finalization. At the due time, compact an eligible context once with reason `idle`, without retrying the turn.
+- [x] Select only warm contexts, including on session start. If the due time has passed but the cache is still warm, run at the next opportunity. At or after estimated expiry, do not schedule or start idle compaction. Recheck expiry after acquiring the turn lock. Do not catch up after expiry.
+- [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference. Skip observers and errors; aborted messages remain eligible.
+- [x] Defer live compaction across busy tools and replace the deadline from the latest request timestamp.
+- [x] Re-arm idle compaction for a persisted session after a new process resumes it, subject to the same expiry check.
 - [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
 - [x] Compute due time at 90% of the cache lifetime: a positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
 - [x] Preserve numeric timestamps, including negative and fractional values.
 - Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
+
+### Other opportunities
+
+- [ ] Before [worker unload](idle-session-unload.md) or a graceful stop, attempt idle compaction while the context is still warm and eligible. Do not wait for the timer's 90% due time. Recheck eligibility before starting. Do not compact an expired or otherwise ineligible context on this path.
+- [ ] While a blocking [`ask_questions`](ask-questions.md) call waits for an answer, allow [background preparation](agent-session-background-compaction.md) for a warm, eligible context. Do not use nonblocking questions to trigger preparation. Do not install the result while the tool call is live. Install only at a normal safe compaction boundary if the prepared result is still valid.
+
+The warm-cache and timing rules in this spec apply only to idle compaction. They do not change required compaction (threshold or overflow recovery) or manual compaction.
 
 ## How it works
 
@@ -22,13 +31,14 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/idle_compaction.rs`: pure deadline calculation.
-- `crates/pi-coding-agent-core/src/core/agent_session.rs`: target selection, owned timer, lock/rechecks and auto compaction.
+- `crates/pi-coding-agent-core/src/core/agent_session/auto_compaction.rs`: target selection, owned timer, and execution rechecks under the turn lock.
 - `crates/pi-agent-core/src/agent/runtime.rs`: atomic latest-message/reference observation.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: native idle reason tag.
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, restore/reload, queue/model/disposal/manual-boundary, branch-navigation, process-restart, configured pool-member eligibility, and Codex pool-member TTL tests.
+- `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, queue/model/disposal/manual-boundary rechecks, branch navigation, process restart, and configured pool-member eligibility.
+- `crates/pi-coding-agent/tests/agent_session/part_10.rs::idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error`: startup schedules an overdue context while warm, but not at or after expiry; reload, observer, and error cases do not arm the timer.
 
 - `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
