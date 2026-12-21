@@ -158,40 +158,46 @@ async fn question_wait_prepares_one_compaction_only_when_blocking() {
         if should_generate {
             fixture.session.compact_before_stop().await.unwrap();
         }
-        let path = fixture.session.session_file().expect("session file");
-        let branch = SessionManager::open(&path, None, None).unwrap().get_branch(None);
-        let (question_index, result) = branch
-            .iter()
-            .enumerate()
-            .find_map(|(index, entry)| {
-                let entry = entry.as_message()?;
-                let result = entry.message.as_tool_result()?;
-                (result.tool_name == NAME).then(|| (index, result.clone()))
-            })
-            .expect("saved tool result");
-        assert!(!result.is_error);
-        let details = result.details.expect("question result details");
-        if blocking {
-            assert_eq!(details["answers"][QUESTION], JsValue::String(ANSWER.into()));
-        } else {
-            assert_eq!(details["queued"], JsValue::Bool(true));
+        assert_saved_question(&fixture, blocking, should_generate);
+        if !blocking {
             ui.answer.notify_one();
         }
-
-        let summaries: Vec<_> = branch
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| entry.as_compaction().map(|entry| (index, entry.summary.clone())))
-            .collect();
-        assert_eq!(summaries.len(), usize::from(should_generate));
-        if should_generate {
-            assert!(summaries[0].0 > question_index, "persist the answer before the summary");
-            assert_eq!(summaries[0].1, SUMMARY);
-        }
-        assert_eq!(
-            fixture.faux.state().lock().unwrap().call_count,
-            if should_generate { 4 } else { 3 }
-        );
         fixture.session.dispose();
     }
+}
+
+fn assert_saved_question(fixture: &Fixture, blocking: bool, should_generate: bool) {
+    let path = fixture.session.session_file().expect("session file");
+    let branch = SessionManager::open(&path, None, None).unwrap().get_branch(None);
+    let (question_index, result) = branch
+        .iter()
+        .enumerate()
+        .find_map(|(index, entry)| {
+            let entry = entry.as_message()?;
+            let result = entry.message.as_tool_result()?;
+            (result.tool_name == NAME).then(|| (index, result.clone()))
+        })
+        .expect("saved tool result");
+    assert!(!result.is_error);
+    let details = result.details.expect("question result details");
+    if blocking {
+        assert_eq!(details["answers"][QUESTION], JsValue::String(ANSWER.into()));
+    } else {
+        assert_eq!(details["queued"], JsValue::Bool(true));
+    }
+
+    let summaries: Vec<_> = branch
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.as_compaction().map(|entry| (index, entry.summary.clone())))
+        .collect();
+    assert_eq!(summaries.len(), usize::from(should_generate));
+    if should_generate {
+        assert!(summaries[0].0 > question_index, "persist the answer before the summary");
+        assert_eq!(summaries[0].1, SUMMARY);
+    }
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        if should_generate { 4 } else { 3 }
+    );
 }
