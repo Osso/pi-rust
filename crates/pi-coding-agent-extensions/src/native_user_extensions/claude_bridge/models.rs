@@ -2,10 +2,11 @@ use pi_ai::types::{Modality, Model, ModelCost, ModelThinkingLevel, ThinkingLevel
 use pi_js_compat::js_json::JsValue;
 
 const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-const MEASURED_ONE_M: [&str; 10] = [
+const MEASURED_ONE_M: [&str; 11] = [
     "claude-fable-5",
     "claude-fable-5-1",
     "claude-fable-5-2",
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-opus-5",
     "claude-opus-4-8",
@@ -194,7 +195,7 @@ mod tests {
     fn claude_bridge_catalog_has_user_models_measured_context_and_zero_cost() {
         let catalog = pi_ai::providers::models_data::provider_models("anthropic").unwrap();
         let models = project_models(catalog, &JsValue::Object(Default::default()));
-        for id in ["claude-opus-5-5", "claude-haiku-5-5"] {
+        for id in ["claude-opus-5-6", "claude-opus-5-5", "claude-haiku-5-5"] {
             let model = models.iter().find(|m| m.id == id).expect("user-enabled bridge model");
             assert_eq!(model.context_window, 1_000_000.0);
             assert!(model.name.ends_with("1M"));

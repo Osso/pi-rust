@@ -101,7 +101,15 @@ fn apply_deepseek_v4_compat(model: &mut JsValue) {
 }
 fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
     if same(model, "provider", "anthropic")
-        && is_id(model, &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+        && is_id(
+            model,
+            &[
+                "claude-opus-5-6",
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+            ],
+        )
     {
         let mut patch = object([]);
         if !same(model, "id", "claude-haiku-5-5") {
