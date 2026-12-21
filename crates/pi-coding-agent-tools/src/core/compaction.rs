@@ -464,7 +464,7 @@ pub fn find_cut_point(
 mod summary;
 pub(crate) use summary::complete_summary_once;
 pub use summary::{
-    CompactionSummaryOptions, GenerateSummaryOptions, MaterializeCompactionSummaryOptions,
+    CachedSummaryRequest, CompactionSummaryOptions, GenerateSummaryOptions, MaterializeCompactionSummaryOptions,
     MaterializeCompactionSummaryResult, compact, generate_summary, materialize_compaction_summary,
 };
 

@@ -12,9 +12,9 @@ use pi_ai::types::{
     StopReason, TextContent, Usage, UsageCost, UserContent, UserMessage, UserRole,
 };
 use pi_coding_agent::core::compaction::{
-    CompactionPreparation, CompactionSettings, CompactionSourceType, CompactionSummaryOptions, GenerateSummaryOptions,
-    MaterializeCompactionSummaryOptions, MaterializeCompactionSummaryResult, compact, generate_summary,
-    materialize_compaction_summary, summarization_retry::retry_transient_summarization,
+    CachedSummaryRequest, CompactionPreparation, CompactionSettings, CompactionSourceType, CompactionSummaryOptions,
+    GenerateSummaryOptions, MaterializeCompactionSummaryOptions, MaterializeCompactionSummaryResult, compact,
+    generate_summary, materialize_compaction_summary, summarization_retry::retry_transient_summarization,
 };
 use pi_coding_agent::core::session_manager::CompactionEntry;
 use serde_json::{Value, json};

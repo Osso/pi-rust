@@ -1,0 +1,105 @@
+//! Cache-driven summaries continue the request of the last turn.
+
+use super::*;
+use pi_ai::request::SimpleStreamOptions;
+use pi_ai::types::{Context, StopReason};
+
+type Requests = Arc<Mutex<Vec<(Context, SimpleStreamOptions)>>>;
+
+/// Answers every request with 150,000 context tokens and records what it received.
+fn recording_stream(requests: &Requests, reply: &'static str) -> StreamFn {
+    let requests = Arc::clone(requests);
+    Arc::new(move |model, context, options| {
+        lock(&requests).push((context, options));
+        let mut message = faux_assistant_message(reply, FauxAssistantMessageOptions::default());
+        message.api = model.api.clone();
+        message.provider = model.provider.clone();
+        message.model = model.id.clone();
+        message.timestamp = pi_js_compat::date::js_now_millis();
+        message.stop_reason = StopReason::Stop;
+        message.usage.input = 150_000.0;
+        message.usage.total_tokens = 150_000.0;
+        Box::pin(async move { Ok(response_stream(message)) })
+    })
+}
+
+fn json(value: impl serde::Serialize) -> serde_json::Value {
+    serde_json::to_value(value).expect("serializable request part")
+}
+
+#[tokio::test]
+async fn idle_summary_extends_the_request_of_the_last_turn() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let mut model = session.model();
+    model.context_window = 1_000_000.0;
+    session.set_model(model).await.expect("large context model");
+    session.agent().set_tools(vec![crate::core::tools::ls::create_ls_tool(
+        "/",
+        crate::core::tools::ls::LsToolOptions::default(),
+    )]);
+    let requests = Requests::default();
+    session.agent().set_stream_fn(recording_stream(&requests, "reply"));
+    session
+        .prompt("last question", PromptOptions::default())
+        .await
+        .expect("last turn");
+    session
+        .run_auto_compaction("idle", false, false)
+        .await
+        .expect("idle compaction");
+
+    let requests = lock(&requests).clone();
+    let [(turn, turn_options), (summary, summary_options)] = requests.as_slice() else {
+        panic!("expected one turn and one summary, got {}", requests.len());
+    };
+    assert_eq!(summary.system_prompt, turn.system_prompt);
+    assert_eq!(json(&summary.tools), json(&turn.tools));
+    assert_eq!(turn.tools.as_ref().map(Vec::len), Some(1));
+    let sent = turn.messages.len();
+    assert_eq!(json(&summary.messages[..sent]), json(&turn.messages));
+    // Only the reply of that turn and the instruction follow the shared prefix.
+    assert_eq!(summary.messages.len(), sent + 2);
+    assert!(json(&summary.messages[sent]).to_string().contains("reply"));
+    assert!(
+        json(&summary.messages[sent + 1])
+            .to_string()
+            .contains("context checkpoint summary")
+    );
+    assert_eq!(summary_options.reasoning, turn_options.reasoning);
+    assert_eq!(summary_options.thinking_budgets, turn_options.thinking_budgets);
+    assert_eq!(summary_options.stream.max_tokens, turn_options.stream.max_tokens);
+    assert_eq!(summary_options.stream.session_id, turn_options.stream.session_id);
+    assert_eq!(
+        summary_options.stream.cache_retention,
+        turn_options.stream.cache_retention
+    );
+    assert_eq!(json(&summary_options.stream.extra), json(&turn_options.stream.extra));
+    session.dispose();
+}
+
+#[tokio::test]
+async fn claude_bridge_does_not_start_a_cache_driven_summary() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let mut model = session.model();
+    model.provider = "claude-bridge".to_owned();
+    session.agent().set_model(model.clone());
+    let mut reply = faux_assistant_message("reply", FauxAssistantMessageOptions::default());
+    reply.provider = model.provider;
+    reply.model = model.id;
+    reply.timestamp = pi_js_compat::date::js_now_millis();
+    reply.usage.input = 150_000.0;
+    reply.usage.total_tokens = 150_000.0;
+    append_message_to_session_and_agent(&session, AgentMessage::Assistant(Box::new(reply)));
+    let requests = Requests::default();
+    session.agent().set_stream_fn(recording_stream(&requests, "summary"));
+
+    assert!(session.find_idle_compaction_target().is_none());
+    session
+        .start_background_compaction(100_000.0, 100_000.0)
+        .await
+        .expect("background start gate");
+
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+    assert!(lock(&requests).is_empty());
+    session.dispose();
+}

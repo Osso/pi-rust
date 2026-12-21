@@ -73,6 +73,10 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.";
 
+const CACHED_SUMMARIZATION_PROMPT: &str = "Pause the work above and write its context checkpoint summary now. Reply with the summary text only. Do not call tools, and do not continue, answer or act on the conversation.
+
+If the conversation starts with an earlier summary, update it: keep what is still current and drop what is superseded. The most recent messages stay in the context after your summary, so cover them only as the current state.";
+
 const COMPACTION_MATERIALIZATION_PROMPT: &str = "Write the complete plaintext continuation summary represented by the preceding compaction checkpoint.
 
 Return only the summary text. Preserve all context needed to continue the work, including goals, constraints, completed progress, in-progress work, decisions, next steps, and critical file or error details.
@@ -114,6 +118,7 @@ fn create_summarization_options(
             },
             session_id,
             max_tokens: Some(max_tokens),
+            cache_retention: Some(CacheRetention::None),
             ..StreamOptions::default()
         },
         ..SimpleStreamOptions::default()
@@ -147,7 +152,6 @@ pub(crate) async fn complete_summarization(
     stream_fn: Option<&StreamFn>,
     retry_until_ms: Option<f64>,
 ) -> Result<AssistantMessage, pi_agent_core::AgentError> {
-    options.stream.cache_retention = Some(CacheRetention::None);
     if retry_until_ms.is_some() {
         // Proactive summaries keep every request inside their own cache window.
         options.stream.request.max_retries = Some(0.0);
@@ -177,7 +181,6 @@ pub struct GenerateSummaryOptions<'a> {
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub session_id: Option<JsString>,
-    pub retry_until_ms: Option<f64>,
 }
 
 /// Result of materializing a provider-native compaction checkpoint into plaintext.
@@ -323,16 +326,20 @@ fn build_compaction_instructions(base_prompt: &str, custom_instructions: Option<
     instructions
 }
 
+fn summary_budget_instruction(max_tokens: f64, shorter: bool) -> String {
+    let (style, fraction) = if shorter { ("shorter", 0.25) } else { ("concise", 0.5) };
+    let target = (max_tokens * fraction).floor().max(1.0);
+    format!(
+        "Write a {style} summary of at most {target} tokens. Compress old details to preserve current facts and unresolved work."
+    )
+}
+
 fn build_summary_prompt(
     options: &GenerateSummaryOptions<'_>,
     max_tokens: f64,
     shorter: bool,
 ) -> Result<JsString, CompactionError> {
-    let (style, fraction) = if shorter { ("shorter", 0.25) } else { ("concise", 0.5) };
-    let target = (max_tokens * fraction).floor().max(1.0);
-    let budget = format!(
-        "Write a {style} summary of at most {target} tokens. Compress old details to preserve current facts and unresolved work."
-    );
+    let budget = summary_budget_instruction(max_tokens, shorter);
     let previous_summary = options.previous_summary.filter(|summary| !summary.is_empty());
     let summary_prompt = if previous_summary.is_some() {
         UPDATE_SUMMARIZATION_PROMPT
@@ -416,27 +423,15 @@ async fn request_summary(
     shorter: bool,
 ) -> Result<AssistantMessage, CompactionError> {
     let (context, completion_options) = build_summary_request(options, shorter)?;
-    complete_summarization(
-        options.model,
-        context,
-        completion_options,
-        options.stream_fn,
-        options.retry_until_ms,
-    )
-    .await
-    .map_err(|error| CompactionError::new(error.message()))
+    complete_summarization(options.model, context, completion_options, options.stream_fn, None)
+        .await
+        .map_err(|error| CompactionError::new(error.message()))
 }
 
 /// Generate a summary of the conversation using the LLM.
 pub async fn generate_summary(options: &GenerateSummaryOptions<'_>) -> Result<JsString, CompactionError> {
     let mut response = request_summary(options, false).await?;
-    let retry_window_open = options
-        .retry_until_ms
-        .is_none_or(|expiry| pi_js_compat::date::js_now_millis() < expiry);
-    if response.stop_reason == StopReason::Length
-        && !options.signal.as_ref().is_some_and(AbortSignal::aborted)
-        && retry_window_open
-    {
+    if response.stop_reason == StopReason::Length && !options.signal.as_ref().is_some_and(AbortSignal::aborted) {
         response = request_summary(options, true).await?;
     }
     read_summarization_text(
@@ -445,6 +440,79 @@ pub async fn generate_summary(options: &GenerateSummaryOptions<'_>) -> Result<Js
         "Compaction summarization returned no text",
     )
 }
+
+/// The request the next turn would send. Its prefix is in the provider's cache until `expires_at_ms`.
+#[derive(Clone)]
+pub struct CachedSummaryRequest {
+    pub context: Context,
+    pub options: SimpleStreamOptions,
+    pub expires_at_ms: f64,
+}
+
+/// Appends only the instruction: a change to the system prompt, tools, thinking or tool choice would miss the cache.
+fn append_summary_instruction(
+    cached: &CachedSummaryRequest,
+    max_tokens: f64,
+    custom_instructions: Option<&JsString>,
+    shorter: bool,
+) -> Context {
+    let text = JsString::from(CACHED_SUMMARIZATION_PROMPT)
+        + "\n\n"
+        + summary_budget_instruction(max_tokens, shorter).as_str()
+        + "\n\n"
+        + build_compaction_instructions(SUMMARIZATION_PROMPT, custom_instructions);
+    let mut context = cached.context.clone();
+    context.messages.push(Message::User(UserMessage {
+        role: UserRole::Tag,
+        content: UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(text))]),
+        input_source: None,
+        provider_native: None,
+        timestamp: pi_js_compat::date::js_now_millis(),
+    }));
+    context
+}
+
+/// One summary of the whole context. The reply is only read, so a tool call in it never runs.
+async fn generate_cached_summary(
+    cached: &CachedSummaryRequest,
+    reserve_tokens: f64,
+    options: &CompactionSummaryOptions<'_>,
+) -> Result<JsString, CompactionError> {
+    let max_tokens = get_summarization_max_tokens(options.model, reserve_tokens);
+    let request = |shorter| {
+        let mut stream_options = cached.options.clone();
+        stream_options.stream.request.signal = options.signal.clone();
+        complete_summarization(
+            options.model,
+            append_summary_instruction(cached, max_tokens, options.custom_instructions, shorter),
+            stream_options,
+            options.stream_fn,
+            Some(cached.expires_at_ms),
+        )
+    };
+    let mut response = request(false)
+        .await
+        .map_err(|error| CompactionError::new(error.message()))?;
+    if response.stop_reason == StopReason::Length
+        && !options.signal.as_ref().is_some_and(AbortSignal::aborted)
+        && pi_js_compat::date::js_now_millis() < cached.expires_at_ms
+    {
+        response = request(true)
+            .await
+            .map_err(|error| CompactionError::new(error.message()))?;
+    }
+    if response.stop_reason == StopReason::ToolUse {
+        return Err(CompactionError::new(
+            "Summarization failed: the model called a tool instead of writing the summary",
+        ));
+    }
+    read_summarization_text(
+        &response,
+        "Summarization failed",
+        "Compaction summarization returned no text",
+    )
+}
+
 /// Options shared by the summary calls inside [`compact`].
 pub struct CompactionSummaryOptions<'a> {
     pub model: &'a Model,
@@ -456,7 +524,8 @@ pub struct CompactionSummaryOptions<'a> {
     pub stream_fn: Option<&'a StreamFn>,
     pub env: Option<pi_ai::types::ProviderEnv>,
     pub session_id: Option<JsString>,
-    pub retry_until_ms: Option<f64>,
+    /// Continue the cached conversation instead of sending it as text.
+    pub cached: Option<CachedSummaryRequest>,
 }
 
 fn build_history_summary_options<'a>(
@@ -476,7 +545,6 @@ fn build_history_summary_options<'a>(
         stream_fn: options.stream_fn,
         env: options.env.clone(),
         session_id: options.session_id.clone(),
-        retry_until_ms: options.retry_until_ms,
     }
 }
 
@@ -490,7 +558,6 @@ struct TurnPrefixSummaryRequestOptions<'a> {
     signal: Option<AbortSignal>,
     custom_instructions: Option<&'a JsString>,
     session_id: Option<JsString>,
-    retry_until_ms: Option<f64>,
 }
 
 /// Half the reserve, capped by the model output limit when it has one.
@@ -543,15 +610,9 @@ async fn generate_turn_prefix_summary(
     stream_fn: Option<&StreamFn>,
 ) -> Result<JsString, CompactionError> {
     let (context, request_options) = build_turn_prefix_summary_request(options)?;
-    let response = complete_summarization(
-        options.model,
-        context,
-        request_options,
-        stream_fn,
-        options.retry_until_ms,
-    )
-    .await
-    .map_err(|error| CompactionError::new(error.message()))?;
+    let response = complete_summarization(options.model, context, request_options, stream_fn, None)
+        .await
+        .map_err(|error| CompactionError::new(error.message()))?;
     read_summarization_text(
         &response,
         "Turn prefix summarization failed",
@@ -583,7 +644,6 @@ async fn generate_split_turn_summary(
             signal: options.signal.clone(),
             custom_instructions: options.custom_instructions,
             session_id: options.session_id.clone(),
-            retry_until_ms: options.retry_until_ms,
         },
         options.stream_fn,
     )
@@ -595,6 +655,9 @@ async fn generate_compaction_summary(
     preparation: &CompactionPreparation,
     options: &CompactionSummaryOptions<'_>,
 ) -> Result<JsString, CompactionError> {
+    if let Some(cached) = &options.cached {
+        return generate_cached_summary(cached, preparation.settings.reserve_tokens, options).await;
+    }
     if preparation.is_split_turn && !preparation.turn_prefix_messages.is_empty() {
         return generate_split_turn_summary(preparation, options).await;
     }

@@ -53,7 +53,7 @@ pub(super) async fn stream_assistant_response(
     finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
 }
 
-async fn build_llm_context(
+pub(in crate::agent) async fn build_llm_context(
     context: &AgentContext,
     config: &AgentLoopConfig,
     signal: Option<&AbortSignal>,

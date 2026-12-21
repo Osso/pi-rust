@@ -30,6 +30,7 @@ use crate::agent::types::{
 
 mod assistant_stream;
 mod tool_execution;
+pub(super) use assistant_stream::build_llm_context;
 use assistant_stream::stream_assistant_response;
 use tool_execution::{execute_tool_calls, llm_tool, prepare_assistant_tool_executions, tool_calls_of};
 

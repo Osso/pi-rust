@@ -16,6 +16,7 @@ const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
 const DEFAULT_PROMPT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
 const NEAR_EXPIRY_MARGIN_MS: f64 = 10_000.0;
 
+mod cached_summary;
 #[cfg(target_os = "linux")]
 mod memory;
 mod ordering;
@@ -400,17 +401,12 @@ fn assert_background_retry_request_trace(requests: &[serde_json::Value]) {
     assert_eq!(
         request_roles,
         [
-            vec!["user".to_owned()],
-            vec![
-                "user".to_owned(),
-                "assistant".to_owned(),
-                "user".to_owned(),
-                "assistant".to_owned(),
-                "user".to_owned()
-            ],
-            vec!["user".to_owned()],
-            vec!["user".to_owned()],
-            vec!["user".to_owned()]
+            // The speculative summary continues the conversation; the overflow summary sends it as text.
+            vec!["user", "assistant", "user", "assistant", "user"],
+            vec!["user", "assistant", "user", "assistant", "user"],
+            vec!["user"],
+            vec!["user"],
+            vec!["user"]
         ]
     );
     let request_text = requests.iter().map(serde_json::Value::to_string).collect::<Vec<_>>();

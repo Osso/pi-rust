@@ -71,6 +71,9 @@ impl AgentSession {
         if !self.inner.model_registry.is_message_from_model(&message, &model) {
             return None;
         }
+        if !crate::core::idle_compaction::can_summarize_from_cache(&model) {
+            return None;
+        }
         if self.idle_message_precedes_compaction(&message, &identity) {
             return None;
         }
@@ -503,10 +506,14 @@ impl AgentSession {
         if abort.aborted() {
             return Err(error("Compaction cancelled"));
         }
-        let retry_until_ms = if reason == "idle" {
+        let cached = if reason == "idle" {
             let Some(target) = self.find_idle_compaction_target() else {
                 return Ok(None);
             };
+            let cached = self.cached_summary_request(abort, target.expires_at).await?;
+            if self.find_idle_compaction_target().is_none() {
+                return Ok(None);
+            }
             let current_model = self.inner.agent.model();
             let same_model = current_model.provider == model.provider
                 && current_model.id == model.id
@@ -514,15 +521,12 @@ impl AgentSession {
             if !same_model {
                 return Ok(None);
             }
-            Some(target.expires_at)
+            Some(cached)
         } else {
             None
         };
         let generated = match auth {
-            Ok(auth) => {
-                self.run_local_compaction(preparation, &auth, None, abort, retry_until_ms)
-                    .await
-            }
+            Ok(auth) => self.run_local_compaction(preparation, &auth, None, abort, cached).await,
             Err(error) => Err(error),
         };
         if abort.aborted() {

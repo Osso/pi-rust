@@ -106,15 +106,18 @@ impl AgentSession {
         )
     }
 
+    fn has_compaction_in_progress(&self) -> bool {
+        lock(&self.inner.background_compaction_cache).is_some()
+            || lock(&self.inner.auto_compaction_abort_controller).is_some()
+            || lock(&self.inner.compaction_abort_controller).is_some()
+    }
+
     async fn spawn_background_compaction(&self) -> Result<(), AgentSessionError> {
         let now_ms = pi_js_compat::date::js_now_millis();
         if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
             return Ok(());
         }
-        if lock(&self.inner.background_compaction_cache).is_some()
-            || lock(&self.inner.auto_compaction_abort_controller).is_some()
-            || lock(&self.inner.compaction_abort_controller).is_some()
-        {
+        if self.has_compaction_in_progress() {
             return Ok(());
         }
         let model = self.inner.agent.model();
@@ -123,10 +126,11 @@ impl AgentSession {
         };
         if !self.inner.model_registry.is_message_from_model(&trigger, &model)
             || !crate::core::idle_compaction::cache_is_warm(&trigger, now_ms)
+            || !crate::core::idle_compaction::can_summarize_from_cache(&model)
         {
             return Ok(());
         }
-        let cache_expires_at = crate::core::idle_compaction::cache_expires_at(&trigger);
+        let expires_at_ms = crate::core::idle_compaction::cache_expires_at(&trigger);
         let settings = compaction_settings(&self.inner.settings_manager)?;
         if !settings.enabled && !self.extension_runner().has_handlers("compaction") {
             return Ok(());
@@ -140,6 +144,12 @@ impl AgentSession {
         let Some(preparation) = preparation else {
             return Ok(());
         };
+        let abort = AbortController::new();
+        let cached_request = self.cached_summary_request(&abort.signal(), expires_at_ms).await?;
+        // Building the request can wait for a context hook, so another compaction may have started.
+        if self.has_compaction_in_progress() {
+            return Ok(());
+        }
         static NEXT_BACKGROUND_COMPACTION_TOKEN: AtomicU64 = AtomicU64::new(1);
         let token = NEXT_BACKGROUND_COMPACTION_TOKEN.fetch_add(1, Ordering::SeqCst);
         let weak = Arc::downgrade(&self.inner);
@@ -166,11 +176,11 @@ impl AgentSession {
             model_provider: model.provider.clone(),
             model_id: model.id.clone(),
             model_api: model.api.clone(),
-            cache_expires_at,
+            cached_request,
             thinking_level: self.thinking_level(),
             system_prompt: self.system_prompt(),
             runner: self.extension_runner(),
-            abort: AbortController::new(),
+            abort,
             compaction: None,
             from_extension: false,
             generation_duration_ms: None,
@@ -241,7 +251,7 @@ impl AgentSession {
         let expected_provider = cache.model_provider.clone();
         let expected_id = cache.model_id.clone();
         let expected_api = cache.model_api.clone();
-        let cache_expires_at = cache.cache_expires_at;
+        let cached_request = cache.cached_request;
         let started_at = now_millis();
         let extension_compaction =
             match emit_compaction_event(&runner, &preparation, &branch_entries, None, "threshold", false, &abort).await
@@ -261,7 +271,7 @@ impl AgentSession {
                     &expected_provider,
                     &expected_id,
                     &expected_api,
-                    cache_expires_at,
+                    cached_request.expires_at_ms,
                 ) {
                     let mut pending = lock(&self.inner.background_compaction_cache);
                     if pending.as_ref().is_some_and(|cache| cache.token == token) {
@@ -271,7 +281,7 @@ impl AgentSession {
                 }
                 match auth {
                     Ok(auth) => {
-                        self.run_local_compaction(&preparation, &auth, None, &abort, Some(cache_expires_at))
+                        self.run_local_compaction(&preparation, &auth, None, &abort, Some(cached_request))
                             .await
                     }
                     Err(error) => Err(error),
@@ -354,13 +364,32 @@ impl AgentSession {
         matches(captured_model) && matches(&current_model) && pi_js_compat::date::js_now_millis() < cache_expires_at
     }
 
+    /// The next turn's request, for a summary that reads the conversation from the provider's cache.
+    pub(super) async fn cached_summary_request(
+        &self,
+        abort: &AbortSignal,
+        expires_at_ms: f64,
+    ) -> Result<crate::core::compaction::CachedSummaryRequest, AgentSessionError> {
+        let (context, options) = self
+            .inner
+            .agent
+            .next_request(Some(abort))
+            .await
+            .map_err(|failure| error(failure.message().clone()))?;
+        Ok(crate::core::compaction::CachedSummaryRequest {
+            context,
+            options,
+            expires_at_ms,
+        })
+    }
+
     pub(super) async fn run_local_compaction(
         &self,
         preparation: &crate::core::compaction::CompactionPreparation,
         auth: &CompactionRequestAuth,
         custom_instructions: Option<&JsString>,
         abort: &AbortSignal,
-        retry_until_ms: Option<f64>,
+        cached: Option<crate::core::compaction::CachedSummaryRequest>,
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
         let stream_fn = self.inner.agent.stream_fn();
         let summary_options = crate::core::compaction::CompactionSummaryOptions {
@@ -373,7 +402,7 @@ impl AgentSession {
             stream_fn: Some(&stream_fn),
             env: auth.env.clone(),
             session_id: Some(self.session_id()),
-            retry_until_ms,
+            cached,
         };
         crate::core::compaction::compact(preparation, &auth.model, &summary_options)
             .await

@@ -115,7 +115,7 @@ pub(super) struct BackgroundCompactionCache {
     pub(super) model_provider: String,
     pub(super) model_id: String,
     pub(super) model_api: String,
-    pub(super) cache_expires_at: f64,
+    pub(super) cached_request: crate::core::compaction::CachedSummaryRequest,
     pub(super) thinking_level: ThinkingLevel,
     pub(super) system_prompt: JsString,
     pub(super) runner: ExtensionRunner,

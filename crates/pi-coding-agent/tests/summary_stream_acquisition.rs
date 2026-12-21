@@ -38,7 +38,6 @@ async fn summary_and_materialization_propagate_acquisition_failure_without_retry
     let failure = generate_summary(&GenerateSummaryOptions {
         current_messages: &[user],
         session_id: None,
-        retry_until_ms: None,
         model: &model,
         reserve_tokens: 2000.0,
         api_key: None,

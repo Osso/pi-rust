@@ -275,6 +275,18 @@ impl Agent {
         })
     }
 
+    /// The request the next turn would send, without starting a turn. A caller that only appends
+    /// messages keeps the provider's cached prefix.
+    pub async fn next_request(
+        &self,
+        signal: Option<&AbortSignal>,
+    ) -> Result<(pi_ai::types::Context, SimpleStreamOptions), AgentError> {
+        let context = self.create_context_snapshot();
+        let config = self.create_loop_config(true);
+        let request = build_llm_context(&context, &config, signal, None).await?;
+        Ok((request, config.stream_options))
+    }
+
     fn build_stream_options(&self, thinking_level: ThinkingLevel) -> SimpleStreamOptions {
         let mut stream_options = self
             .inner
