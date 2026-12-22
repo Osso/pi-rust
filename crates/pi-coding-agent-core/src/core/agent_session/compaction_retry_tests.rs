@@ -141,8 +141,14 @@ async fn create_session_with_compaction_settings(
 
 fn append_message_to_session_and_agent(
     session: &AgentSession,
-    message: AgentMessage,
+    mut message: AgentMessage,
 ) -> pi_agent_core::agent::AgentMessageIdentity {
+    if let AgentMessage::Assistant(assistant) = &mut message {
+        // A real turn records the prefix of its request.
+        let request = futures_util::FutureExt::now_or_never(session.agent().next_request(None));
+        let (context, options) = request.expect("no pending context hook").expect("next request");
+        assistant.request_prefix_hash = Some(context.prefix_hash(options.reasoning));
+    }
     let identity = session.agent().append_message(message.clone());
     let mut manager = session.session_manager();
     let entry_id = manager.append_message(message).expect("session message");
@@ -637,6 +643,7 @@ async fn aborted_auto_compaction_does_not_count_toward_rate_limit_cap() {
 #[tokio::test]
 async fn transient_background_failure_waits_before_restarting() {
     let (session, _directory) = create_compaction_retry_session().await;
+    append_usage_anchor_at(&session, pi_js_compat::date::js_now_millis(), 100_000.0);
     let request_count = Arc::new(AtomicUsize::new(0));
     let request_count_for_stream = Arc::clone(&request_count);
     let stream_started = Arc::new(tokio::sync::Notify::new());

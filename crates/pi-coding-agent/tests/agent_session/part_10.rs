@@ -107,6 +107,7 @@ fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
         _ => CODEX_IDLE_DUE_MS as i64 + 1000,
     };
     let timestamp = pi_ai::request::now_millis() as f64 - age as f64;
+    let request_prefix_hash = cached_prefix::cached_prefix_hash(&fixture.session);
     let mut manager = fixture.session.session_manager();
     for index in [0, 1] {
         manager
@@ -119,7 +120,10 @@ fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
             }))
             .unwrap();
         manager
-            .append_message(AgentMessage::Assistant(Box::new(restored_answer(scenario, timestamp))))
+            .append_message(AgentMessage::Assistant(Box::new(pi_ai::AssistantMessage {
+                request_prefix_hash: request_prefix_hash.clone(),
+                ..restored_answer(scenario, timestamp)
+            })))
             .unwrap();
     }
     let (context, identities) = manager.build_session_context_with_identities();

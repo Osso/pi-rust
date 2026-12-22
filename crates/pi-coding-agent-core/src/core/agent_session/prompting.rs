@@ -235,9 +235,9 @@ impl AgentSession {
         let messages = Self::create_before_agent_start_messages(payloads);
         let system_prompt_override = result.and_then(|result| result.system_prompt);
         *lock(&self.inner.system_prompt_override) = system_prompt_override.clone();
-        self.inner
-            .agent
-            .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
+        let run_prompt = system_prompt_override.unwrap_or_else(|| base_prompt.clone());
+        self.record_system_prompt_addition(&base_prompt, &run_prompt)?;
+        self.inner.agent.set_system_prompt(run_prompt);
         Ok(messages)
     }
 

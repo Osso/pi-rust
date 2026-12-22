@@ -37,6 +37,8 @@ fn streamed_update_serializes_without_an_intermediate_message_tree() {
 mod bash_parity;
 #[path = "agent_session_before_agent_start.rs"]
 mod before_agent_start;
+#[path = "support/cached_prefix.rs"]
+mod cached_prefix;
 #[path = "support/env_probe.rs"]
 mod env_probe;
 #[path = "agent_session_extension_events.rs"]

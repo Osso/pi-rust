@@ -82,6 +82,7 @@ impl AgentSession {
             identity,
             due_at,
             expires_at: crate::core::idle_compaction::cache_expires_at(&message),
+            request_prefix_hash: message.request_prefix_hash,
         })
     }
 
@@ -510,7 +511,12 @@ impl AgentSession {
             let Some(target) = self.find_idle_compaction_target() else {
                 return Ok(None);
             };
-            let cached = self.cached_summary_request(abort, target.expires_at).await?;
+            let Some(cached) = self
+                .cached_summary_request(abort, target.request_prefix_hash.as_deref(), target.expires_at)
+                .await?
+            else {
+                return Ok(None);
+            };
             if self.find_idle_compaction_target().is_none() {
                 return Ok(None);
             }

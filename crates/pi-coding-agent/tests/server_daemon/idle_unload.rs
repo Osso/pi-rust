@@ -106,17 +106,51 @@ async fn attach_control(client: &mut tokio::io::BufReader<UnixStream>, session: 
     );
 }
 
-fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, seed: WarmSeed) -> std::path::PathBuf {
+/// Runs one real turn in another daemon and returns the records it saved. A restored session must
+/// rebuild the request prefix of that turn before it may start an early summary.
+async fn records_of_real_turn(fixture: &RealDaemonFixture, provider: &MockProvider) -> Vec<serde_json::Value> {
+    let id = "prefix-turn";
+    let path = fixture.seed_ended_session(id);
+    let (mut server, mut client) = start_fixture_with_idle(fixture, 60_000).await;
+    let session = resume_saved(fixture, &mut client, id).await;
+    attach_control(&mut client, &session).await;
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"warm the cache"}),
+    )
+    .await;
+    let (stream, _) = provider.request().await;
+    reply_with_tool(stream, "end", "end_turn", json!({"reason":"warm"}), Some("warm")).await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let saved = std::fs::read_to_string(path).unwrap();
+    saved.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+async fn seed_warm_session(
+    fixture: &RealDaemonFixture,
+    provider: &MockProvider,
+    id: &str,
+    seed: WarmSeed,
+) -> std::path::PathBuf {
     let models = fixture.path("agent/models.json");
     let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&models).unwrap()).unwrap();
     config["providers"]["demo"]["models"][0]["contextWindow"] = json!(1_000_000);
     std::fs::write(models, config.to_string()).unwrap();
+    let real_turn = records_of_real_turn(fixture, provider).await;
     let path = fixture.seed_ended_session(id);
     let mut records: Vec<serde_json::Value> = std::fs::read_to_string(&path)
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    for entry in real_turn.iter().filter(|entry| entry["type"] == "custom") {
+        let mut entry = entry.clone();
+        entry["parentId"] = records.last().unwrap()["id"].clone();
+        records.push(entry);
+    }
     for index in 0..24 {
         for template in [1, 2] {
             let mut record = records[template].clone();
@@ -134,6 +168,8 @@ fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, seed: WarmSeed) -> s
     if let Some(timestamp) = timestamp {
         message["timestamp"] = json!(timestamp);
     }
+    let mut hashes = real_turn.iter().map(|record| &record["message"]["requestPrefixHash"]);
+    message["requestPrefixHash"] = hashes.rfind(|hash| hash.is_string()).unwrap().clone();
     let usage = &mut message["usage"];
     usage["cacheRead"] = json!(348332);
     usage["cacheWrite1h"] = json!(1711);
@@ -208,7 +244,7 @@ async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         let id = "warm-session";
-        let path = seed_warm_session(&fixture, id, seed);
+        let path = seed_warm_session(&fixture, &provider, id, seed).await;
         // The 90% timer fires first for a due context. Hold its request across the unload deadline.
         let (_, provider_task) = spawn_warm_provider(provider, matches!(seed, WarmSeed::Due)).await;
         let (mut server, mut client) = start_fixture_with_idle(&fixture, if explicit { 60_000 } else { 400 }).await;
@@ -257,7 +293,7 @@ async fn scheduled_release_compacts_only_when_the_cache_expires_before_the_wake(
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         let id = "scheduled-warm-session";
-        let path = seed_warm_session(&fixture, id, seed);
+        let path = seed_warm_session(&fixture, &provider, id, seed).await;
         let (requests, provider_task) = spawn_warm_provider(provider, false).await;
         let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
         let session = resume_saved(&fixture, &mut client, id).await;
@@ -728,7 +764,7 @@ async fn repeated_manual_unload_joins_the_attempt_that_is_writing_a_summary() {
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let id = "repeat-unload";
-    seed_warm_session(&fixture, id, WarmSeed::Fresh);
+    seed_warm_session(&fixture, &provider, id, WarmSeed::Fresh).await;
     let (requests, provider_task) = spawn_warm_provider(provider, true).await;
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
     let session = resume_saved(&fixture, &mut client, id).await;

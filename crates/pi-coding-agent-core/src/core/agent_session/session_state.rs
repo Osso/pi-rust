@@ -50,6 +50,7 @@ pub(super) struct IdleCompactionTarget {
     pub(super) identity: pi_agent_core::agent::AgentMessageIdentity,
     pub(super) due_at: f64,
     pub(super) expires_at: f64,
+    pub(super) request_prefix_hash: Option<String>,
 }
 #[derive(Default)]
 pub(super) struct SharedChannelDrainState {

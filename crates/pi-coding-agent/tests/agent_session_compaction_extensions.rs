@@ -2,6 +2,8 @@
 //! `core/agent-session.ts`: the `session_before_compact` preflight, the
 //! `compaction` provider event, and the background-cache `compaction` override.
 
+#[path = "support/cached_prefix.rs"]
+mod cached_prefix;
 #[path = "agent_session_compaction_events.rs"]
 mod saved_events;
 
@@ -155,6 +157,7 @@ fn append_usage_anchor(session: &AgentSession, tokens: f64) -> pi_ai::AssistantM
     let mut anchor = faux_assistant_message("anchor", Default::default());
     anchor.usage.input = tokens;
     anchor.usage.total_tokens = tokens;
+    anchor.request_prefix_hash = cached_prefix::cached_prefix_hash(session);
     let message = pi_agent_core::agent::types::AgentMessage::Assistant(Box::new(anchor.clone()));
     let identity = session.agent().append_message(message.clone());
     let mut manager = session.session_manager();

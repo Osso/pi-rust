@@ -27,6 +27,7 @@ pub(super) async fn stream_assistant_response(
     let mut options: SimpleStreamOptions = config.stream_options.clone();
     options.stream.request.api_key = resolved_api_key.or_else(|| options.stream.request.api_key.clone());
     options.stream.request.signal = request_signal.clone();
+    let prefix_hash = llm_context.prefix_hash(options.reasoning);
 
     let mut response = await_with_abort(stream_fn(config.model.clone(), llm_context, options), signal).await??;
     let mut should_close = true;
@@ -44,12 +45,13 @@ pub(super) async fn stream_assistant_response(
         close_assistant_iterator(&response, signal).await?;
     }
     let streamed = streamed?;
-    let message = match streamed.outcome {
+    let mut message = match streamed.outcome {
         AssistantStreamOutcome::ProviderResult => await_with_abort(response.result(), signal)
             .await?
             .map_err(|failure| AgentError::new(failure.message()))?,
         AssistantStreamOutcome::Interrupted(message) => *message,
     };
+    message.request_prefix_hash = Some(prefix_hash);
     finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
 }
 

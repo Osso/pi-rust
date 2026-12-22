@@ -145,7 +145,12 @@ impl AgentSession {
             return Ok(());
         };
         let abort = AbortController::new();
-        let cached_request = self.cached_summary_request(&abort.signal(), expires_at_ms).await?;
+        let Some(cached_request) = self
+            .cached_summary_request(&abort.signal(), trigger.request_prefix_hash.as_deref(), expires_at_ms)
+            .await?
+        else {
+            return Ok(());
+        };
         // Building the request can wait for a context hook, so another compaction may have started.
         if self.has_compaction_in_progress() {
             return Ok(());
@@ -365,22 +370,37 @@ impl AgentSession {
     }
 
     /// The next turn's request, for a summary that reads the conversation from the provider's cache.
+    /// `None` when the system prompt, tools or thinking changed since `cached_prefix_hash`, for example
+    /// across a restart: the provider would charge the whole context again.
     pub(super) async fn cached_summary_request(
         &self,
         abort: &AbortSignal,
+        cached_prefix_hash: Option<&str>,
         expires_at_ms: f64,
-    ) -> Result<crate::core::compaction::CachedSummaryRequest, AgentSessionError> {
-        let (context, options) = self
+    ) -> Result<Option<crate::core::compaction::CachedSummaryRequest>, AgentSessionError> {
+        let (mut context, options) = self
             .inner
             .agent
             .next_request(Some(abort))
             .await
             .map_err(|failure| error(failure.message().clone()))?;
-        Ok(crate::core::compaction::CachedSummaryRequest {
+        let is_cached = |context: &pi_ai::types::Context| {
+            cached_prefix_hash == Some(context.prefix_hash(options.reasoning).as_str())
+        };
+        if !is_cached(&context) {
+            // A restarted session has the base prompt until its next run adds the handlers' text.
+            let prompt = context.system_prompt.take().unwrap_or_default();
+            context.system_prompt = Some(prompt + &self.stored_system_prompt_addition());
+        }
+        if !is_cached(&context) {
+            eprintln!("Early compaction skipped: the request prefix is not the one the provider cached");
+            return Ok(None);
+        }
+        Ok(Some(crate::core::compaction::CachedSummaryRequest {
             context,
             options,
             expires_at_ms,
-        })
+        }))
     }
 
     pub(super) async fn run_local_compaction(

@@ -31,6 +31,7 @@ fn assistant(content: Vec<AssistantContent>) -> Message {
         response_model: None,
         response_id: None,
         upstream_provider: None,
+        request_prefix_hash: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Usage::default(),

@@ -78,6 +78,38 @@ async fn idle_summary_extends_the_request_of_the_last_turn() {
 }
 
 #[tokio::test]
+async fn a_changed_request_prefix_starts_no_early_summary() {
+    let (session, _directory) = create_compaction_retry_session().await;
+    let mut model = session.model();
+    model.context_window = 1_000_000.0;
+    session.set_model(model).await.expect("large context model");
+    let requests = Requests::default();
+    session.agent().set_stream_fn(recording_stream(&requests, "reply"));
+    session
+        .prompt("last question", PromptOptions::default())
+        .await
+        .expect("last turn");
+    let turn_requests = lock(&requests).len();
+    // A restart after an update can restore the conversation with another system prompt.
+    session
+        .agent()
+        .set_system_prompt(JsString::from("prompt of the updated version"));
+
+    session
+        .run_auto_compaction("idle", false, false)
+        .await
+        .expect("idle compaction");
+    session
+        .start_background_compaction(150_000.0, 100_000.0)
+        .await
+        .expect("background start gate");
+
+    assert_eq!(lock(&requests).len(), turn_requests, "no summary request");
+    assert!(lock(&session.inner.background_compaction_cache).is_none());
+    session.dispose();
+}
+
+#[tokio::test]
 async fn claude_bridge_does_not_start_a_cache_driven_summary() {
     let (session, _directory) = create_compaction_retry_session().await;
     let mut model = session.model();

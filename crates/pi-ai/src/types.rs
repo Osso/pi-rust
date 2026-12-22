@@ -364,6 +364,9 @@ pub struct AssistantMessage {
     /// Upstream inference host reported by the provider stream (for example an OpenRouter host).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_provider: Option<String>,
+    /// [`Context::prefix_hash`] of the request that produced this message. Local metadata, never sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_prefix_hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_generation_result: Option<ImageContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -395,6 +398,7 @@ impl AssistantMessage {
             response_model: None,
             response_id: None,
             upstream_provider: None,
+            request_prefix_hash: None,
             image_generation_result: None,
             diagnostics: None,
             usage: Usage::default(),
@@ -544,6 +548,20 @@ pub struct Context {
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<Tool>>,
+}
+
+impl Context {
+    /// Identifies the part of a request before its messages. A provider reuses cached messages only
+    /// when the system prompt, tools and thinking settings are unchanged.
+    pub fn prefix_hash(&self, reasoning: Option<ThinkingLevel>) -> String {
+        use sha2::{Digest, Sha256};
+        let prefix = (&self.system_prompt, &self.tools, reasoning);
+        let prefix = pi_js_compat::js_json::to_value(&prefix).expect("request prefix serializes");
+        format!(
+            "{:x}",
+            Sha256::digest(pi_js_compat::js_json::stringify_lossless(&prefix))
+        )
+    }
 }
 
 /// Event protocol for `AssistantMessageEventStream`.

@@ -396,6 +396,32 @@ impl AgentSession {
         Ok(())
     }
 
+    /// Records what the handlers appended to `base` for this run, if it changed. A restarted session
+    /// needs it to rebuild the cached prompt before its next run.
+    pub(super) fn record_system_prompt_addition(
+        &self,
+        base: &JsString,
+        run_prompt: &JsString,
+    ) -> Result<(), AgentSessionError> {
+        let Some(addition) = run_prompt.strip_prefix(base) else {
+            return Ok(());
+        };
+        if addition == self.stored_system_prompt_addition() {
+            return Ok(());
+        }
+        lock(&self.inner.session_manager)
+            .append_custom_entry(&PROMPT_ADDITION_ENTRY.into(), Some(JsValue::String(addition)))
+            .map_err(AgentSessionError::from)?;
+        Ok(())
+    }
+
+    pub(super) fn stored_system_prompt_addition(&self) -> JsString {
+        latest_custom_entry(&lock(&self.inner.session_manager), PROMPT_ADDITION_ENTRY)
+            .flatten()
+            .and_then(|data| data.as_string().cloned())
+            .unwrap_or_default()
+    }
+
     /// Rebuilds the prompt inputs from the resource loader; the next request records them. Used
     /// where the provider prompt cache is rewritten anyway (compaction) or on an explicit reload.
     pub(super) fn refresh_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
@@ -430,16 +456,23 @@ impl AgentSession {
 /// The custom entry type recording the system prompt inputs.
 const PROMPT_BASIS_ENTRY: &str = "system_prompt_basis";
 
+/// The custom entry type recording what `before_agent_start` handlers appended to the system prompt.
+const PROMPT_ADDITION_ENTRY: &str = "system_prompt_addition";
+
+/// Data of the latest custom entry of `custom_type` on `manager`'s current branch.
+fn latest_custom_entry(manager: &SessionManager, custom_type: &str) -> Option<Option<JsValue>> {
+    manager.branch_from_leaf(None).find_map(|entry| {
+        let object = entry.object();
+        let recorded = entry.entry_type() == "custom"
+            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from(custom_type));
+        recorded.then(|| object.get("data").cloned())
+    })
+}
+
 /// The prompt inputs last recorded on `manager`'s current branch. Transcripts without one build
 /// the prompt from the resource loader.
 pub(super) fn stored_prompt_basis(manager: &SessionManager) -> Result<BasePromptOptions, AgentSessionError> {
-    let stored = manager.branch_from_leaf(None).find_map(|entry| {
-        let object = entry.object();
-        let recorded = entry.entry_type() == "custom"
-            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from(PROMPT_BASIS_ENTRY));
-        recorded.then(|| object.get("data").cloned())
-    });
-    let Some(stored) = stored else {
+    let Some(stored) = latest_custom_entry(manager, PROMPT_BASIS_ENTRY) else {
         return Ok(BasePromptOptions::default());
     };
     let invalid = |reason: String| {
