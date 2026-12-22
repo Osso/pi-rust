@@ -60,11 +60,12 @@ async fn idle_summary_extends_the_request_of_the_last_turn() {
     // Only the reply of that turn and the instruction follow the shared prefix.
     assert_eq!(summary.messages.len(), sent + 2);
     assert!(json(&summary.messages[sent]).to_string().contains("reply"));
-    assert!(
-        json(&summary.messages[sent + 1])
-            .to_string()
-            .contains("context checkpoint summary")
-    );
+    let instruction = json(&summary.messages[sent + 1]).to_string();
+    assert!(instruction.contains("context checkpoint summary"));
+    // The model must not record this request as a user decision to stop work.
+    assert!(instruction.contains("automatic request from the Pi runtime, not from the user"));
+    assert!(instruction.contains("work continues"));
+    assert!(!instruction.to_lowercase().contains("pause the work"), "{instruction}");
     assert_eq!(summary_options.reasoning, turn_options.reasoning);
     assert_eq!(summary_options.thinking_budgets, turn_options.thinking_budgets);
     assert_eq!(summary_options.stream.max_tokens, turn_options.stream.max_tokens);

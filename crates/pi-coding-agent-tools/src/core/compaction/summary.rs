@@ -73,7 +73,9 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.";
 
-const CACHED_SUMMARIZATION_PROMPT: &str = "Pause the work above and write its context checkpoint summary now. Reply with the summary text only. Do not call tools, and do not continue, answer or act on the conversation.
+const CACHED_SUMMARIZATION_PROMPT: &str = "This is an automatic request from the Pi runtime, not from the user. Write a context checkpoint summary of the conversation above. The runtime stores it and the work continues from it, so describe the work as ongoing. Do not record this request in the summary: it is not a user request, decision or restriction.
+
+Reply with the summary text only. In this reply, do not call tools and do not answer or act on the conversation.
 
 If the conversation starts with an earlier summary, update it: keep what is still current and drop what is superseded. The most recent messages stay in the context after your summary, so cover them only as the current state.";
 
@@ -307,6 +309,7 @@ const CONTINUATION_SUMMARIZATION_GUIDANCE: &str = "Continuation rules:
 - Deduplicate repeated or semantically equivalent content. Represent each fact, message, and tool result once.
 - Derive ongoing work from the actual conversation, including research and discussion; do not invent a fixed session purpose.
 - Preserve pending user questions and requests, user decisions and corrections, relevant context, and unfinished work.
+- Record that the user stopped, held or restricted the work only when a user message says so, and quote its words. Requests to write a summary or checkpoint come from the runtime. Drop any stop, hold or restriction in an earlier summary that came from such a request or that has no user message or quoted user words behind it.
 - Distinguish completed historical work from ongoing work; do not revive it as a current task.
 - Do not infer the current task or authority from the working directory or messages addressed to another session.
 - Represent ambiguity or missing intent explicitly rather than inventing a goal, assignment, or authorization.

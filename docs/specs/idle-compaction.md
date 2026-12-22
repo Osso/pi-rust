@@ -24,6 +24,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 ### Summary request
 
 - [x] A cache-driven summary (idle, warm stop, blocking question or speculative generation) continues the cached conversation. Build the request with the code that builds a normal turn: same model, system prompt, tools, thinking settings, output limit and messages. Append only one user message with the summary instruction and the continuation rules, so that the provider reads the prefix from its cache.
+- [x] The summary instruction says that it is an automatic runtime request, not a user request, and that the work continues. Every summary, cached or standalone, records a user stop or restriction only with the user's words, and drops one from an earlier summary that has no user message behind it.
 - [x] Do not set `tool_choice` or remove tools to prevent tool calls: that changes the request that the provider cached. Tell the model not to call tools, never run a tool call from the reply, and reject a reply that stops for a tool call. The session keeps its history when a summary fails.
 - [x] Threshold (without a prepared summary), overflow and manual compaction keep the standalone text request. An overflowed context may not fit another request, and these run whether or not the cache is warm.
 - [x] Skip cache-driven compaction for Claude Bridge. It writes every summary in an isolated process that cannot read the conversation's cache. Its threshold, overflow and manual compaction are unchanged.
