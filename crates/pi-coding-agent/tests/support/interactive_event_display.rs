@@ -33,6 +33,7 @@ fn build_display_fixture_events(case: &str) -> Vec<AgentSessionEvent> {
             AgentSessionEvent::CompactionStart(CompactionStartEvent {
                 event_type: "compaction_start",
                 reason: "manual".into(),
+                applies_background_result: false,
                 source_hint: None,
             }),
             AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {

@@ -173,6 +173,7 @@ async fn compaction_start_renders_the_source_loader_and_binds_escape() {
                 crate::core::agent_session::CompactionStartEvent {
                     event_type: "compaction_start",
                     reason: "manual".to_owned(),
+                    applies_background_result: false,
                     source_hint: Some(source_hint.clone()),
                 },
             ));
@@ -239,6 +240,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                 crate::core::agent_session::CompactionStartEvent {
                     event_type: "compaction_start",
                     reason: "threshold".to_owned(),
+                    applies_background_result: false,
                     source_hint: Some(compaction_source(
                         crate::core::compaction::CompactionSourceType::Local,
                         "ollama",
@@ -278,6 +280,7 @@ async fn compaction_end_reports_the_source_and_reason_specific_failures() {
                 crate::core::agent_session::CompactionStartEvent {
                     event_type: "compaction_start",
                     reason: "manual".to_owned(),
+                    applies_background_result: false,
                     source_hint: None,
                 },
             ));
@@ -318,6 +321,7 @@ async fn assert_successful_compaction_source(mode: &Rc<InteractiveMode>) {
         crate::core::agent_session::CompactionStartEvent {
             event_type: "compaction_start",
             reason: "manual".to_owned(),
+            applies_background_result: false,
             source_hint: Some(local_source.clone()),
         },
     ));

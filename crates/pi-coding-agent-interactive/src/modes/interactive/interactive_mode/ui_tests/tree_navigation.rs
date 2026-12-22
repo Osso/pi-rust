@@ -438,6 +438,7 @@ async fn branch_summary_failure_preserves_concurrent_compaction_status() {
                 crate::core::agent_session::CompactionStartEvent {
                     event_type: "compaction_start",
                     reason: "manual".to_owned(),
+                    applies_background_result: false,
                     source_hint: None,
                 },
             ));

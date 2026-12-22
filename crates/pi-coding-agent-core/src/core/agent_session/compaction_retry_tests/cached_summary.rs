@@ -197,3 +197,58 @@ async fn claude_bridge_does_not_start_a_cache_driven_summary() {
     assert!(lock(&requests).is_empty());
     session.dispose();
 }
+
+#[tokio::test]
+async fn compaction_start_says_when_it_only_applies_a_background_summary() {
+    for in_background in [true, false] {
+        let (session, _directory) = create_compaction_retry_session().await;
+        let mut model = session.model();
+        model.context_window = 1_000_000.0;
+        session.set_model(model).await.expect("large context model");
+        let requests = Requests::default();
+        session.agent().set_stream_fn(recording_stream(&requests, "reply"));
+        session
+            .prompt("question", PromptOptions::default())
+            .await
+            .expect("turn");
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let requests_at_start = Arc::new(AtomicUsize::new(0));
+        let ended = Arc::new(tokio::sync::Notify::new());
+        let (seen, sent, count, end) = (
+            Arc::clone(&starts),
+            Arc::clone(&requests),
+            Arc::clone(&requests_at_start),
+            Arc::clone(&ended),
+        );
+        session.subscribe(Arc::new(move |event| match event {
+            AgentSessionEvent::CompactionStart(start) => {
+                lock(&seen).push(json(start));
+                count.store(lock(&sent).len(), Ordering::SeqCst);
+            }
+            AgentSessionEvent::CompactionEnd(_) => end.notify_one(),
+            _ => {}
+        }));
+        if in_background {
+            session
+                .start_background_compaction(150_000.0, 100_000.0)
+                .await
+                .expect("start background compaction");
+        } else {
+            session
+                .run_auto_compaction("threshold", false, false)
+                .await
+                .expect("compaction");
+        }
+
+        // An idle session applies the finished background summary itself.
+        ended.notified().await;
+        let starts = lock(&starts).clone();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0]["reason"], "threshold");
+        let expected = in_background.then_some(serde_json::Value::Bool(true));
+        assert_eq!(starts[0].get("appliesBackgroundResult"), expected.as_ref());
+        let asks_model = lock(&requests).len() > requests_at_start.load(Ordering::SeqCst);
+        assert_eq!(asks_model, !in_background);
+        session.dispose();
+    }
+}

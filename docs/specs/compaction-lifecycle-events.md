@@ -8,6 +8,7 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 - [x] Expose the saved entry, extension origin, reason and retry flag.
 - [x] Preserve the tagged compaction entry in serialized extension events and accept/re-emit frozen event records.
 - [x] Install the auto-compaction controller before `compaction_start`, so a listener can cancel immediately; do not call the provider or append an entry, and report an aborted `compaction_end` without an error.
+- [x] `compaction_start` has `appliesBackgroundResult: true` when the summary was already made in the background and is only put in place. The field is absent for every other compaction (user report 2026-12-22: the second event looked like a second compaction; `cached_summary.rs::compaction_start_says_when_it_only_applies_a_background_summary`).
 - [x] Keep auto-compaction active through its completion event; keep manual cancellation active through its error event. Successful manual compaction clears its controller before completion.
 - [x] Clear compaction state after completion or cancellation.
 

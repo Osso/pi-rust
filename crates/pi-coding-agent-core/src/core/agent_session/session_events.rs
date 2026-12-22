@@ -99,6 +99,9 @@ pub struct CompactionStartEvent {
     #[serde(rename = "type")]
     pub event_type: &'static str,
     pub reason: String,
+    /// The summary is already made in the background; this compaction only puts it in place.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub applies_background_result: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_hint: Option<crate::core::compaction::CompactionSourceInfo>,
 }

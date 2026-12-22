@@ -395,6 +395,7 @@ impl AgentSession {
         self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",
             reason: reason.to_owned(),
+            applies_background_result: cached.is_some(),
             source_hint,
         }));
         if abort.aborted() {

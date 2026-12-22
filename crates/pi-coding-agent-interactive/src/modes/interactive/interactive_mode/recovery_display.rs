@@ -18,7 +18,11 @@ impl InteractiveMode {
             "({} to cancel)",
             crate::modes::interactive::components::keybinding_hints::key_text("app.interrupt")
         );
-        let label = format_compaction_start_label(&JsString::from(&event.reason), &cancel_hint);
+        let label = if event.applies_background_result {
+            "Applying background compaction...".into()
+        } else {
+            format_compaction_start_label(&JsString::from(&event.reason), &cancel_hint)
+        };
         let ui = Rc::clone(&self.ui);
         let request_render: Rc<dyn Fn()> = Rc::new(move || {
             ui.request_render();

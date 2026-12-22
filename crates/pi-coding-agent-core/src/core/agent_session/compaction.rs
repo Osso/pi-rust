@@ -127,6 +127,7 @@ impl AgentSession {
         self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",
             reason: "manual".to_owned(),
+            applies_background_result: false,
             source_hint,
         }));
         controller_abort
