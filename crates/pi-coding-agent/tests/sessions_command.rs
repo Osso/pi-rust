@@ -418,14 +418,6 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     let login = path("agent/auth.json");
     let login_text = json!({"key": VALUE}).to_string();
     std::fs::write(&login, &login_text).unwrap();
-    for job in ["bash", "pyrun"] {
-        let directory = path("agent/sessions/detached-jobs").join(job);
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("launch.json"), &login_text).unwrap();
-    }
-    let bash_launch = path("agent/sessions/detached-jobs/bash/launch.json");
-    let pyrun_launch = path("agent/sessions/detached-jobs/pyrun/launch.json");
-    std::fs::write(pyrun_launch.with_file_name("script.py"), "pass").unwrap();
     let temp_log = path("tmp/pi-tool-0011.log");
     std::fs::write(&temp_log, VALUE).unwrap();
     set_mode(&temp_log, 0o644);
@@ -465,7 +457,7 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
             format!("{}: JIRA_API_TOKEN=2\n", session.display()),
             format!("{}: JIRA_API_TOKEN=2 (report only)\n", archive.display()),
             format!("{}: JIRA_API_TOKEN=1 (report only)\n", login.display()),
-            format!("{action}: JIRA_API_TOKEN=4\n"),
+            format!("{action}: JIRA_API_TOKEN=3\n"),
         ] {
             assert!(stdout.contains(&expected), "{stdout}");
         }
@@ -483,8 +475,6 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     assert_eq!(entries[1]["content"], format!("a {filler} b {filler}"));
     assert_eq!(std::fs::read(&archive).unwrap(), archived);
     assert_eq!(std::fs::read_to_string(&login).unwrap(), login_text);
-    assert_eq!(std::fs::read_to_string(&pyrun_launch).unwrap(), login_text);
-    assert!(!std::fs::read_to_string(&bash_launch).unwrap().contains("quoted"));
     assert_eq!(
         std::fs::metadata(&temp_log).unwrap().permissions().mode() & 0o777,
         0o600
@@ -505,4 +495,39 @@ fn redact_secrets_fails_when_a_chosen_variable_has_no_usable_value() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("No usable value for: NOTION_API_TOKEN"), "{stderr}");
+}
+
+#[test]
+fn redact_secrets_deletes_only_old_bash_launch_files() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("tmp")).unwrap();
+    let jobs = root.path().join("agent/sessions/detached-jobs");
+    let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let [old_bash, old_pyrun, starting_bash] = ["old-bash", "old-pyrun", "starting-bash"].map(|job| {
+        let launch = jobs.join(job).join("launch.json");
+        std::fs::create_dir_all(launch.parent().unwrap()).unwrap();
+        std::fs::write(&launch, "{}").unwrap();
+        launch
+    });
+    std::fs::write(old_pyrun.with_file_name("script.py"), "pass").unwrap();
+    for launch in [&old_bash, &old_pyrun] {
+        let file = std::fs::File::options().write(true).open(launch).unwrap();
+        file.set_modified(an_hour_ago).unwrap();
+    }
+
+    for (arguments, expected) in [(&[][..], "Would delete: 1 old"), (&["--apply"][..], "Deleted: 1 old")] {
+        assert!(old_bash.exists());
+        let output = redact_secrets_command(root.path())
+            .args(["--name", "JIRA_API_TOKEN"])
+            .args(arguments)
+            .env("JIRA_API_TOKEN", "a-value-that-no-file-has")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(expected), "{stdout}");
+    }
+
+    assert!(!old_bash.exists());
+    assert!(old_pyrun.exists());
+    assert!(starting_bash.exists(), "a starting job still reads its launch file");
 }

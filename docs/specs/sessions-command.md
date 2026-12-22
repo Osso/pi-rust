@@ -11,7 +11,8 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`
 - [x] Compress only archived .jsonl candidates, excluding resident ids/directories; dry-run changes no files. Preserve order, continue after per-file failures and report failures with exit1.
 - [x] Preserve complete truncation reports and UTF-16 error text.
 - [x] `redact-secrets [--apply] [--name <variable>]... [--values-file <file>] [<path>...]` counts the values of secret variables per file and per variable, and never prints a value. Without paths it scans the agent directory and the control database; it always scans the temporary `pi-tool-*`, `pi-bash-*` and `pi-pyrun-*` logs.
-- [x] `--apply` overwrites matches in `.jsonl` and `.log` files, and in the `launch.json` that older versions left for Bash jobs, with a filler of the same length, without a backup, and sets the temporary logs to mode 600. Every other file is reported, not changed: databases, `.zst` archives, and files that can be the working copy of a credential, such as `auth.json` or `.env`.
+- [x] `--apply` overwrites matches in `.jsonl` and `.log` files with a filler of the same length, without a backup, and sets the temporary logs to mode 600. Every other file is reported, not changed: databases, `.zst` archives, and files that can be the working copy of a credential, such as `auth.json` or `.env`.
+- [x] `--apply` deletes each Bash `launch.json` below `detached-jobs/` that is older than one minute, also when no chosen value matches: older versions left it with the complete environment. A dry run counts these files.
 - [x] Values come from the environment or from a `NAME=VALUE` file that only its owner can read. A chosen `--name` without a usable value fails before any scan. Any unreadable file gives exit 1.
 
 ## How it works

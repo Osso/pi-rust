@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::encode_node_utf8;
@@ -16,6 +17,8 @@ use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter};
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
 const TEMP_LOG_PREFIXES: [&str; 3] = ["pi-tool-", "pi-bash-", "pi-pyrun-"];
 const READ_CHUNK_BYTES: usize = 1024 * 1024;
+/// A job reads its launch file directly after its start.
+const LAUNCH_READ_TIME: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct Options {
@@ -43,6 +46,7 @@ struct Report {
     replaceable: Counts,
     report_only: Counts,
     files: usize,
+    launch_files: usize,
 }
 
 pub(super) fn handle_redact_secrets(
@@ -158,6 +162,10 @@ fn redact(targets: &[PathBuf], filter: &SecretFilter, apply: bool) -> Report {
     for path in targets {
         list_files(path, &mut files, &mut report);
     }
+    let (launch_files, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|path| is_leftover_bash_launch(path));
+    for path in &launch_files {
+        delete_launch_file(path, apply, &mut report);
+    }
     for path in &files {
         redact_file(path, filter, apply, &mut report);
     }
@@ -224,6 +232,13 @@ fn read_directory(path: &Path, report: &mut Report) -> Vec<PathBuf> {
     }
 }
 
+fn delete_launch_file(path: &Path, apply: bool, report: &mut Report) {
+    match if apply { fs::remove_file(path) } else { Ok(()) } {
+        Ok(()) => report.launch_files += 1,
+        Err(error) => report.errors.push(format!("{}: {error}", path.display())),
+    }
+}
+
 fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Report) {
     report.files += 1;
     let mut counts = Counts::new();
@@ -264,10 +279,9 @@ fn file_kind(path: &Path) -> io::Result<FileKind> {
     File::open(path)?
         .take(ZSTD_MAGIC.len() as u64)
         .read_to_end(&mut start)?;
-    let is_record = is_finished_bash_launch(path)
-        || path
-            .extension()
-            .is_some_and(|extension| extension == "jsonl" || extension == "log");
+    let is_record = path
+        .extension()
+        .is_some_and(|extension| extension == "jsonl" || extension == "log");
     Ok(if start == ZSTD_MAGIC {
         FileKind::Zstd
     } else if is_record {
@@ -277,14 +291,20 @@ fn file_kind(path: &Path) -> io::Result<FileKind> {
     })
 }
 
-/// Older versions left the launch file of a Bash job, with its environment, after the job had read it.
-/// A Pyrun job has a script beside its launch file and reads that file again on restore.
-fn is_finished_bash_launch(path: &Path) -> bool {
-    path.file_name().is_some_and(|name| name == "launch.json")
+/// Older versions left the launch file of a Bash job, with its whole environment, after the job had
+/// read it. A Pyrun job has a script beside its launch file and reads that file again on restore.
+fn is_leftover_bash_launch(path: &Path) -> bool {
+    let is_launch = path.file_name().is_some_and(|name| name == "launch.json")
         && path
             .ancestors()
-            .any(|parent| parent.file_name().is_some_and(|name| name == "detached-jobs"))
-        && !path.with_file_name("script.py").exists()
+            .any(|parent| parent.file_name().is_some_and(|name| name == "detached-jobs"));
+    is_launch && !path.with_file_name("script.py").exists() && is_older_than(path, LAUNCH_READ_TIME)
+}
+
+fn is_older_than(path: &Path, age: Duration) -> bool {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed > age))
 }
 
 fn scan_compressed(path: &Path, filter: &SecretFilter, on_match: &mut impl FnMut(&str)) -> io::Result<()> {
@@ -324,7 +344,11 @@ fn format_counts(counts: &Counts) -> String {
 }
 
 fn format_report(report: &Report, apply: bool) -> String {
-    let action = if apply { "Replaced" } else { "Would replace" };
+    let (action, deletion) = if apply {
+        ("Replaced", "Deleted")
+    } else {
+        ("Would replace", "Would delete")
+    };
     let mut lines = report.lines.clone();
     lines.push(format!(
         "Scanned {} files, {} with matches.",
@@ -332,6 +356,10 @@ fn format_report(report: &Report, apply: bool) -> String {
         report.lines.len()
     ));
     lines.push(format!("{action}: {}", format_counts(&report.replaceable)));
+    lines.push(format!(
+        "{deletion}: {} old Bash launch files with a complete environment",
+        report.launch_files
+    ));
     lines.push(format!(
         "Not replaced, in databases, archives and files that are not sessions or logs: {}",
         format_counts(&report.report_only)
