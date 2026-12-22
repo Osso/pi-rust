@@ -14,8 +14,9 @@ The shared transform adapts conversation messages before provider request conver
 
 ### Hosted tool records
 
-- [x] Never replay hosted blocks or text citations, including to `anthropic-messages`: their encrypted fields validate only on the account that produced them, and a proxy may route a later request through another account (live failure 2026-12-09: HTTP 400 `Invalid encrypted_content in search_result block`). The stored transcript keeps them.
-- [x] For every API, project each hosted block to ordinary assistant text in the same position. Include the search query, result count, titles, URLs or error code; exclude opaque tokens. Do not synthesize local tool results for hosted calls.
+- [x] Never replay hosted results or text citations, including to `anthropic-messages`: their encrypted fields validate only on the account that produced them, and a proxy may route a later request through another account (live failure 2026-12-09: HTTP 400 `Invalid encrypted_content in search_result block`). The stored transcript keeps them.
+- [x] Replay a hosted call in its original form while it waits for its result. The provider answers a hosted call made beside a client tool call only in the next request, and only when that request returns the original call followed by nothing but tool results (live probe 2026-12-22; any other message gives HTTP 400 `was found without a corresponding web_search_tool_result block`). This applies to the last assistant message, on the same provider, API and model, when the call has no result.
+- [x] For every API, project each other hosted block to a tool record in the same position. The record says that the provider ran the call and that its output is not assistant text; a call without a result says so. Include the query, result count, titles, URLs or error code; exclude opaque tokens. With the earlier bare summary, Opus denied in 4 of 4 probes that a completed search had run; with the record it confirmed it in 4 of 4. Do not synthesize local tool results for hosted calls.
 
 ## How it works
 - [Shared transform traceability](../porting/traceability/transform-messages.md)

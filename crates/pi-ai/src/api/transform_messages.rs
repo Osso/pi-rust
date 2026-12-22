@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use pi_js_compat::js_json::JsString;
+
 use crate::types::{
-    AssistantContent, AssistantMessage, Message, Modality, Model, StopReason, TextContent, TextOrImageContent,
-    ToolCall, ToolResultMessage, UserContent, UserMessage,
+    AssistantContent, AssistantMessage, HostedToolContent, Message, Modality, Model, StopReason, TextContent,
+    TextOrImageContent, ToolCall, ToolResultMessage, UserContent, UserMessage,
 };
 
 const NON_VISION_USER_IMAGE_PLACEHOLDER: &str = "(image omitted: model does not support images)";
@@ -32,12 +34,89 @@ where
     N: Fn(&str, &Model, &AssistantMessage) -> String,
 {
     let mut tool_call_id_map = BTreeMap::new();
+    let hosted_calls = HostedCalls::read(messages, model);
     let image_aware = downgrade_unsupported_images(messages, model);
     let transformed: Vec<Message> = image_aware
         .iter()
-        .map(|message| transform_message(message, model, normalize_tool_call_id, &mut tool_call_id_map))
+        .map(|message| {
+            transform_message(
+                message,
+                model,
+                normalize_tool_call_id,
+                &mut tool_call_id_map,
+                &hosted_calls,
+            )
+        })
         .collect();
     insert_synthetic_tool_results(&transformed, now)
+}
+
+/// Hosted calls by what the next request can do with them.
+struct HostedCalls {
+    answered: BTreeSet<JsString>,
+    waiting: BTreeSet<JsString>,
+}
+
+impl HostedCalls {
+    /// A call beside a client tool runs only after the provider gets the original call back,
+    /// followed by nothing but the client tool results. Any other message makes it reject the call.
+    fn read(messages: &[Message], model: &Model) -> Self {
+        let sent: Vec<&Message> = messages.iter().filter(|message| !is_failed_reply(message)).collect();
+        let answered: BTreeSet<JsString> = sent
+            .iter()
+            .flat_map(|message| hosted_ids(message, "tool_use_id"))
+            .collect();
+        let results = sent
+            .iter()
+            .rev()
+            .take_while(|message| is_plain_tool_result(message))
+            .count();
+        let caller = sent[..sent.len() - results].last().filter(|message| {
+            results > 0
+                && matches!(message, Message::Assistant(reply)
+                    if model.api == "anthropic-messages" && is_same_model(reply, model))
+        });
+        let waiting = caller
+            .into_iter()
+            .flat_map(|message| hosted_ids(message, "id"))
+            .filter(|id| !answered.contains(id))
+            .collect();
+        Self { answered, waiting }
+    }
+
+    fn replay(&self, block: &HostedToolContent) -> AssistantContent {
+        let id = block.raw["id"].as_string();
+        if id.is_some_and(|id| self.waiting.contains(id)) {
+            return AssistantContent::HostedTool(Box::new(block.clone()));
+        }
+        let has_result = id.is_some_and(|id| self.answered.contains(id));
+        AssistantContent::Text(TextContent::new(block.replay_record(has_result)))
+    }
+}
+
+fn hosted_ids(message: &Message, key: &str) -> Vec<JsString> {
+    let Message::Assistant(assistant) = message else {
+        return Vec::new();
+    };
+    let hosted = assistant.content.iter().filter_map(|block| match block {
+        AssistantContent::HostedTool(block) => block.raw[key].as_string().cloned(),
+        _ => None,
+    });
+    hosted.collect()
+}
+
+fn is_failed_reply(message: &Message) -> bool {
+    matches!(message, Message::Assistant(reply) if matches!(reply.stop_reason, StopReason::Error | StopReason::Aborted))
+}
+
+/// Images of an error result are sent as extra blocks after the tool results.
+fn is_plain_tool_result(message: &Message) -> bool {
+    matches!(message, Message::ToolResult(result)
+        if !(result.is_error && result.content.iter().any(|block| matches!(block, TextOrImageContent::Image(_)))))
+}
+
+fn is_same_model(assistant: &AssistantMessage, model: &Model) -> bool {
+    assistant.provider == model.provider && assistant.api == model.api && assistant.model == model.id
 }
 
 fn transform_message<N>(
@@ -45,6 +124,7 @@ fn transform_message<N>(
     model: &Model,
     normalize_tool_call_id: Option<&N>,
     tool_call_id_map: &mut BTreeMap<String, String>,
+    hosted_calls: &HostedCalls,
 ) -> Message
 where
     N: Fn(&str, &Model, &AssistantMessage) -> String,
@@ -67,6 +147,7 @@ where
             model,
             normalize_tool_call_id,
             tool_call_id_map,
+            hosted_calls,
         ))),
     }
 }
@@ -76,12 +157,12 @@ fn transform_assistant<N>(
     model: &Model,
     normalize_tool_call_id: Option<&N>,
     tool_call_id_map: &mut BTreeMap<String, String>,
+    hosted_calls: &HostedCalls,
 ) -> AssistantMessage
 where
     N: Fn(&str, &Model, &AssistantMessage) -> String,
 {
-    let is_same_model =
-        assistant.provider == model.provider && assistant.api == model.api && assistant.model == model.id;
+    let is_same_model = is_same_model(assistant, model);
     let mut content = Vec::new();
     for block in &assistant.content {
         match block {
@@ -101,7 +182,7 @@ where
                 content.push(AssistantContent::Text(transformed));
             }
             AssistantContent::HostedTool(block) => {
-                content.push(AssistantContent::Text(TextContent::new(block.summary())));
+                content.push(hosted_calls.replay(block));
             }
             AssistantContent::ToolCall(tool_call) => {
                 content.push(AssistantContent::ToolCall(transform_tool_call(

@@ -327,20 +327,64 @@ impl HostedToolContent {
         if let Some(results) = raw["content"].as_array() {
             let label = if results.len() == 1 { "result" } else { "results" };
             summary.push_str(format!(": {} {label}", results.len()));
-            for result in results {
-                let fields = ["title", "url"].into_iter().filter_map(|key| result[key].as_string());
-                let entry = JsString::join(fields, " ");
-                if !entry.is_empty() {
-                    summary.push_str("\n");
-                    summary.push_str(entry);
-                }
-            }
+            summary.push_str(Self::list_results(results));
         } else if let Some(error) = raw["content"]["error_code"].as_string() {
             summary.push_str(": ");
             summary.push_str(error);
         }
         summary.push_str("]");
         summary
+    }
+
+    fn list_results(results: &[JsValue]) -> JsString {
+        let mut list = JsString::default();
+        for result in results {
+            let fields = ["title", "url"].into_iter().filter_map(|key| result[key].as_string());
+            let entry = JsString::join(fields, " ");
+            if !entry.is_empty() {
+                list.push_str("\n");
+                list.push_str(entry);
+            }
+        }
+        list
+    }
+
+    /// The text a model reads in place of this block. It must read as provider output: a model
+    /// takes a bare [`Self::summary`] for its own prose and then denies that the search ran.
+    pub fn replay_record(&self, has_result: bool) -> JsString {
+        let raw = &self.raw;
+        let mut record = JsString::from("[Tool record: ");
+        if raw["type"].as_string().is_some_and(|kind| *kind == "server_tool_use") {
+            record.push_str(raw["name"].as_string().cloned().unwrap_or_default());
+            record.push_str(" was called");
+            if let Some(query) = raw["input"]["query"].as_string() {
+                record.push_str(" with query \"");
+                record.push_str(query);
+                record.push_str("\"");
+            }
+            record.push_str(if has_result {
+                " and ran on the provider. Its result has a separate record.]"
+            } else {
+                ". The call was real, but no result reached this conversation. Call it again if the result is still needed.]"
+            });
+            return record;
+        }
+        let kind = raw["type"].as_string().map(JsString::to_utf8_lossy).unwrap_or_default();
+        record.push_str(kind.strip_suffix("_tool_result").unwrap_or(&kind));
+        if let Some(results) = raw["content"].as_array() {
+            record.push_str(format!(
+                " returned {} result(s). This is provider tool output, not text by the assistant. The page text was available then and is not kept.",
+                results.len()
+            ));
+            record.push_str(Self::list_results(results));
+        } else if let Some(error) = raw["content"]["error_code"].as_string() {
+            record.push_str(" ran on the provider and failed: ");
+            record.push_str(error);
+        } else {
+            record.push_str(" returned provider tool output that is not kept.");
+        }
+        record.push_str("]");
+        record
     }
 
     fn summarize_call(raw: &JsValue) -> JsString {

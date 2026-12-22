@@ -34,42 +34,88 @@ async fn normalizes_tool_call_ids_in_request_messages() {
     assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], json!("call_1"));
 }
 
-/// 2026-12-10: Opus 5.5 emitted a client tool call followed by a hosted web search that never
-/// ran. Its replayed summary sat after the tool_use, and Anthropic rejected every later request
-/// with "does not support assistant message prefill". Text must precede the turn's tool_use.
-#[tokio::test]
-async fn text_replayed_after_a_tool_call_is_sent_before_it() {
+/// The replayed assistant turn of a hosted search that was called beside a client tool.
+async fn replay_search_beside_tool_call(later_messages: Vec<Value>) -> Value {
+    let zero_usage = json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}});
+    let assistant = |content: Value| {
+        json!({"role": "assistant", "content": content, "api": "anthropic-messages", "provider": "anthropic",
+            "model": "claude-haiku-4-5", "usage": zero_usage, "stopReason": "toolUse", "timestamp": 2})
+    };
+    let mut messages = vec![
+        user(json!("check the lamp")),
+        assistant(json!([
+            {"type": "toolCall", "id": "call_1", "name": "bash", "arguments": {}},
+            {"type": "anthropicHostedTool", "raw": pending_search()}
+        ])),
+        json!({"role": "toolResult", "toolCallId": "call_1", "toolName": "bash",
+            "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 3}),
+    ];
+    messages.extend(later_messages.into_iter().map(|message| match message {
+        Value::Array(_) => assistant(message),
+        message => message,
+    }));
     let (_events, _result, requests) = run_stream(
         model("anthropic", "claude-haiku-4-5", None),
-        context(
-            json!([
-                user(json!("check the lamp")),
-                {"role": "assistant", "content": [
-                    {"type": "toolCall", "id": "call_1", "name": "bash", "arguments": {}},
-                    {"type": "anthropicHostedTool", "raw": {"type": "server_tool_use", "id": "srvtoolu_1",
-                        "name": "web_search", "input": {"query": "floor lamp"}}}
-                ], "api": "anthropic-messages", "provider": "anthropic", "model": "claude-haiku-4-5",
-                 "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
-                           "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
-                 "stopReason": "toolUse", "timestamp": 2},
-                {"role": "toolResult", "toolCallId": "call_1", "toolName": "bash",
-                 "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 3}
-            ]),
-            None,
-            None,
-        ),
+        context(Value::Array(messages), None, None),
         json!({"apiKey": "test-key", "cacheRetention": "none"}),
         vec![sse_response(sse(&minimal_events(None)))],
         None,
     )
     .await;
-
     let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("json");
-    let blocks = &body["messages"][1]["content"];
-    assert_eq!(blocks[0]["type"], "text", "{blocks}");
-    assert!(blocks[0]["text"].as_str().unwrap().contains("floor lamp"), "{blocks}");
+    body["messages"].clone()
+}
+
+fn pending_search() -> Value {
+    json!({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "floor lamp"}})
+}
+
+/// The provider runs a search called beside a client tool only when the next request returns
+/// the original call (live probe 2026-12-22).
+#[tokio::test]
+async fn a_search_waiting_for_its_result_is_replayed_as_the_original_call() {
+    let messages = replay_search_beside_tool_call(Vec::new()).await;
+    let blocks = &messages[1]["content"];
+    assert_eq!(blocks[0]["type"], "tool_use", "{blocks}");
+    assert_eq!(blocks[1], pending_search(), "{blocks}");
+    assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
+}
+
+/// The provider rejects a waiting search when anything but tool results follows it. The text must
+/// also precede the tool_use: "does not support assistant message prefill" (2026-12-10).
+#[tokio::test]
+async fn a_search_that_can_no_longer_complete_is_recorded_as_a_call_without_a_result() {
+    let messages = replay_search_beside_tool_call(vec![user(json!("keep it short"))]).await;
+    let blocks = &messages[1]["content"];
+    let record = blocks[0]["text"].as_str().unwrap();
+    assert!(
+        record.contains("floor lamp") && record.contains("no result reached"),
+        "{record}"
+    );
     assert_eq!(blocks[1]["type"], "tool_use", "{blocks}");
     assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
+}
+
+#[tokio::test]
+async fn a_completed_search_is_recorded_as_tool_output_without_encrypted_fields() {
+    let answer = json!([
+        {"type": "anthropicHostedTool", "raw": {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+            "content": [{"type": "web_search_result", "title": "Lamp shop", "url": "https://example.org/lamp",
+                "encrypted_content": "opaque"}]}},
+        {"type": "text", "text": "Found a lamp."}
+    ]);
+    let messages = replay_search_beside_tool_call(vec![answer, user(json!("thanks"))]).await;
+    let call = messages[1]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        call.contains("floor lamp") && call.contains("ran on the provider"),
+        "{call}"
+    );
+    assert!(!call.contains("no result"), "{call}");
+    let result = messages[3]["content"][0]["text"].as_str().unwrap();
+    assert!(result.contains("not text by the assistant"), "{result}");
+    assert!(result.contains("Lamp shop https://example.org/lamp"), "{result}");
+    assert!(!messages.to_string().contains("opaque"), "{messages}");
 }
 
 /// Text moved ahead of signed thinking would change that block's verified prefix, so text

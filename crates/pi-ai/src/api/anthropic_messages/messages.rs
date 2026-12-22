@@ -195,7 +195,7 @@ fn convert_assistant_content(
             }
             AssistantContent::Thinking(thinking) => convert_assistant_thinking(thinking, allow_empty_signature),
             AssistantContent::ToolCall(call) => Some(convert_assistant_tool_call(call, is_oauth)),
-            AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Anthropic"),
+            AssistantContent::HostedTool(block) => Some(block.raw.clone()),
         })
         .collect();
     (!blocks.is_empty()).then(|| JsValue::Array(move_text_before_tool_uses(blocks)))
