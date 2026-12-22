@@ -15,6 +15,106 @@ async fn prepare_child(env: &TestEnv, id: &str, task: &str, context: SpawnContex
     agent
 }
 
+struct ParentRecords {
+    control_db: JsString,
+    session_file: JsString,
+}
+
+impl pi_coding_agent::core::multi_agent_store::SessionPersistence for ParentRecords {
+    fn metadata_control_db_path(&self) -> Option<JsString> {
+        Some(self.control_db.clone())
+    }
+
+    fn session_file(&self) -> Option<JsString> {
+        Some(self.session_file.clone())
+    }
+}
+
+/// `attach_session_agent` returns while the child session is still being built; a restart ends the
+/// parent process there. Returns the agent as the next process reads it.
+async fn attach_until_restart(env: &TestEnv, session_path: JsString, prompt: &str) -> AgentSnapshot {
+    use pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles;
+    use pi_coding_agent::bundled_extensions::agents_core::shared::AttachedSessionFactory;
+    use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{
+        AttachSessionAgentParams, AttachSessionAgentRuntimeInput, attach_session_agent,
+    };
+    use pi_coding_agent::core::session_control_db as dbops;
+    let session_file = lock_session_manager(&env.session_manager)
+        .get_session_file()
+        .cloned()
+        .unwrap();
+    let records = ParentRecords {
+        control_db: env.control_db.clone().into(),
+        session_file,
+    };
+    let open_store =
+        || Arc::new(MultiAgentStore::from_session_manager(&records, MultiAgentStoreOptions::default()).unwrap());
+    let ctx = env.session.extension_runner().create_context();
+    let identity = pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity();
+    dbops::register_runtime_mailbox_listener(
+        &records.control_db,
+        &dbops::RuntimeMailboxAddress {
+            session_id: ctx.session_manager().unwrap().get_session_id(),
+            agent_id: None,
+        },
+        identity.pid,
+        Some(&records.session_file),
+        dbops::RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(dbops::serialize_process_identity(identity)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let handles = create_multi_agent_runtime_handles();
+    let result = attach_session_agent(&AttachSessionAgentRuntimeInput {
+        create_attached_session: Some(AttachedSessionFactory::new(|_| Box::pin(std::future::pending()))),
+        ctx,
+        desktop_notifier: Arc::new(pi_coding_agent::core::desktop_notification::SystemDesktopNotifier),
+        dispatches: Arc::clone(&handles.dispatches),
+        handles: Some(Arc::clone(&handles.sessions)),
+        params: AttachSessionAgentParams {
+            path: Some(session_path),
+            prompt: Some(prompt.into()),
+            ..Default::default()
+        },
+        ownerships: Arc::clone(&handles.ownerships),
+        store: open_store(),
+        waiting_desktop_notifications: Default::default(),
+    })
+    .await
+    .unwrap();
+    let details = result.details.unwrap();
+    assert_eq!(details["dispatched"], json!(true), "{details:?}");
+    open_store()
+        .get_agent(details["agent"]["id"].as_string().unwrap())
+        .expect("stored agent")
+}
+
+/// Maintenance, 2026-12-22: a task attached just before a restart was lost. The child was told only
+/// to continue its old conversation.
+#[tokio::test]
+async fn a_task_attached_just_before_a_restart_reaches_the_child_once() {
+    use pi_coding_agent::core::multi_agent_store::AgentLifecycle;
+    let env = test_env().await;
+    let finished = prepare_child(&env, "finished", "Old task.", SpawnContext::Fresh).await;
+    reopen(&env, finished.clone()).await.unwrap();
+    let session_path = finished.transcript.unwrap().path.unwrap();
+
+    let attached = attach_until_restart(&env, session_path, "New task.").await;
+    assert_eq!(
+        attached.lifecycle,
+        AgentLifecycle::Running,
+        "recovery resumes only running agents"
+    );
+    let first = reopen(&env, attached.clone()).await.unwrap();
+    assert_eq!(first, ["Old task.", "done", "New task.", "done"].map(JsString::from));
+    let second = reopen(&env, attached).await.unwrap();
+    assert_eq!(
+        second,
+        ["Old task.", "done", "New task.", "done", CONTINUE, "done"].map(JsString::from)
+    );
+}
+
 async fn reopen(env: &TestEnv, agent: AgentSnapshot) -> Result<Vec<JsString>, JsString> {
     let captured = Arc::new(Captured::default());
     let factory = create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {

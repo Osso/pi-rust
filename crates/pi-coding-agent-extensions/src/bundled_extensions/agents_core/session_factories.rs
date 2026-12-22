@@ -459,17 +459,31 @@ fn validate_attached_session_identity(
     Ok(())
 }
 
+/// Saves the task of an attached session before its dispatch, so that recovery after a restart can
+/// still deliver it.
+pub(super) fn save_attached_assignment(
+    ctx: &ExtensionContext,
+    agent: &AgentSnapshot,
+    prompt: &JsString,
+) -> Result<(), JsString> {
+    let session_path = agent.transcript.as_ref().and_then(|transcript| transcript.path.clone());
+    let mut manager = open_attached_session_manager(ctx, agent, &session_path.unwrap_or_default(), None)?;
+    assignment::persist(&mut manager, agent, prompt)
+}
+
 fn open_attached_session_manager(
-    input: &AttachedSessionDispatchInput,
-    options: &SharedProductionSessionOptions,
+    ctx: &ExtensionContext,
+    agent: &AgentSnapshot,
+    session_path: &JsString,
+    session_dir: Option<&JsString>,
 ) -> Result<SessionManager, JsString> {
-    let (session_path, control_db_path) = resolve_attached_session_paths(input)?;
-    let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
+    let (session_path, control_db_path) = resolve_attached_session_paths(ctx, agent, session_path)?;
+    let session_manager = ctx.session_manager().map_err(|error| error.message)?;
     let parent_session_dir = session_manager.get_session_dir();
-    let session_dir = options.session_dir.clone().or_else(|| non_empty(&parent_session_dir));
-    let mut session_manager = SessionManager::open(&session_path, session_dir.as_ref(), Some(&input.agent.cwd))
+    let session_dir = session_dir.cloned().or_else(|| non_empty(&parent_session_dir));
+    let mut session_manager = SessionManager::open(&session_path, session_dir.as_ref(), Some(&agent.cwd))
         .map_err(|error| error.message().clone())?;
-    validate_attached_session_identity(&input.agent, &session_manager)?;
+    validate_attached_session_identity(agent, &session_manager)?;
     session_manager
         .set_metadata_control_db_path(control_db_path.as_ref(), Default::default())
         .map_err(|error| error.message().clone())?;
@@ -477,26 +491,28 @@ fn open_attached_session_manager(
 }
 
 fn resolve_attached_session_paths(
-    input: &AttachedSessionDispatchInput,
+    ctx: &ExtensionContext,
+    agent: &AgentSnapshot,
+    session_path: &JsString,
 ) -> Result<(JsString, Option<JsString>), JsString> {
-    if input.session_path.is_empty() {
+    if session_path.is_empty() {
         return Err("Cannot resume attached session without a session path".into());
     }
-    let control_db_path = input.ctx.control_db_path().map_err(|error| error.message)?;
+    let control_db_path = ctx.control_db_path().map_err(|error| error.message)?;
     let session_path = match control_db_path.as_ref() {
-        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &input.session_path)
+        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, session_path)
             .map_err(|error| error.message().clone())?,
-        None => input.session_path.clone(),
+        None => session_path.clone(),
     };
     if !exists_sync(&session_path) {
         return Err(js_format!("Child agent transcript does not exist: {}", session_path));
     }
-    let ctx_cwd = input.ctx.cwd().map_err(|error| error.message)?;
-    if input.agent.cwd != ctx_cwd && !exists_sync(&input.agent.cwd) {
+    let ctx_cwd = ctx.cwd().map_err(|error| error.message)?;
+    if agent.cwd != ctx_cwd && !exists_sync(&agent.cwd) {
         return Err(js_format!(
             "Agent {} working directory does not exist: {}",
-            input.agent.id,
-            input.agent.cwd
+            agent.id,
+            agent.cwd
         ));
     }
     Ok((session_path, control_db_path))
@@ -507,12 +523,14 @@ async fn create_production_attached_session(
     options: &ProductionAttachedSessionFactoryOptions,
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
     let shared = SharedProductionSessionOptions::from(options);
-    let session_manager = open_attached_session_manager(&input, &shared)?;
+    let session_manager = open_attached_session_manager(
+        &input.ctx,
+        &input.agent,
+        &input.session_path,
+        shared.session_dir.as_ref(),
+    )?;
     let parent = input.ctx.session_manager().map_err(|error| error.message)?;
-    let assignment = if input.recover_foreground
-        && input.agent.origin != Some(AgentOrigin::Attached)
-        && input.prompt == super::spawn_attach_runtime::CRASH_RECOVERY_PROMPT
-    {
+    let assignment = if input.recover_foreground && input.prompt == super::spawn_attach_runtime::CRASH_RECOVERY_PROMPT {
         assignment::pending(&session_manager, &input.agent, &parent)?
     } else {
         None

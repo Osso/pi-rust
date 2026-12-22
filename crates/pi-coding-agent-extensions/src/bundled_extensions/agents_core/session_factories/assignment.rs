@@ -1,4 +1,4 @@
-//! A local spawn becomes recoverable before its first prompt reaches the transcript.
+//! A local spawn or attached task becomes recoverable before its prompt reaches the transcript.
 use super::*;
 
 const ASSIGNMENT: &str = "child_assignment";
@@ -39,6 +39,10 @@ pub(super) fn pending(
         if saved.is_none() && is_task_context(entry) {
             saved = entry.id();
         }
+    }
+    // An agent attached before assignments were saved for attached tasks.
+    if agent.origin == Some(AgentOrigin::Attached) {
+        return Ok(None);
     }
     // A legacy fork can contain only the parent's conversation, even after parent compaction.
     if let Some(id) = saved

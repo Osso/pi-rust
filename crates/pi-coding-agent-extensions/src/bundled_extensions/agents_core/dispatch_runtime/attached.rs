@@ -63,19 +63,51 @@ fn reserve_attached_runtime(
         .map_err(|error| HandlerError::new(error.message()))?;
     match acquired {
         crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Ok { agent, ownership } => {
-            Ok(Some(Arc::new(OwnedAgentRuntime {
-                abort_controller: pi_js_compat::abort::AbortController::default(),
-                coordinator,
-                lifecycle: OwnedLifecycleCommandInput {
-                    agent: *agent,
-                    ownership: *ownership,
-                },
-            })))
+            let lifecycle = OwnedLifecycleCommandInput {
+                agent: *agent,
+                ownership: *ownership,
+            };
+            let running = confirm_running(&coordinator, lifecycle)?;
+            Ok(running.map(|lifecycle| {
+                Arc::new(OwnedAgentRuntime {
+                    abort_controller: pi_js_compat::abort::AbortController::default(),
+                    coordinator,
+                    lifecycle,
+                })
+            }))
         }
         crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Err { error } => {
             eprintln!(
                 "Agent {} was not dispatched: runtime ownership acquisition failed ({}).",
                 pi_js_compat::js_json::encode_node_utf8(&input.target.id),
+                error.as_str()
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// Marks a newly attached agent as running before its dispatch is accepted: recovery after a
+/// restart does not resume an agent that waits for input.
+fn confirm_running(
+    coordinator: &crate::core::lifecycle_coordinator::LifecycleCoordinator,
+    mut lifecycle: OwnedLifecycleCommandInput,
+) -> Result<Option<OwnedLifecycleCommandInput>, HandlerError> {
+    if lifecycle.agent.lifecycle != AgentLifecycle::WaitingForInput {
+        return Ok(Some(lifecycle));
+    }
+    let confirmed = coordinator
+        .confirm_child_runtime(&lifecycle)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    match confirmed {
+        LifecycleCommandResult::Ok { agent } => {
+            lifecycle.agent = *agent;
+            Ok(Some(lifecycle))
+        }
+        LifecycleCommandResult::Err { error } => {
+            eprintln!(
+                "Agent {} was not dispatched: it could not be marked as running ({}).",
+                pi_js_compat::js_json::encode_node_utf8(&lifecycle.agent.id),
                 error.as_str()
             );
             Ok(None)
@@ -131,30 +163,16 @@ async fn run_attached_child_session(
     reserved_runtime: Arc<OwnedAgentRuntime>,
     prompt: JsString,
 ) -> Result<AgentSnapshot, JsString> {
-    let waiting = reserved_runtime.lifecycle.agent.lifecycle == AgentLifecycle::WaitingForInput;
-    let recover_foreground =
-        !waiting && matches!(input.prompt, AttachedPrompt::Recovery(_) | AttachedPrompt::AnswerTo(_));
-    let factory = attached_child_session_factory(input, create_attached_session, recover_foreground);
-    if !waiting {
-        return run_agent_session(RunAgentSessionInput {
-            create_child_session: factory,
-            created_session: None,
-            ctx: input.ctx.clone(),
-            expected_restore_generation: None,
-            recover_foreground,
-            handles: input.handles.clone(),
-            prompt,
-            reserved_runtime: Arc::clone(&reserved_runtime),
-            running_agent: reserved_runtime.lifecycle.agent.clone(),
-            store: Arc::clone(&input.store),
-        })
-        .await;
-    }
-    dispatch_reserved_agent_session(DispatchReservedAgentSessionInput {
-        create_child_session: factory,
+    let recover_foreground = !matches!(input.prompt, AttachedPrompt::Text(_));
+    run_agent_session(RunAgentSessionInput {
+        create_child_session: attached_child_session_factory(input, create_attached_session, recover_foreground),
+        created_session: None,
         ctx: input.ctx.clone(),
+        expected_restore_generation: None,
+        recover_foreground,
         handles: input.handles.clone(),
         prompt,
+        running_agent: reserved_runtime.lifecycle.agent.clone(),
         reserved_runtime,
         store: Arc::clone(&input.store),
     })

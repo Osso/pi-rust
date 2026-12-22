@@ -105,6 +105,12 @@ fn dispatch_attached_agent(
             json!({"agent": agent, "dispatched": false}),
         ));
     };
+    if let Err(error) = super::super::session_factories::save_attached_assignment(&input.ctx, agent, prompt) {
+        return Ok(error_tool_result(
+            js_format!("Could not save the task for {}: {}", agent.id, error),
+            json!({"agent": agent, "dispatched": false, "prompt": prompt}),
+        ));
+    }
     let dispatched = dispatch_attached_session_agent(&super::super::dispatch_runtime::AttachSessionDispatchInput {
         create_attached_session: input.create_attached_session.clone(),
         ctx: input.ctx.clone(),
