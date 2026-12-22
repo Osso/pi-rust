@@ -535,6 +535,39 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
     assert_eq!(*captured.calls.lock().expect("calls"), 1);
 }
 
+/// Claude through `openai-responses`, 2026-12-22: the report before end_turn arrived as a reasoning
+/// item. With a little visible text in the same reply, end_turn passed and the parent got only that.
+#[test]
+fn a_child_report_includes_narration_from_a_responses_reasoning_item() {
+    use pi_ai::types::AssistantContent;
+    use pi_coding_agent::bundled_extensions::agents_core::child_response::read_current_child_assistant_text;
+    let reasoning = |text: &str, encrypted: &str| {
+        let item = serde_json::json!({"type":"reasoning","id":"rs_1","encrypted_content":encrypted,
+            "summary":[{"type":"summary_text","text":text}]});
+        let mut thinking = pi_ai::types::ThinkingContent::new(text);
+        thinking.thinking_signature = Some(item.to_string());
+        AssistantContent::Thinking(thinking)
+    };
+    let report = |content| {
+        let reply = faux_assistant_message(content, FauxAssistantMessageOptions::default());
+        read_current_child_assistant_text(&[Arc::new(AgentMessage::Assistant(Box::new(reply)))], &[])
+    };
+    let narration = reasoning("Finding: the retry never stops.", "CAQSEwoRCBIYAjgBQgluYXJyYXRpb24=");
+    let claude_thinking = reasoning("private Claude", "CAQSEgoQCBIYAjgBQgh0aGlua2luZw==");
+    let gpt_reasoning = reasoning("private GPT", "gAAAAABpSUmZ_encrypted-by-openai==");
+
+    let short_text = AssistantContent::Text(pi_ai::types::TextContent::new("Review done."));
+    let content = vec![claude_thinking.clone(), gpt_reasoning.clone(), short_text, narration];
+    assert_eq!(
+        report(content).unwrap(),
+        Some("Review done.\nFinding: the retry never stops.".into())
+    );
+    assert_eq!(
+        report(vec![claude_thinking, gpt_reasoning]).unwrap_err(),
+        JsString::from(MISSING_CHILD_RESPONSE_ERROR)
+    );
+}
+
 #[tokio::test]
 async fn inherited_child_forks_the_parent_prefix() {
     let env = test_env().await;

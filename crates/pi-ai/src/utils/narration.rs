@@ -1,6 +1,17 @@
 //! Public Anthropic narration: visible reply prose inside signed thinking blocks.
 
+use std::borrow::Cow;
+
 use pi_js_compat::{base64::atob, js_json::JsString};
+use serde::Deserialize;
+
+/// The signature that Pi keeps for an `openai-responses` reasoning item. When Claude answers behind
+/// that API, `encrypted_content` is the Claude signature.
+#[derive(Deserialize)]
+struct ResponsesReasoningItem<'a> {
+    #[serde(borrow)]
+    encrypted_content: Cow<'a, str>,
+}
 
 /// Identify narration using protobuf envelope fields 2 -> 1 -> 8.
 /// Signatures use the approved opaque Unicode-scalar boundary.
@@ -8,7 +19,9 @@ pub fn is_server_narration_signature(signature: Option<&str>) -> bool {
     let Some(signature) = signature.filter(|signature| !signature.is_empty()) else {
         return false;
     };
-    let Ok(bytes) = atob(&JsString::from(signature)) else {
+    let reasoning_item = serde_json::from_str::<ResponsesReasoningItem>(signature).ok();
+    let signature = reasoning_item.map_or_else(|| signature.into(), |item| item.encrypted_content);
+    let Ok(bytes) = atob(&JsString::from(signature.as_ref())) else {
         return false;
     };
     let Some(envelope) = read_protobuf_field(&bytes, 2) else {
