@@ -1,6 +1,8 @@
 //! Incrementally tracks streaming output with bounded memory.
 
 use crate::utils::paths::node_join;
+use crate::utils::private_paths::create_private_file;
+use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
@@ -57,6 +59,7 @@ pub struct OutputAccumulator {
     max_lines: f64,
     max_bytes: f64,
     max_rolling_bytes: f64,
+    secrets: SecretStreamFilter,
     decoder: Utf8StreamDecoder,
     pending_raw_bytes: Vec<u8>,
     tail_text: String,
@@ -83,6 +86,7 @@ impl OutputAccumulator {
             max_lines: options.max_lines,
             max_bytes: options.max_bytes,
             max_rolling_bytes: js_math_max(options.max_bytes * 2.0, 1.0),
+            secrets: SecretStreamFilter::new(SecretFilter::from_environment()),
             decoder: Utf8StreamDecoder::new(),
             pending_raw_bytes: Vec::new(),
             tail_text: String::new(),
@@ -121,6 +125,11 @@ impl OutputAccumulator {
             ));
         }
 
+        let data = self.secrets.push(data);
+        self.append_masked(&data)
+    }
+
+    fn append_masked(&mut self, data: &[u8]) -> Result<(), NativeNodeError> {
         self.total_raw_bytes += data.len();
         let decoded = self.decoder.decode(data);
         self.append_decoded_text(&decoded);
@@ -140,6 +149,8 @@ impl OutputAccumulator {
             return Ok(());
         }
         self.finished = true;
+        let kept_back = self.secrets.finish();
+        self.append_masked(&kept_back)?;
         let decoded = self.decoder.finish();
         self.append_decoded_text(&decoded);
         if self.should_use_temp_file() {
@@ -306,7 +317,7 @@ impl OutputAccumulator {
         }
         let pending = std::mem::take(&mut self.pending_raw_bytes);
         self.temp_file_stream_exists = true;
-        match File::create(encode_node_utf8(&path)) {
+        match create_private_file(encode_node_utf8(&path)) {
             Ok(file) => self.temp_file = Some(file),
             Err(error) => {
                 self.record_temp_file_error(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(

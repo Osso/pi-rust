@@ -384,3 +384,31 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
         "name not derived from eight OS random bytes: {stderr}"
     );
 }
+
+#[test]
+fn masks_a_secret_split_across_chunks_in_the_text_and_the_private_spill_file() {
+    pi_js_compat::process_env::set("ACCUMULATOR_API_KEY", "accumulator-secret-5b1e77");
+    let mut output = accumulator(OutputAccumulatorOptions {
+        max_bytes: 40.0,
+        ..OutputAccumulatorOptions::default()
+    });
+    pi_js_compat::process_env::remove("ACCUMULATOR_API_KEY");
+    output.append(b"first line\nkey=accumulator-sec").unwrap();
+    let partial = output.snapshot(SnapshotOptions::default()).unwrap();
+    assert!(partial.content.ends_with("key="), "{:?}", partial.content);
+    output.append(b"ret-5b1e77\nlast line\n").unwrap();
+    output.finish().unwrap();
+
+    let snapshot = output.snapshot(SnapshotOptions::default()).unwrap();
+    output.close_temp_file().unwrap();
+    let path = pi_js_compat::js_json::encode_node_utf8(&snapshot.full_output_path.unwrap());
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "first line\nkey=[secret:ACCUMULATOR_API_K\nlast line\n"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}

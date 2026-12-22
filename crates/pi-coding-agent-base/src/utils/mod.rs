@@ -33,6 +33,7 @@ pub mod photon;
 pub mod pi_user_agent;
 pub mod private_paths;
 pub mod random;
+pub mod secret_filter;
 pub mod shell;
 pub mod sleep;
 pub mod syntax_highlight;

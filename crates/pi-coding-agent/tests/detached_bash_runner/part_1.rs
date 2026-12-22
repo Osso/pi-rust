@@ -23,6 +23,24 @@ fn launch_manifest_enumerates_numeric_environment_names_like_javascript() {
 }
 
 #[tokio::test]
+async fn a_finished_job_log_has_no_secret_values() {
+    pi_js_compat::process_env::set("JOB_LOG_PASSWORD", "job-log-secret-71c9");
+    let fixture = fixture("2026-07-11T22:00:00.000Z");
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let path = |name: &str| JsString::from(fixture.directory.path().join(name).to_str().unwrap());
+    let args = vec!["-c".into(), "printf 'a job-log-secret-71c9 b'".into()];
+    let data = manifest(&fixture, &job_id, &path("activation.json"), &path("completed"), args);
+    let ownership = register(&fixture, &job_id, test_process_identity("runner"));
+    write_detached_bash_activation(&path("activation.json"), &ownership.identity).unwrap();
+    write_detached_bash_launch_manifest(&path("launch.json"), &data).unwrap();
+    let result = run_detached_bash_runner(&path("launch.json"), None).await;
+    pi_js_compat::process_env::remove("JOB_LOG_PASSWORD");
+    assert_eq!(result.unwrap().exit_code, Some(0));
+    let log = std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&data.artifacts.output_path)).unwrap();
+    assert_eq!(log, "a [secret:JOB_LOG_PAS b");
+}
+
+#[tokio::test]
 async fn owns_payload_exit_and_commits_one_exact_terminal_input() {
     let fixture = fixture("2026-07-11T22:00:00.000Z");
     let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();

@@ -16,6 +16,7 @@ The output accumulator streams tool output for `packages/coding-agent/src/core/t
 - [x] Intended numeric limits preserve JavaScript binary64 comparison behavior; rolling-byte bounds use JavaScript `Math.max` semantics.
 
 ### Spill and errors
+- [x] Mask secret values before text is retained or spilled, and create the spill file with mode 600 ([Secret filter](secret-filter.md)).
 - [x] Synchronous append, finish, snapshot, and invalid-path failures return through `Result`, not panic. Temp-file open/write/close failures are stored in snapshots instead of reaching Bash as tool errors.
 - [x] Record the first temp-file open/write/close error. A later snapshot omits `fullOutputPath` and returns its message in `fullOutputError`; closing a failed temp file does not reject.
 - [x] Constructor path validation fails synchronously before a stream exists and retains the original path; a later close does not reopen it.

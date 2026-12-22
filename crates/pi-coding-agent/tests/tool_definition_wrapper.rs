@@ -481,3 +481,52 @@ async fn default_agent_tool_preparation_does_not_create_context() {
     };
     assert!(result.is_none());
 }
+
+#[tokio::test]
+async fn masks_secret_values_before_the_output_is_cut_and_saved() {
+    const SECRET: &str = "wrapper-secret-9d41c07b2e";
+    pi_js_compat::process_env::set("WRAPPER_TEST_TOKEN", SECRET);
+    // The cut at DEFAULT_MAX_BYTES goes through this value.
+    let long_text =
+        format!("{SECRET}{}", "x".repeat(DEFAULT_MAX_BYTES * 3)) + SECRET + &"y".repeat(DEFAULT_MAX_BYTES - 9);
+    let mut result = AgentToolResult::text(long_text);
+    result.details = Some(pi_js_compat::js_json!({"nested": [format!("token {SECRET}")]}));
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&updates);
+    let tool = wrap_agent_tool(Arc::new(StubTool {
+        parameters: serde_json::json!({}),
+        result,
+    }));
+    let on_update: AgentToolUpdateCallback = Arc::new(move |update| {
+        seen.lock().unwrap().push(update);
+        Ok(())
+    });
+    let result = tool
+        .execute("call".into(), JsValue::Null, None, on_update, None)
+        .await
+        .unwrap();
+    pi_js_compat::process_env::remove("WRAPPER_TEST_TOKEN");
+
+    let details = result.details.clone().unwrap();
+    assert_eq!(
+        details["nested"][0],
+        JsValue::String("token [secret:WRAPPER_TEST_TOKE".into())
+    );
+    let path = encode_node_utf8(details["fullOutputPath"].as_string().unwrap());
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved.matches("[secret:WRAPPER_TEST_TOKE").count(), 2);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    let updates = updates.lock().unwrap();
+    for shown in updates.iter().chain([&result]) {
+        let shown = result_text(shown).to_utf8_lossy();
+        assert!(
+            !shown.contains("9d41c07b2e"),
+            "a part of the value stayed after the cut"
+        );
+    }
+    assert!(!saved.contains(SECRET));
+}

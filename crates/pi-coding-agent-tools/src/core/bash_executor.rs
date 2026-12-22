@@ -16,6 +16,8 @@ use pi_js_compat::text_decoder::Utf8StreamDecoder;
 use crate::core::tools::bash::{BashExecOptions, BashOperationError, BashOperations};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, TruncationOptions, truncate_tail};
 use crate::utils::ansi::{for_each_ansi_free_span, split_incomplete_ansi_suffix};
+use crate::utils::private_paths::create_private_file;
+use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter};
 use crate::utils::shell::is_shell_display_unit;
 
 /// Streaming chunk callback.
@@ -129,6 +131,7 @@ struct CollectorState {
     total_bytes: usize,
     temp_file_path: Option<JsString>,
     temp_file: SpillFile,
+    secrets: SecretStreamFilter,
     decoder: Utf8StreamDecoder,
     pending_ansi: JsString,
 }
@@ -150,6 +153,7 @@ impl OutputCollector {
                 total_bytes: 0,
                 temp_file_path: None,
                 temp_file: SpillFile::Absent,
+                secrets: SecretStreamFilter::new(SecretFilter::from_environment()),
                 decoder: Utf8StreamDecoder::new(),
                 pending_ansi: JsString::default(),
             })),
@@ -160,7 +164,8 @@ impl OutputCollector {
         let notification = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.total_bytes += data.len();
-            let decoded = JsString::from(state.decoder.decode(data));
+            let data = state.secrets.push(data);
+            let decoded = JsString::from(state.decoder.decode(&data));
             let raw_text = state.pending_ansi.clone() + decoded;
             let (complete, pending) = split_incomplete_ansi_suffix(&raw_text)
                 .map_err(|error| pi_js_compat::callback_error::CallbackError::new(error.to_string()))?;
@@ -201,7 +206,8 @@ impl OutputCollector {
     fn flush_output(&self) -> Result<(), ToolError> {
         let notification = {
             let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let decoded = JsString::from(state.decoder.finish());
+            let kept_back = state.secrets.finish();
+            let decoded = JsString::from(state.decoder.decode(&kept_back) + &state.decoder.finish());
             let raw_text = std::mem::take(&mut state.pending_ansi) + decoded;
             state.append_output(&raw_text)
         };
@@ -272,7 +278,7 @@ impl CollectorState {
             format!("pi-bash-{}.log", random_hex_8()),
         );
         self.temp_file_path = Some(path.clone());
-        if let Ok(file) = File::create(encode_node_utf8(&path)) {
+        if let Ok(file) = create_private_file(encode_node_utf8(&path)) {
             self.temp_file = SpillFile::Open(file)
         } else {
             self.temp_file = SpillFile::Failed;

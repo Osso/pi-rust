@@ -8,6 +8,8 @@ use pi_js_compat::{
     js_json::{JsString, JsValue, encode_node_utf8},
 };
 
+use crate::utils::secret_filter::SecretFilter;
+
 use super::runner::CanonicalPyrunProgressUpdate;
 
 const OUTPUT_BYTE_LIMIT: usize = 50 * 1024 * 1024;
@@ -17,6 +19,7 @@ const TRUNCATION_MARKER_BYTE_RESERVE: usize = 256;
 /// Append-only head while running; the bounded tail is committed on settlement.
 pub struct PyrunArtifactWriter {
     path: JsString,
+    secrets: SecretFilter,
     head_bytes: usize,
     buffering: bool,
     tail: VecDeque<Vec<u8>>,
@@ -29,6 +32,7 @@ impl PyrunArtifactWriter {
     pub fn new(path: JsString) -> Self {
         Self {
             path,
+            secrets: SecretFilter::from_environment(),
             head_bytes: 0,
             buffering: false,
             tail: VecDeque::new(),
@@ -39,7 +43,7 @@ impl PyrunArtifactWriter {
     }
 
     pub fn append_progress(&mut self, update: &CanonicalPyrunProgressUpdate) -> Result<(), JsString> {
-        let bytes = encode_record(&json!({"kind":"progress","update":update.raw}));
+        let bytes = self.encode_masked_record(json!({"kind":"progress","update":update.raw}));
         if !self.buffering && self.head_bytes + bytes.len() <= HEAD_BYTE_LIMIT {
             self.append_bytes(&bytes)?;
             self.head_bytes += bytes.len();
@@ -53,7 +57,7 @@ impl PyrunArtifactWriter {
     }
 
     pub fn finish(&mut self, record: &JsValue) -> Result<(), JsString> {
-        let terminal = encode_record(record);
+        let terminal = self.encode_masked_record(record.clone());
         let remaining = OUTPUT_BYTE_LIMIT as i128 - self.head_bytes as i128 - terminal.len() as i128;
         if self.omitted_records > 0 || self.tail_bytes as i128 > remaining {
             self.drop_oldest_tail_records((remaining - TRUNCATION_MARKER_BYTE_RESERVE as i128).max(0) as usize);
@@ -68,6 +72,11 @@ impl PyrunArtifactWriter {
         self.tail.clear();
         self.tail_bytes = 0;
         self.append_bytes(&terminal)
+    }
+
+    fn encode_masked_record(&self, mut record: JsValue) -> Vec<u8> {
+        self.secrets.mask_json(&mut record);
+        encode_record(&record)
     }
 
     fn drop_oldest_tail_records(&mut self, byte_limit: usize) {

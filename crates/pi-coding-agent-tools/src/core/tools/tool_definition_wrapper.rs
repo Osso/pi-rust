@@ -6,6 +6,7 @@
 //! [`wrap_agent_tool`] applies the same capping without a definition adapter.
 
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
@@ -17,12 +18,40 @@ use serde_json::Value;
 use super::node_fs::node_fs_error;
 use super::truncate::{TruncationOptions, TruncationResult, format_size, truncate_tail};
 use crate::core::extensions::types::{ExtensionContext, HandlerError, ToolDefinition};
+use crate::utils::private_paths::create_private_file;
+use crate::utils::secret_filter::SecretFilter;
 
 /// Shared spill state for one tool call: the temp file is created at most once.
 #[derive(Debug, Default)]
 pub struct ToolOutputSpill {
     pub full_output_path: Option<JsString>,
     pub settled: bool,
+}
+
+/// Replaces secret values in every text that the session, the UI or the model gets from a tool.
+fn mask_tool_result(mut result: AgentToolResult, secrets: &SecretFilter) -> AgentToolResult {
+    for entry in &mut result.content {
+        if let TextOrImageContent::Text(text) = entry {
+            text.text = secrets.mask_text(&text.text);
+        }
+    }
+    if let Some(details) = &mut result.details {
+        secrets.mask_json(details);
+    }
+    result
+}
+
+/// Masks and caps the final result of a tool, and masks its error.
+fn finish_tool_result(
+    result: Result<AgentToolResult, ToolError>,
+    spill: &Mutex<ToolOutputSpill>,
+    secrets: &SecretFilter,
+) -> Result<AgentToolResult, ToolError> {
+    let result = result.map_err(|error| ToolError::new(secrets.mask_text(&error.message)))?;
+    let mut spill = spill.lock().expect("tool output spill lock");
+    spill.settled = true;
+    // Mask before the cap: a cut through a value would leave a part that no longer matches.
+    cap_tool_result_output(mask_tool_result(result, secrets), &mut spill)
 }
 
 /// `capToolResultOutput`: spill truncated text and replace the result with its tail.
@@ -78,7 +107,8 @@ fn spill_full_tool_output(
         spill.full_output_path = Some(path.clone());
         path
     };
-    std::fs::write(encode_node_utf8(&full_output_path), encode_node_utf8(full_text))
+    create_private_file(encode_node_utf8(&full_output_path))
+        .and_then(|mut file| file.write_all(encode_node_utf8(full_text).as_bytes()))
         .map_err(|error| ToolError::new(node_fs_error(&error, "open", &full_output_path)))?;
     let footer = pi_js_compat::js_format!(
         "[Showing last {} of {}. Full output: {}]",
@@ -91,6 +121,7 @@ fn spill_full_tool_output(
 
 fn cap_update_until_settled(
     spill: Arc<Mutex<ToolOutputSpill>>,
+    secrets: Arc<SecretFilter>,
     on_update: AgentToolUpdateCallback,
 ) -> AgentToolUpdateCallback {
     Arc::new(move |partial| {
@@ -99,7 +130,7 @@ fn cap_update_until_settled(
             if spill.settled {
                 return Ok(());
             }
-            cap_tool_result_output(partial, &mut spill)?
+            cap_tool_result_output(mask_tool_result(partial, &secrets), &mut spill)?
         };
         (on_update)(capped)
     })
@@ -237,14 +268,13 @@ impl AgentTool for DefinitionTool {
         let definition = self.definition.clone();
         let context = create_tool_execution_context(self.context_factory.as_ref(), execution.as_ref());
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let capped_update = cap_update_until_settled(Arc::clone(&spill), on_update);
+        let secrets = Arc::new(SecretFilter::from_environment());
+        let capped_update = cap_update_until_settled(Arc::clone(&spill), Arc::clone(&secrets), on_update);
         Box::pin(async move {
             let result = (definition.execute)(tool_call_id, params, signal, Some(capped_update), context)
                 .await
-                .map_err(|error| project_callback_tool_error(error.into()))?;
-            let mut spill = spill.lock().expect("tool output spill lock");
-            spill.settled = true;
-            cap_tool_result_output(result, &mut spill)
+                .map_err(|error| project_callback_tool_error(error.into()));
+            finish_tool_result(result, &spill, &secrets)
         })
     }
 }
@@ -313,15 +343,14 @@ impl AgentTool for CappedTool {
         execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, pi_agent_core::agent::ToolError>> {
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let capped_update = cap_update_until_settled(Arc::clone(&spill), on_update);
+        let secrets = Arc::new(SecretFilter::from_environment());
+        let capped_update = cap_update_until_settled(Arc::clone(&spill), Arc::clone(&secrets), on_update);
         let result = self
             .inner
             .execute(tool_call_id, params, signal, capped_update, execution);
         Box::pin(async move {
-            let result = result.await?;
-            let mut spill = spill.lock().expect("tool output spill lock");
-            spill.settled = true;
-            cap_tool_result_output(result, &mut spill)
+            let result = result.await;
+            finish_tool_result(result, &spill, &secrets)
         })
     }
 }

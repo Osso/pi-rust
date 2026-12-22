@@ -24,6 +24,7 @@ use crate::core::detached_job_control::{
 };
 pub use crate::core::detached_job_runner::DetachedJobArtifacts;
 use crate::utils::paths::{node_dirname, node_join};
+use crate::utils::secret_filter::SecretFilter;
 use pi_js_compat::js_format;
 
 use crate::core::detached_job_runner::{
@@ -326,6 +327,7 @@ async fn finalize_detached_bash_job(
     identity: &DetachedJobOwnershipIdentity,
     now: Option<&(dyn Fn() -> JsString + Sync)>,
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
+    mask_job_output(&manifest.data.artifacts.output_path);
     let terminal_at = match now {
         Some(now) => now(),
         None => iso_time::now_iso_string().into(),
@@ -350,6 +352,15 @@ async fn finalize_detached_bash_job(
     })
     .await?;
     runner_result_from_finalization(controlled.exit.exit_code, finalized)
+}
+
+/// The job wrote its log directly, so its secret values can be replaced only afterwards.
+/// A failure must not lose the job result; the runner's stderr keeps the reason.
+fn mask_job_output(output_path: &JsString) {
+    let path = encode_node_utf8(output_path);
+    if let Err(error) = SecretFilter::from_environment().scan_file(path.as_ref(), true, |_| ()) {
+        eprintln!("Could not replace secret values in {path}: {error}");
+    }
 }
 
 fn runner_result_from_finalization(

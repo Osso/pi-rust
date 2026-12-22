@@ -41,3 +41,12 @@ pub fn remove_socket_file_if_present(path: &Path) {
         let _ = std::fs::remove_file(path);
     }
 }
+
+/// Creates or empties a file that only the owner can read. Windows files inherit the directory ACL.
+pub fn create_private_file(path: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
