@@ -27,6 +27,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 - [x] Do not set `tool_choice` or remove tools to prevent tool calls: that changes the request that the provider cached. Tell the model not to call tools, never run a tool call from the reply, and reject a reply that stops for a tool call. The session keeps its history when a summary fails.
 - [x] Threshold (without a prepared summary), overflow and manual compaction keep the standalone text request. An overflowed context may not fit another request, and these run whether or not the cache is warm.
 - [x] Skip cache-driven compaction for Claude Bridge. It writes every summary in an isolated process that cannot read the conversation's cache. Its threshold, overflow and manual compaction are unchanged.
+- [x] Start a cache-driven summary only if its system prompt, tools and thinking level are those of the last reply's request. Each reply saves a hash of them as `requestPrefixHash`, which is never sent to a provider. A mismatch, or a reply saved without a hash, starts no cache-driven summary. A restarted session first adds the [recorded prompt addition](coding-agent-system-prompt.md) to its base prompt.
 
 Measured on 2026-12-21 through CLIProxy, one early compaction per method on copies of the same session:
 
@@ -68,13 +69,13 @@ The idle timer does not change required compaction (threshold or overflow recove
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::scheduled_wake_skips_or_cancels_the_summary_before_stop`: skip for a warm wake; cancel at a later wake.
 - `crates/pi-coding-agent/tests/agent_session/question_compaction.rs`: blocking questions prepare one summary and persist it after the answer without a second request on stop; nonblocking questions do not trigger idle preparation.
 - `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::warm_idle_compaction_persists_before_unload_and_graceful_stop`: verify persisted summaries on idle unload, including an in-flight timer and explicit stop.
-- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::scheduled_release_compacts_only_when_the_cache_expires_before_the_wake`: one summary for a late wake, none for a wake before expiry.
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::scheduled_release_compacts_only_when_the_cache_expires_before_the_wake`: one summary for a late wake, none for a wake before expiry. Both daemon tests restore a session whose request prefix was saved by a turn in an earlier daemon.
 
 - `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
 - `crates/pi-coding-agent/tests/own_key_tables.rs::idle_compaction_deadlines_preserve_fractional_timestamps_and_token_boundaries`: TTL precedence, 90% delays, threshold and truthy token total, negative and fractional timestamps.
 
-- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests/cached_summary.rs`: the summary request extends the last turn's request without changing its prefix or options; Claude Bridge starts no cache-driven summary.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests/cached_summary.rs`: the summary request extends the last turn's request without changing its prefix or options; Claude Bridge or a changed request prefix starts no cache-driven summary.
 - `crates/pi-coding-agent/tests/compaction_generation/part_1.rs`: a cached summary keeps its shorter retry inside the cache window and rejects a reply that calls a tool.
 
 ## Known gaps (current cycle)
