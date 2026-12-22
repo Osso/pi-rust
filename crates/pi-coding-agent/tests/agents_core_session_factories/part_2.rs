@@ -427,6 +427,37 @@ async fn child_session_active_tools_exclude_resume_session_and_restart_self() {
     }
 }
 
+/// From 2026-12-16 most audits only forwarded the report of a nested child that could not measure.
+#[tokio::test]
+async fn the_periodic_audit_cannot_delegate_its_checks() {
+    let env = test_env().await;
+    for (name, can_spawn) in [("periodic-checks-audit", false), ("Explorer", true)] {
+        let excluded = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&excluded);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        let create_session = Arc::clone(&options.create_session);
+        options.create_session = Arc::new(move |options| {
+            *recorded.lock().unwrap() = options.exclude_tools.clone().unwrap_or_default();
+            create_session(options)
+        });
+        create_production_child_agent_session_factory(options)
+            .call(child_input(
+                &env,
+                child_agent(&env, "agent_child", name),
+                SpawnContext::Fresh,
+                "Run",
+            ))
+            .await
+            .expect("child session");
+        let excluded = excluded.lock().unwrap().clone();
+        assert_eq!(
+            !excluded.contains(&"spawn_agent".to_owned()),
+            can_spawn,
+            "{name}: {excluded:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn explore_consultation_rejects_forced_write_and_process_tools() {
     let settings = json!({

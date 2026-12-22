@@ -10,6 +10,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 
+use crate::bundled_extensions::periodic_checks::AUDIT_NAME;
 use crate::core::agent_session::{
     AgentSession, AgentSessionEvent, AgentSessionEventListener, ExtensionBindings, PromptOptions,
 };
@@ -317,6 +318,8 @@ fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
             &"restart_self",
             &"resume_session",
         ])
+        // The audit must do its checks itself: a nested child lacks the tools that measure them.
+        .chain((agent.display_name == AUDIT_NAME).then_some(&"spawn_agent"))
         .map(|name| (*name).to_owned())
         .collect()
 }

@@ -23,7 +23,7 @@ use checklist::{assert_audit_dispatched, audit_prompt, encode_node_string, read_
 use project_root::{RootQueryError, query_project_root};
 
 const CHECKLIST_NAME: &str = "periodic-checks.md";
-const AUDIT_NAME: &str = "periodic-checks-audit";
+pub(super) const AUDIT_NAME: &str = "periodic-checks-audit";
 const MAX_TIMER_MS: u64 = 2_147_483_647;
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 const MILLIS_PER_SECOND: u64 = 1_000;
