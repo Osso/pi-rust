@@ -268,7 +268,7 @@ impl AgentTool for DefinitionTool {
         let definition = self.definition.clone();
         let context = create_tool_execution_context(self.context_factory.as_ref(), execution.as_ref());
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let secrets = Arc::new(SecretFilter::from_environment());
+        let secrets = Arc::new(SecretFilter::from_host());
         let capped_update = cap_update_until_settled(Arc::clone(&spill), Arc::clone(&secrets), on_update);
         Box::pin(async move {
             let result = (definition.execute)(tool_call_id, params, signal, Some(capped_update), context)
@@ -343,7 +343,7 @@ impl AgentTool for CappedTool {
         execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, pi_agent_core::agent::ToolError>> {
         let spill = Arc::new(Mutex::new(ToolOutputSpill::default()));
-        let secrets = Arc::new(SecretFilter::from_environment());
+        let secrets = Arc::new(SecretFilter::from_host());
         let capped_update = cap_update_until_settled(Arc::clone(&spill), Arc::clone(&secrets), on_update);
         let result = self
             .inner

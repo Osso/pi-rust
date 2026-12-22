@@ -153,7 +153,7 @@ impl OutputCollector {
                 total_bytes: 0,
                 temp_file_path: None,
                 temp_file: SpillFile::Absent,
-                secrets: SecretStreamFilter::new(SecretFilter::from_environment()),
+                secrets: SecretStreamFilter::new(SecretFilter::from_host()),
                 decoder: Utf8StreamDecoder::new(),
                 pending_ansi: JsString::default(),
             })),

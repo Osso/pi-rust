@@ -32,7 +32,7 @@ impl PyrunArtifactWriter {
     pub fn new(path: JsString) -> Self {
         Self {
             path,
-            secrets: SecretFilter::from_environment(),
+            secrets: SecretFilter::from_host(),
             head_bytes: 0,
             buffering: false,
             tail: VecDeque::new(),

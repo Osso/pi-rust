@@ -86,7 +86,7 @@ impl OutputAccumulator {
             max_lines: options.max_lines,
             max_bytes: options.max_bytes,
             max_rolling_bytes: js_math_max(options.max_bytes * 2.0, 1.0),
-            secrets: SecretStreamFilter::new(SecretFilter::from_environment()),
+            secrets: SecretStreamFilter::new(SecretFilter::from_host()),
             decoder: Utf8StreamDecoder::new(),
             pending_raw_bytes: Vec::new(),
             tail_text: String::new(),

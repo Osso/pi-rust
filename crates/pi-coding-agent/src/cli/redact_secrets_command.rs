@@ -12,7 +12,7 @@ use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::encode_node_utf8;
 
 use super::sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome};
-use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter};
+use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter, read_values_file};
 
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
 const TEMP_LOG_PREFIXES: [&str; 3] = ["pi-tool-", "pi-bash-", "pi-pyrun-"];
@@ -95,7 +95,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
 /// The secret variables from the owner-only file or the environment, limited to the chosen names.
 fn read_variables(options: &Options) -> Result<Vec<(String, String)>, String> {
     let variables = match &options.values_file {
-        Some(path) => read_values_file(path)?,
+        Some(path) => read_checked_values(path)?,
         None => pi_js_compat::process_env::vars(),
     };
     Ok(variables
@@ -104,30 +104,15 @@ fn read_variables(options: &Options) -> Result<Vec<(String, String)>, String> {
         .collect())
 }
 
-fn read_values_file(path: &Path) -> Result<Vec<(String, String)>, String> {
-    let describe = |error: io::Error| format!("{}: {error}", path.display());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(path).map_err(describe)?.permissions().mode();
-        if mode & 0o077 != 0 {
-            return Err(format!(
-                "{}: other users can read this file; set mode 600",
-                path.display()
-            ));
-        }
+/// The file must be faultless here: a skipped line would leave its value in every scanned file.
+fn read_checked_values(path: &Path) -> Result<Vec<(String, String)>, String> {
+    let describe = |problem: &str| format!("{}: {problem}", path.display());
+    let file = read_values_file(path).map_err(|error| describe(&error.to_string()))?;
+    if file.problems.is_empty() {
+        Ok(file.variables)
+    } else {
+        Err(describe(&file.problems.join("; ")))
     }
-    let text = fs::read_to_string(path).map_err(describe)?;
-    text.lines()
-        .enumerate()
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            let (name, value) = line
-                .split_once('=')
-                .ok_or_else(|| format!("{}: line {} is not NAME=VALUE", path.display(), index + 1))?;
-            Ok((name.to_owned(), value.to_owned()))
-        })
-        .collect()
 }
 
 fn missing_names(options: &Options, filter: &SecretFilter) -> Vec<String> {

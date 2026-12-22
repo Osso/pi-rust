@@ -360,7 +360,7 @@ async fn finalize_detached_bash_job(
 /// A failure must not lose the job result; the runner's stderr keeps the reason.
 fn mask_job_output(output_path: &JsString) {
     let path = encode_node_utf8(output_path);
-    if let Err(error) = SecretFilter::from_environment().scan_file(path.as_ref(), true, |_| ()) {
+    if let Err(error) = SecretFilter::from_host().scan_file(path.as_ref(), true, |_| ()) {
         eprintln!("Could not replace secret values in {path}: {error}");
     }
 }

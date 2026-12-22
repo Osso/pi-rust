@@ -9,6 +9,11 @@ use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, JsValue};
 
+mod values_file;
+
+use values_file::read_host_values;
+pub use values_file::read_values_file;
+
 const FILE_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// Shorter values are too likely to occur as ordinary text.
 const MIN_VALUE_BYTES: usize = 8;
@@ -38,9 +43,9 @@ pub struct SecretFilter {
 }
 
 impl SecretFilter {
-    /// The secrets in this process's environment.
-    pub fn from_environment() -> Self {
-        Self::from_variables(pi_js_compat::process_env::vars())
+    /// The secrets in this process's environment and in the host's values file.
+    pub fn from_host() -> Self {
+        Self::from_variables(pi_js_compat::process_env::vars().into_iter().chain(read_host_values()))
     }
 
     /// Selects the variables whose name marks a secret and whose value can be replaced safely.

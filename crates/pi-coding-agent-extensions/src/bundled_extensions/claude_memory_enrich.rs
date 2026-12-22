@@ -79,7 +79,7 @@ async fn enrich_before_agent_start(
     match run_enrich(&command, &prompt, ctx.signal()?, shutdown).await {
         Ok(Some(additional_context)) => Ok(Some(BeforeAgentStartEventResult {
             message: Some(enrichment_message(
-                &SecretFilter::from_environment().mask_text(&additional_context),
+                &SecretFilter::from_host().mask_text(&additional_context),
             )),
             system_prompt: None,
         })),

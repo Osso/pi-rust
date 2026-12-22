@@ -482,6 +482,40 @@ async fn default_agent_tool_preparation_does_not_create_context() {
     assert!(result.is_none());
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn masks_the_values_in_the_host_file_and_sees_a_change_at_the_next_call() {
+    use std::os::unix::fs::PermissionsExt;
+    const OLD: &str = "file-old-secret-51c0de77";
+    const NEW: &str = "file-new-secret-82beef19";
+    assert!(
+        std::env::var_os("PI_TEST_GUARD_NESTED").is_some(),
+        "needs the isolated state directory of the test runner"
+    );
+    let state = encode_node_utf8(&pi_coding_agent::config::get_user_state_root().unwrap());
+    std::fs::create_dir_all(&state).unwrap();
+    let file = std::path::Path::new(&state).join("secret-values");
+    let shown = async || {
+        let tool = wrap_agent_tool(Arc::new(StubTool {
+            parameters: serde_json::json!({}),
+            result: AgentToolResult::text(format!("{OLD} {NEW}")),
+        }));
+        let on_update: AgentToolUpdateCallback = Arc::new(|_| Ok(()));
+        let result = tool.execute("call".into(), JsValue::Null, None, on_update, None).await;
+        result_text(&result.unwrap()).to_utf8_lossy()
+    };
+    assert_eq!(shown().await, format!("{OLD} {NEW}"));
+
+    std::fs::write(&file, format!("ROTATED_TOKEN={OLD}\n")).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(shown().await, format!("[secret:ROTATED_TOKEN]** {NEW}"));
+
+    // A second value of the same name, after a line that is not usable.
+    std::fs::write(&file, format!("ROTATED_TOKEN={OLD}\nnot usable\nROTATED_TOKEN={NEW}\n")).unwrap();
+    assert_eq!(shown().await, "[secret:ROTATED_TOKEN]** [secret:ROTATED_TOKEN]**");
+    std::fs::remove_file(&file).unwrap();
+}
+
 #[tokio::test]
 async fn masks_secret_values_before_the_output_is_cut_and_saved() {
     const SECRET: &str = "wrapper-secret-9d41c07b2e";
