@@ -20,6 +20,12 @@ impl RelaySessions for ServerState {
             || !control::read_live_runtime_mailbox_session_agent_ids(&db, id)?.is_empty())
     }
 
+    fn is_managed(&self, id: &JsString) -> Result<bool, ControlDbError> {
+        let running = super::server_command_handlers::find_worker(self, id)
+            .is_some_and(|worker| worker.lock().expect("worker lock").project_worker);
+        Ok(running || super::server_worker::saved_project(id)?.is_some())
+    }
+
     fn wake_main(&self, id: &JsString) -> bool {
         #[cfg(target_os = "linux")]
         {

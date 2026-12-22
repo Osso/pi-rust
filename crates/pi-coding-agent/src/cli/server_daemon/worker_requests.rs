@@ -1,6 +1,7 @@
 //! Private requests from a registered worker's stdout. Never wait under the reader's worker lock.
 #[cfg(target_os = "linux")]
 pub mod hub;
+mod inspect;
 #[cfg(target_os = "linux")]
 pub use hub::{WorkerHubRegistry, close_worker};
 #[cfg(not(target_os = "linux"))]
@@ -158,6 +159,9 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     let method = method.to_utf8_lossy();
     if matches!(method.as_str(), "schedule_resume" | "cancel_scheduled_resume") {
         return schedule_request(source, sender, &method, &frame["payload"]);
+    }
+    if method == "inspect_session" {
+        return inspect::session(state, &sender, &frame["payload"]).await;
     }
     if method.starts_with("hub_") {
         hub_sender(&sender)?;

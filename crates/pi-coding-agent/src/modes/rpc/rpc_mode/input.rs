@@ -349,6 +349,13 @@ async fn dispatch_worker_or_session_command(
             session.wake_runtime_mailbox();
             command_response(command, true, None).map(Some)
         }
+        "describe_session" => {
+            let db =
+                crate::cli::server_worker::control_db_path().map_err(|e| CallbackError::from(e.message().clone()))?;
+            let text = crate::supervisor::inspect_session::describe_session(&db, &session.session_id())
+                .map_err(|e| CallbackError::from(e.message().clone()))?;
+            command_response(command, true, Some(("data", JsValue::String(text)))).map(Some)
+        }
         "list_sessions" => super::sessions::dispatch_list_sessions(state, session, command).map(Some),
         tag @ ("get_agents" | "get_agent_messages" | "steer_agent" | "detach_agent_tool") => {
             dispatch_rpc_agent_command(state, session, command, tag).await

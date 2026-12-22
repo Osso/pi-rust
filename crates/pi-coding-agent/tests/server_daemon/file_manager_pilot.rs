@@ -108,6 +108,8 @@ for line in sys.stdin:
         data['extensionStatuses'] = {'goal':'goal: finish work'}
     if req['type'] == 'get_loop_active':
         data = pathlib.Path(__file__).with_name('loop-active').exists()
+    if req['type'] == 'describe_session':
+        data = 'Session pilot\ncwd: /live/src\ngoal: live goal'
     if 'probe' in req:
         print(json.dumps(dict(type='worker_request',id='worker-id',**req['probe'])),flush=True)
         data = json.loads(next(sys.stdin))
@@ -973,6 +975,63 @@ async fn managed_stdio_lists_and_sends_to_a_host_main() {
     let message = messages.iter().find(|m| m.body == "project to host").unwrap();
     assert_eq!(message.sender.session_id, "pilot");
     assert_eq!(message.store_ref.session_path, "project-mail:file-manager");
+    fixture.stop(&mut server).await;
+}
+
+/// Vermintide Reference, 2026-12-22: the host still had the record from before the project move.
+#[tokio::test]
+async fn the_supervisor_inspects_a_managed_session_live_or_gets_an_error() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("pilot");
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let settings_path = fixture.path("agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    fixture.seed_ended_session("supervisor");
+    settings["supervisor"] = json!({"sessionId":"supervisor"});
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+    let root = fixture.path("srv/file-manager");
+    std::fs::create_dir_all(root.join(".pi")).unwrap();
+    let header = json!({"type":"session","version":3,"id":"pilot","timestamp":"2026-12-14T10:00:00.000Z","cwd":ROOT});
+    std::fs::write(root.join(".pi/pilot.jsonl"), format!("{header}\n")).unwrap();
+    let mapping = fixture.path("projects");
+    std::fs::write(&mapping, format!("file-manager 42001 {}\n", root.display())).unwrap();
+    let mut command = fixture.server_command();
+    command.env("PI_PROJECTS_MAPPING", &mapping);
+    let (mut server, mut client) = launch(&fixture, &mut command).await;
+    let resume = json!({"id":"s","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"supervisor"});
+    let supervisor = daemon_data(daemon_request(&mut client, resume).await)["session"].clone();
+    let start = json!({"id":"managed","type":"start_session","cwd":ROOT});
+    let project = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    for id in ["pilot", "supervisor"] {
+        let attach = json!({"id":"attach","type":"attach_session","sessionId":id,"mode":"control"});
+        daemon_data(daemon_request(&mut client, attach).await);
+    }
+    let inspect = |id: &str| json!({"type":"call_tool","toolName":"inspect_session","params":{"sessionId":id}});
+
+    let live = daemon_rpc(&mut client, &supervisor, inspect("pilot")).await.to_string();
+    assert!(live.contains("cwd: /live/src") && live.contains("live goal"), "{live}");
+    let own = daemon_rpc(&mut client, &supervisor, inspect("supervisor"))
+        .await
+        .to_string();
+    assert!(own.contains("Session supervisor on host"), "{own}");
+
+    let probe =
+        json!({"type":"get_messages","probe":{"method":"inspect_session","payload":{"sessionId":"supervisor"}}});
+    let refused = daemon_rpc(&mut client, &project, probe).await.to_string();
+    assert!(refused.contains("Only the configured Supervisor"), "{refused}");
+    let private = json!({"id":"private","type":"session_rpc","sessionId":"pilot",
+        "runtimeInstanceId":project["runtimeInstanceId"],"command":{"type":"describe_session"}});
+    let private = daemon_request(&mut client, private).await;
+    assert_eq!(private["error"]["code"], "not_allowed", "{private}");
+
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":"pilot",
+        "runtimeInstanceId":project["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, stop).await);
+    let stopped = daemon_rpc(&mut client, &supervisor, inspect("pilot")).await.to_string();
+    assert!(
+        stopped.contains("managed project session pilot: it is not running"),
+        "{stopped}"
+    );
     fixture.stop(&mut server).await;
 }
 

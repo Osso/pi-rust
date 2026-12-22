@@ -613,6 +613,7 @@ pub(super) fn private_worker_command(command: &str) -> bool {
     matches!(
         command,
         "bind_worker_pipe"
+            | "describe_session"
             | "get_loop_active"
             | "compact_before_stop"
             | "receive_project_mail"

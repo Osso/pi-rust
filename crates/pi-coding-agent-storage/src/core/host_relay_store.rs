@@ -7,6 +7,9 @@ use super::session_control_db::{self as control, ControlDbError, RuntimeMailboxA
 use super::session_inspection::{describe_session, lookup_session_names};
 use super::supervisor_mail::{is_session_inspection_request, queue_session_inspection_answer};
 
+#[cfg(test)]
+mod inspection_tests;
+
 pub(super) const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
 const I64_UPPER_BOUND_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
@@ -301,6 +304,8 @@ pub fn import_relay_mailbox_for_link(
 /// Only the daemon can resolve registered and stopped project sessions outside the host DB.
 pub trait RelaySessions {
     fn knows_session(&self, id: &JsString) -> Result<bool, ControlDbError>;
+    /// Whether the session belongs to a managed project, whose state the host cannot read.
+    fn is_managed(&self, id: &JsString) -> Result<bool, ControlDbError>;
     fn wake_main(&self, id: &JsString) -> bool;
     /// Whether an unloaded resumable main session exists and the daemon can wake it.
     fn can_wake_main(&self, id: &JsString) -> Result<bool, ControlDbError>;
@@ -371,7 +376,7 @@ fn import_local_mailbox(
         return Ok(());
     }
     if inbound.inspection {
-        answer_inspection_mail(path, &sender_host, &inbound)?;
+        answer_inspection_mail(path, &sender_host, &inbound, sessions)?;
         return Ok(());
     }
     let project_mail = same_hub && (control::is_relay_main_text(&inbound.data) || project_parent_request);
@@ -627,6 +632,7 @@ fn answer_inspection_mail(
     path: &JsString,
     peer: &JsString,
     inbound: &InboundRelayMailbox,
+    sessions: Option<&dyn RelaySessions>,
 ) -> Result<(), ControlDbError> {
     let request_body = inbound
         .data
@@ -640,7 +646,15 @@ fn answer_inspection_mail(
         peer,
         &inbound.recipient.session_id,
         &request_body,
-        |session_id| describe_session(path, session_id),
+        |session_id| {
+            if sessions.is_some_and(|server| server.is_managed(session_id).unwrap_or(true)) {
+                return Ok(js_format!(
+                    "Cannot read managed project session {} from another host: only a Supervisor on its own host can read its live state.",
+                    session_id
+                ));
+            }
+            describe_session(path, session_id)
+        },
         |session_ids| lookup_session_names(path, session_ids),
     )?;
     Ok(())

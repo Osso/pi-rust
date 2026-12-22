@@ -11,7 +11,9 @@ use pi_coding_agent_core::supervisor::mail::is_remote_host;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde_json::{Value, json};
 
-use crate::core::extensions::types::{ApprovalKind, HandlerError, ToolDefinition, require_extension_context};
+use crate::core::extensions::types::{
+    ApprovalKind, ExtensionContext, HandlerError, ToolDefinition, require_extension_context,
+};
 
 /// `createInspectSessionTool`.
 pub fn create_inspect_session_tool() -> ToolDefinition {
@@ -43,7 +45,7 @@ pub fn create_inspect_session_tool() -> ToolDefinition {
 async fn inspect_session(
     params: JsValue,
     signal: Option<pi_js_compat::abort::AbortSignal>,
-    context: Option<crate::core::extensions::types::ExtensionContext>,
+    context: Option<ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
     let context = require_extension_context(context)?;
     let control_db_path = context
@@ -63,7 +65,7 @@ async fn inspect_session(
         .await
         .map_err(|error| HandlerError::new(error.to_string()))?
     } else {
-        describe_session(&control_db_path, &session_id).map_err(|error| HandlerError::new(error.to_string()))?
+        inspect_local_session(&context, &control_db_path, session_id).await?
     };
     Ok(AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
@@ -71,6 +73,25 @@ async fn inspect_session(
         is_error: None,
         terminate: None,
     })
+}
+
+/// The daemon answers for a managed project session; the host database describes every other one.
+async fn inspect_local_session(
+    context: &ExtensionContext,
+    control_db_path: &JsString,
+    session_id: JsString,
+) -> Result<JsString, HandlerError> {
+    if let Some(daemon) = context.hub_worker_rpc()? {
+        let payload = pi_js_compat::js_json!({"sessionId": session_id.clone()});
+        let live = daemon
+            .request("inspect_session", payload)
+            .await
+            .map_err(HandlerError::new)?;
+        if let Some(text) = live.as_string() {
+            return Ok(text.clone());
+        }
+    }
+    describe_session(control_db_path, &session_id).map_err(|error| HandlerError::new(error.to_string()))
 }
 
 fn inspect_session_parameters() -> Value {
