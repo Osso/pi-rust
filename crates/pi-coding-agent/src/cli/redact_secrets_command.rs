@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -32,7 +32,8 @@ struct Options {
 enum FileKind {
     /// A session or a log: a record that nothing reads its credentials from.
     Record,
-    Zstd,
+    /// A compressed session.
+    Archive,
     /// Databases, and files that can be the working copy of a credential, such as `auth.json`.
     Other,
 }
@@ -239,20 +240,28 @@ fn delete_launch_file(path: &Path, apply: bool, report: &mut Report) {
     }
 }
 
+/// Counts the values in the file and, with `apply`, replaces them where the kind of file permits it.
+fn mask_file(path: &Path, filter: &SecretFilter, apply: bool) -> io::Result<(FileKind, Counts)> {
+    let kind = file_kind(path)?;
+    let mut counts = Counts::new();
+    let count = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
+    match kind {
+        FileKind::Record => filter.scan_file(path, apply, count)?,
+        FileKind::Other => filter.scan_file(path, false, count)?,
+        FileKind::Archive => {
+            mask_compressed(path, filter, &mut io::sink(), count)?;
+            if apply && !counts.is_empty() {
+                rewrite_archive(path, filter)?;
+            }
+        }
+    }
+    Ok((kind, counts))
+}
+
 fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Report) {
     report.files += 1;
-    let mut counts = Counts::new();
-    let mut count = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
-    let scanned = file_kind(path).and_then(|kind| {
-        match kind {
-            FileKind::Record => filter.scan_file(path, apply, &mut count)?,
-            FileKind::Other => filter.scan_file(path, false, &mut count)?,
-            FileKind::Zstd => scan_compressed(path, filter, &mut count)?,
-        }
-        Ok(kind)
-    });
-    let kind = match scanned {
-        Ok(kind) => kind,
+    let (kind, counts) = match mask_file(path, filter, apply) {
+        Ok(masked) => masked,
         Err(error) => {
             report.errors.push(format!("{}: {error}", path.display()));
             return;
@@ -261,10 +270,10 @@ fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Rep
     if counts.is_empty() {
         return;
     }
-    let (note, totals) = if kind == FileKind::Record {
-        ("", &mut report.replaceable)
-    } else {
+    let (note, totals) = if kind == FileKind::Other {
         (" (report only)", &mut report.report_only)
+    } else {
+        ("", &mut report.replaceable)
     };
     report
         .lines
@@ -279,12 +288,10 @@ fn file_kind(path: &Path) -> io::Result<FileKind> {
     File::open(path)?
         .take(ZSTD_MAGIC.len() as u64)
         .read_to_end(&mut start)?;
-    let is_record = path
-        .extension()
-        .is_some_and(|extension| extension == "jsonl" || extension == "log");
-    Ok(if start == ZSTD_MAGIC {
-        FileKind::Zstd
-    } else if is_record {
+    let has_ending = |endings: &[&str]| endings.iter().any(|ending| path.to_string_lossy().ends_with(ending));
+    Ok(if start == ZSTD_MAGIC && has_ending(&[".jsonl.zst"]) {
+        FileKind::Archive
+    } else if has_ending(&[".jsonl", ".log"]) {
         FileKind::Record
     } else {
         FileKind::Other
@@ -307,17 +314,50 @@ fn is_older_than(path: &Path, age: Duration) -> bool {
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed > age))
 }
 
-fn scan_compressed(path: &Path, filter: &SecretFilter, on_match: &mut impl FnMut(&str)) -> io::Result<()> {
+/// Decompresses the file and writes it to `output` with the values replaced.
+fn mask_compressed(
+    path: &Path,
+    filter: &SecretFilter,
+    output: &mut impl Write,
+    mut on_match: impl FnMut(&str),
+) -> io::Result<u64> {
     let mut reader = zstd::stream::read::Decoder::new(File::open(path)?)?;
     let mut stream = SecretStreamFilter::new(filter.clone());
     let mut chunk = vec![0; READ_CHUNK_BYTES];
+    let mut length = 0;
     loop {
         let read = reader.read(&mut chunk)?;
         if read == 0 {
-            return Ok(());
+            output.write_all(&stream.finish())?;
+            return Ok(length);
         }
-        stream.push_counting(&chunk[..read], &mut *on_match);
+        length += read as u64;
+        output.write_all(&stream.push_counting(&chunk[..read], &mut on_match))?;
     }
+}
+
+/// Replaces the archive with a checked copy. A failure leaves the old archive as it was.
+fn rewrite_archive(path: &Path, filter: &SecretFilter) -> io::Result<()> {
+    let metadata = fs::metadata(path)?;
+    let copy = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    let mut encoder = zstd::stream::write::Encoder::new(copy.as_file(), 0)?;
+    let length = mask_compressed(path, filter, &mut encoder, |_| ())?;
+    encoder.finish()?;
+    let mut remaining = 0;
+    let copy_length = mask_compressed(copy.path(), filter, &mut io::sink(), |_| remaining += 1)?;
+    if copy_length != length || remaining != 0 {
+        return Err(io::Error::other("the rewritten archive failed its check"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::os::unix::fs::fchown(copy.as_file(), Some(metadata.uid()), Some(metadata.gid()))?;
+    }
+    copy.as_file().set_permissions(metadata.permissions())?;
+    copy.as_file().set_modified(metadata.modified()?)?;
+    copy.as_file().sync_all()?;
+    copy.persist(path)?;
+    Ok(())
 }
 
 fn make_private(path: &Path, report: &mut Report) {
@@ -361,7 +401,7 @@ fn format_report(report: &Report, apply: bool) -> String {
         report.launch_files
     ));
     lines.push(format!(
-        "Not replaced, in databases, archives and files that are not sessions or logs: {}",
+        "Not replaced, in databases and files that are not sessions or logs: {}",
         format_counts(&report.report_only)
     ));
     lines.join("\n") + "\n"

@@ -415,6 +415,8 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     let archive = path("agent/sessions/old.jsonl.zst");
     std::fs::write(&archive, zstd::stream::encode_all(original.as_bytes(), 0).unwrap()).unwrap();
     let archived = std::fs::read(&archive).unwrap();
+    set_mode(&archive, 0o640);
+    let archive_time = std::fs::metadata(&archive).unwrap().modified().unwrap();
     let login = path("agent/auth.json");
     let login_text = json!({"key": VALUE}).to_string();
     std::fs::write(&login, &login_text).unwrap();
@@ -445,6 +447,7 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
 
     for (arguments, action) in [(&[][..], "Would replace"), (&["--apply"][..], "Replaced")] {
         assert_eq!(std::fs::read_to_string(&session).unwrap(), original);
+        assert_eq!(std::fs::read(&archive).unwrap(), archived);
         let output = run(arguments);
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert_eq!(
@@ -455,9 +458,9 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
         );
         for expected in [
             format!("{}: JIRA_API_TOKEN=2\n", session.display()),
-            format!("{}: JIRA_API_TOKEN=2 (report only)\n", archive.display()),
+            format!("{}: JIRA_API_TOKEN=2\n", archive.display()),
             format!("{}: JIRA_API_TOKEN=1 (report only)\n", login.display()),
-            format!("{action}: JIRA_API_TOKEN=3\n"),
+            format!("{action}: JIRA_API_TOKEN=5\n"),
         ] {
             assert!(stdout.contains(&expected), "{stdout}");
         }
@@ -473,7 +476,11 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     assert_eq!(entries[0]["content"], "before");
     let filler = "[secret:JIRA_API_TOKEN]***";
     assert_eq!(entries[1]["content"], format!("a {filler} b {filler}"));
-    assert_eq!(std::fs::read(&archive).unwrap(), archived);
+    let restored = zstd::stream::decode_all(std::fs::File::open(&archive).unwrap()).unwrap();
+    assert_eq!(String::from_utf8(restored).unwrap(), cleaned);
+    let archive_state = std::fs::metadata(&archive).unwrap();
+    assert_eq!(archive_state.permissions().mode() & 0o777, 0o640);
+    assert_eq!(archive_state.modified().unwrap(), archive_time);
     assert_eq!(std::fs::read_to_string(&login).unwrap(), login_text);
     assert_eq!(
         std::fs::metadata(&temp_log).unwrap().permissions().mode() & 0o777,
@@ -530,4 +537,26 @@ fn redact_secrets_deletes_only_old_bash_launch_files() {
     assert!(!old_bash.exists());
     assert!(old_pyrun.exists());
     assert!(starting_bash.exists(), "a starting job still reads its launch file");
+}
+
+#[test]
+fn redact_secrets_leaves_a_damaged_archive_unchanged() {
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("agent/sessions");
+    for directory in [&sessions, &root.path().join("tmp")] {
+        std::fs::create_dir_all(directory).unwrap();
+    }
+    let archive = sessions.join("damaged.jsonl.zst");
+    let mut bytes = zstd::stream::encode_all(&b"{\"text\":\"a-secret-in-an-archive\"}\n"[..], 0).unwrap();
+    bytes.truncate(bytes.len() - 4);
+    std::fs::write(&archive, &bytes).unwrap();
+    let output = redact_secrets_command(root.path())
+        .args(["--name", "JIRA_API_TOKEN", "--apply"])
+        .env("JIRA_API_TOKEN", "a-secret-in-an-archive")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("damaged.jsonl.zst"));
+    assert_eq!(std::fs::read(&archive).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(&sessions).unwrap().count(), 1, "no copy stays behind");
 }
