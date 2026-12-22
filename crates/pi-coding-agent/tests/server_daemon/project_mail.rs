@@ -88,6 +88,8 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     let missing = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":{"toHost":"target","recipientSessionId":"missing","body":"offline"}}});
     let queued = daemon_rpc(&mut client, &project, missing.clone()).await;
     assert_eq!(queued["response"]["data"]["success"], true, "{queued}");
+    // A known session without a running worker, as after an explicit stop.
+    target.seed_ended_session("stopped");
     let (mut spoke, mut remote) = computer_use::start_target(&hub, &target, &mut client).await;
     let peer = start_controlled_session(&target, &mut remote).await;
     let failed = daemon_rpc(&mut client, &project, missing).await;
@@ -101,6 +103,12 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     let notice = take_project_mail(&hub).await;
     assert_eq!(notice["kind"], "system");
     assert!(notice["body"].to_string().contains("unknown_session"), "{notice}");
+    let stopped = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":{"toHost":"target","recipientSessionId":"stopped","body":"are you there"}}});
+    let sent = daemon_rpc(&mut client, &project, stopped).await;
+    assert_eq!(sent["response"]["data"]["success"], true, "{sent}");
+    let notice = take_project_mail(&hub).await;
+    assert_eq!(notice["kind"], "system");
+    assert!(notice["body"].to_string().contains("Not delivered yet"), "{notice}");
     check_inbound(&hub, &mut remote, &peer).await;
     let payload = json!({"toHost":"target","senderSessionId":"forged","recipientSessionId":peer["sessionId"],"body":"hello-remote"});
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
