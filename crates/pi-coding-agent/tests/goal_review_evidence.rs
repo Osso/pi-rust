@@ -192,6 +192,29 @@ async fn native_review_merges_questions_and_consumes_only_reviewed_prefix() {
 }
 
 #[tokio::test]
+async fn a_withdrawn_question_is_no_longer_open_review_evidence() {
+    let goal = json!({"objective": "Fix login", "branch": "main", "createdAt": "2026-10-25T00:00:00.000Z"});
+    let queued = |id: &str| {
+        let details = json!({"queued": true, "requestId": id, "questions": [{"question": "Which route?"}]});
+        tool("ask_questions", json!([]), details, false, json!({}))
+    };
+    let withdraw = |id: &str, is_error: bool| {
+        let details = json!({"withdrawn": !is_error, "requestId": id});
+        tool("manage_questions", json!([]), details, is_error, json!({}))
+    };
+    let snapshots = run_case(&json!([
+        {"op": "goal", "goal": goal}, queued("obsolete"), queued("needed"),
+        withdraw("obsolete", false), withdraw("needed", true),
+        {"op": "review", "payload": {}}
+    ]))
+    .await;
+    assert_eq!(
+        snapshots[5]["payloads"][0]["openQuestions"],
+        json!([{"requestId": "needed", "questions": ["Which route?"]}])
+    );
+}
+
+#[tokio::test]
 async fn native_review_retains_latest_twenty_user_messages() {
     let mut steps = Vec::new();
     for index in 0..22 {

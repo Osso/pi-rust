@@ -2,7 +2,7 @@
 
 ## What it must do
 
-- [x] Export child-disabled names in source order: `agent_viewer`, `answer_question`, `answer_user_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`.
+- [x] Export child-disabled names in source order: `agent_viewer`, `answer_question`, `answer_user_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`, `manage_questions`.
 - [x] Export supervisor-only names in order: `ask_supervisor`, `manage_goal`.
 - [x] Keep `answer_question` in the exported child-disabled names and in the standalone exclusions. The child factory makes an exception for [foremen](foreman.md#work-and-report), not for other child profiles.
 - Child sessions allow `list_agents` and `spawn_agent`; they remain unavailable to standalone workers. Child factory exclusions also include `change_working_directory`, `set_session_name`, `restart_self` and `resume_session`; the last two always fail in a child, so child sessions do not get them, while standalone workers keep `restart_self` (QA r145 EEC O2, user decision 2026-12-11; `agents_core_session_factories::child_session_active_tools_exclude_resume_session_and_restart_self`).

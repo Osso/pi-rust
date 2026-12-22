@@ -578,6 +578,8 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
         })
     });
     pi.register_tool(ask).map_err(handler)?;
+    pi.register_tool(ask_questions::create_manage_questions_tool_definition())
+        .map_err(handler)?;
     pi.on_session_start(|_event, ctx: ExtensionContext| {
         let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
             Box::pin(async move {

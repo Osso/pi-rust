@@ -144,7 +144,10 @@ fn may_record_question(line: &[u8]) -> bool {
     record.mailbox_store_refs.is_some()
         || record.custom_type.as_deref()
             == Some(super::runtime_mailbox_transcript::RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE)
-        || record.message.and_then(|message| message.tool_name).as_deref() == Some("ask_questions")
+        || matches!(
+            record.message.and_then(|message| message.tool_name).as_deref(),
+            Some("ask_questions" | "manage_questions")
+        )
 }
 
 /// Forks copy entry IDs even if the parent later changes branches or compacts.

@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use crate::core::extensions::types::{
     BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
 };
-use crate::core::tools::ask_questions::{read_queued_question_answers, read_queued_question_request_id};
+use crate::core::tools::ask_questions::{
+    MANAGE_QUESTIONS_NAME, read_queued_question_answers, read_queued_question_request_id, read_withdrawn_request_id,
+};
 
 use super::goal_scheduling::ActiveAgentEvidence;
 use super::goal_state::{load_or_migrate_active_goal, save_goal};
@@ -185,6 +187,13 @@ fn queued_question_request(event: &ToolResultEvent) -> Option<OpenQuestionReques
     Some(OpenQuestionRequest { request_id, questions })
 }
 
+fn withdrawn_question_request(event: &ToolResultEvent) -> Option<&JsString> {
+    if event.tool_name.as_str() != MANAGE_QUESTIONS_NAME || event.is_error {
+        return None;
+    }
+    read_withdrawn_request_id(event.details.as_ref()?)
+}
+
 fn open_questions_value(requests: Vec<OpenQuestionRequest>) -> JsValue {
     let questions = requests
         .into_iter()
@@ -342,6 +351,9 @@ impl GoalReviewEvidenceController {
                 .open_questions
                 .push(request);
         }
+        if let Some(request_id) = withdrawn_question_request(event) {
+            self.close_question(&session_id, request_id);
+        }
         let Some(answers) = answered_questions_text(event) else {
             return Ok(());
         };
@@ -356,12 +368,7 @@ impl GoalReviewEvidenceController {
     ) -> Result<(), HandlerError> {
         let session_id = ctx.session_manager()?.get_session_id();
         if let Some(request_id) = read_queued_question_request_id(&event.message, &session_id) {
-            let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(session) = sessions.get_mut(&session_id) {
-                session
-                    .open_questions
-                    .retain(|request| request.request_id != request_id);
-            }
+            self.close_question(&session_id, &request_id);
         }
         let Some(answers) = read_queued_question_answers(&event.message, &session_id) else {
             return Ok(());
@@ -378,6 +385,15 @@ impl GoalReviewEvidenceController {
         messages.push(message);
         let excess = messages.len().saturating_sub(MAX_USER_MESSAGES);
         messages.drain(..excess);
+    }
+
+    fn close_question(&self, session_id: &JsString, request_id: &JsString) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(session) = sessions.get_mut(session_id) {
+            session
+                .open_questions
+                .retain(|request| request.request_id != *request_id);
+        }
     }
 
     fn record_work(&self, session_id: &JsString) {

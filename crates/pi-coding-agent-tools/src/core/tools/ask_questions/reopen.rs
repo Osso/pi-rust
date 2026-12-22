@@ -1,7 +1,8 @@
 //! Reopening nonblocking questions whose queue ended with the process that held it.
 
-use super::execution::{is_question_request_queued, queue_question_request, resolve_question_ui};
+use super::execution::{queue_question_request, resolve_question_ui};
 use super::inbox::has_undelivered_reply;
+use super::manage::{is_question_request_queued, read_withdrawn_request};
 use super::*;
 use crate::core::runtime_mailbox_transcript::accepted_mailbox_message_ids;
 use crate::core::session_control_db::is_mailbox_message_expired;
@@ -13,8 +14,8 @@ struct QueuedQuestion {
 }
 
 /// Queues again each nonblocking question of this session queued within the mailbox retention
-/// window that has no live delivery in this process, no reply in the transcript and no reply
-/// waiting in the mailbox. Older questions stay closed.
+/// window that has no live delivery in this process, no reply or withdrawal in the transcript
+/// and no reply waiting in the mailbox. Older questions stay closed.
 pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), CallbackError> {
     let manager = context
         .session_manager()
@@ -23,12 +24,15 @@ pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), Callbac
     let entries = manager.read_question_entries()?;
     let now = pi_js_compat::date::js_now_millis();
     let answered = accepted_mailbox_message_ids(&entries);
+    let withdrawn: HashSet<_> = entries.iter().filter_map(read_withdrawn_request).collect();
     let unanswered: Vec<_> = entries
         .iter()
         .filter(|entry| !is_mailbox_message_expired(entry.timestamp(), now))
         .filter_map(read_queued_question)
         .filter(|question| {
-            !is_question_request_queued(&question.request) && !has_reply(&answered, &session_id, &question.request)
+            !is_question_request_queued(&question.request)
+                && !withdrawn.contains(&question.request)
+                && !has_reply(&answered, &session_id, &question.request)
         })
         .collect();
     if unanswered.is_empty() {

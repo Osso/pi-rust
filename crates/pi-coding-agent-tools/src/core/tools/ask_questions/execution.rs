@@ -1,5 +1,6 @@
 //! Tool execution: UI lookup, blocking and nonblocking question requests, and blocking result formatting.
 
+use super::manage::{forget_queued_request, remember_queued_request};
 use super::*;
 
 fn find_question_ui(
@@ -65,24 +66,11 @@ pub(super) fn execute_questions(
             return Ok(result);
         }
         let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
-        Ok(format_blocking_question_result(&params, started?.await?))
+        Ok(format_blocking_question_result(&params, started?.1.await?))
     })
 }
 
-/// Request IDs of nonblocking questions whose delivery task runs in this process.
-fn queued_requests() -> std::sync::MutexGuard<'static, HashSet<JsString>> {
-    static QUEUED: OnceLock<Mutex<HashSet<JsString>>> = OnceLock::new();
-    QUEUED
-        .get_or_init(Default::default)
-        .lock()
-        .expect("queued question requests")
-}
-
-pub(super) fn is_question_request_queued(request: &JsString) -> bool {
-    queued_requests().contains(request)
-}
-
-/// Queues a nonblocking question and delivers its settlement to the session inbox.
+/// Queues a nonblocking question and delivers its settlement to the session inbox, unless the agent withdraws it.
 pub(super) fn queue_question_request(
     context: &ExtensionContext,
     ui: &Arc<dyn ExtensionUiContext>,
@@ -90,16 +78,27 @@ pub(super) fn queue_question_request(
     request: JsString,
     params: &JsValue,
     parsed: AskQuestionsParams,
-    target: super::inbox::InboxTarget,
+    target: InboxTarget,
 ) {
     // Start in call order, but make setup errors part of the pending result.
+    let questions = parsed
+        .questions
+        .iter()
+        .map(|question| question.question.clone())
+        .collect();
     let started = start_question_request(context, ui, mode, &request, params, parsed, None);
-    let pending = async move { started?.await };
-    queued_requests().insert(request.clone());
+    let race = started.as_ref().ok().map(|(race, _)| Arc::clone(race));
+    remember_queued_request(&request, target.session_id(), questions, race.clone());
     let ui = Arc::clone(ui);
     tokio::spawn(async move {
-        let delivered = deliver_queued(ui, target, &request, pending).await;
-        queued_requests().remove(&request);
+        let result = async { started?.1.await }.await;
+        let withdrawn = result.is_ok() && race.is_some_and(|race| race.is_withdrawn());
+        let delivered = if withdrawn {
+            Ok(())
+        } else {
+            deliver_queued(ui, target, &request, result).await
+        };
+        forget_queued_request(&request);
         if let Err(error) = delivered {
             crate::core::desktop_notification::report_callback_error(
                 js_format!("Failed question delivery handler (request {}):", request),
@@ -134,6 +133,9 @@ fn rpc_question_dialog(
     Ok(QuestionDialog::Rpc { questions, options })
 }
 
+/// The race that settles a question, and its result.
+type StartedQuestion<Pending> = (Arc<QuestionRace>, Pending);
+
 fn start_question_request(
     context: &ExtensionContext,
     ui: &Arc<dyn ExtensionUiContext>,
@@ -142,7 +144,7 @@ fn start_question_request(
     params: &JsValue,
     parsed: AskQuestionsParams,
     signal: Option<&AbortSignal>,
-) -> Result<impl Future<Output = Result<PanelResult, CallbackError>> + use<>, CallbackError> {
+) -> Result<StartedQuestion<impl Future<Output = Result<PanelResult, CallbackError>> + use<>>, CallbackError> {
     let race = Arc::new(QuestionRace::default());
     let abort_subscription = subscribe_question_abort(signal.filter(|_| parsed.blocking), &race);
     let escalated = Arc::new(Notify::new());
@@ -172,7 +174,10 @@ fn start_question_request(
         supervisor.clone(),
         abort_subscription,
     );
-    Ok(await_queued_question(queue, pending, race, supervisor))
+    Ok((
+        Arc::clone(&race),
+        await_queued_question(queue, pending, race, supervisor),
+    ))
 }
 
 /// Waits for the queued dialog or the Supervisor, keeping the queue entry alive until then.

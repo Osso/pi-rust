@@ -1,6 +1,6 @@
 //! Tool capability name lists (`core/tool-capabilities.ts`).
 
-pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 9] = [
+pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 10] = [
     "agent_viewer",
     "answer_question",
     "answer_user_question",
@@ -10,6 +10,7 @@ pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 9] = [
     "rename_agent",
     "steer_agent",
     "wait_agent",
+    "manage_questions",
 ];
 
 pub const SUPERVISOR_ONLY_TOOL_NAMES: [&str; 2] = ["ask_supervisor", "manage_goal"];
@@ -61,6 +62,7 @@ mod tests {
                 "rename_agent",
                 "steer_agent",
                 "wait_agent",
+                "manage_questions",
                 "ask_supervisor",
                 "manage_goal",
                 "spawn_agent",

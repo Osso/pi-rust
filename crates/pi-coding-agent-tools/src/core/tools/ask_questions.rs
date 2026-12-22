@@ -32,21 +32,24 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as SchemaValue;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 mod execution;
 mod inbox;
+mod manage;
 mod queue;
 mod render;
 mod reopen;
 use execution::execute_questions;
-use inbox::{capture_inbox, deliver_queued};
+use inbox::{InboxTarget, capture_inbox, deliver_queued};
 use queue::{
     QuestionDialog, finish_supervisor_question, queue_questions, subscribe_question_abort, wait_for_question_result,
 };
 
 pub use inbox::{read_queued_question_answers, read_queued_question_request_id};
+pub use manage::{MANAGE_QUESTIONS_NAME, create_manage_questions_tool_definition, read_withdrawn_request_id};
 pub use render::{render_call, render_result};
 pub use reopen::reopen_queued_questions;
 
@@ -279,6 +282,9 @@ pub(super) struct QuestionRace {
     result: OnceLock<PanelResult>,
     settlement_waiters: Mutex<Vec<oneshot::Sender<PanelResult>>>,
     dismissal: AbortController,
+    /// An RPC client shows the dialog, so its response may arrive before a dismissal.
+    rpc_dialog_open: AtomicBool,
+    withdrawal_requested: AtomicBool,
 }
 
 impl QuestionRace {
@@ -298,6 +304,21 @@ impl QuestionRace {
         self.result.get().cloned()
     }
 
+    /// Closes the question without an answer. An open RPC dialog is only dismissed: a user answer
+    /// that it already accepted still settles the race.
+    fn request_withdrawal(&self) {
+        self.withdrawal_requested.store(true, Ordering::SeqCst);
+        if self.rpc_dialog_open.load(Ordering::SeqCst) {
+            self.dismissal.abort(None);
+        } else {
+            self.settle(&cancelled_result());
+        }
+    }
+
+    fn is_withdrawn(&self) -> bool {
+        self.withdrawal_requested.load(Ordering::SeqCst) && self.result.get().is_some_and(|result| result.cancelled)
+    }
+
     fn subscribe_settlement(&self) -> oneshot::Receiver<PanelResult> {
         let (sender, receiver) = oneshot::channel();
         let mut waiters = self.settlement_waiters.lock().expect("question settlement waiters");
@@ -307,6 +328,15 @@ impl QuestionRace {
             waiters.push(sender);
         }
         receiver
+    }
+}
+
+fn cancelled_result() -> PanelResult {
+    PanelResult {
+        answers: json!({}),
+        cancelled: true,
+        answered_by: None,
+        images: Vec::new(),
     }
 }
 

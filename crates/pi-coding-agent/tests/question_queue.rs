@@ -13,7 +13,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
-use pi_coding_agent::core::tools::ask_questions::AskQuestionsTool;
+use pi_coding_agent::core::tools::ask_questions::{AskQuestionsTool, create_manage_questions_tool_definition};
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::callback_error::CallbackError;
@@ -75,8 +75,10 @@ impl ExtensionUiContext for RpcQuestionUi {
                     images: Vec::new(),
                 });
             };
+            // Like the RPC dialog broker: a response that arrived before the dismissal wins.
             tokio::select! {
                 biased;
+                result = response => result,
                 _ = abort_receiver => {
                     self.aborted_dialogs.fetch_add(1, Ordering::SeqCst);
                     Ok(ExtensionUiQuestionsResult {
@@ -85,7 +87,6 @@ impl ExtensionUiContext for RpcQuestionUi {
                         images: Vec::new(),
                     })
                 }
-                result = response => result,
             }
         })
     }
@@ -384,6 +385,131 @@ async fn rpc_nonblocking_question_forwards_options_and_delivers_the_answer() {
             .starts_with("User answered questions (request rpc-queued):")
     );
     assert_eq!(messages[0].recipient.session_id, "rpc-queued-session");
+}
+
+struct QueuedQuestions {
+    _root: tempfile::TempDir,
+    db: JsString,
+    ui: Arc<RpcQuestionUi>,
+    requests: mpsc::UnboundedReceiver<PendingRpcQuestion>,
+    context: ExtensionContext,
+}
+
+impl QueuedQuestions {
+    /// Queues one nonblocking question per request ID in a new session named `session_id`.
+    async fn new(session_id: &str, request_ids: &[&str]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let session_path = write_queue_session(root.path(), "session.jsonl", session_id);
+        let db = pi_js_compat::node_fs::decode_node_path(root.path().join("control.sqlite").as_os_str());
+        list_runtime_mailbox_messages(&db).unwrap();
+        let manager = SessionManager::open(&session_path, None, Some(&JsString::from("/repo"))).unwrap();
+        let (sender, requests) = mpsc::unbounded_channel();
+        let ui = Arc::new(RpcQuestionUi {
+            requests: sender,
+            aborted_dialogs: AtomicUsize::new(0),
+        });
+        let context = tool_context::TestContextBuilder::new("/repo", Arc::new(Mutex::new(manager)))
+            .mode(ExtensionMode::Rpc)
+            .ui(ui.clone())
+            .control_db_path(db.clone())
+            .build()
+            .await
+            .1;
+        for request_id in request_ids {
+            let params = json!({"blocking":false,"questions":[{"question":"Color?"}]});
+            AskQuestionsTool::new()
+                .execute((*request_id).into(), params, None, None, Some(context.clone()), None)
+                .await
+                .unwrap();
+        }
+        Self {
+            _root: root,
+            db,
+            ui,
+            requests,
+            context,
+        }
+    }
+
+    async fn next_dialog(&mut self) -> PendingRpcQuestion {
+        tokio::time::timeout(Duration::from_secs(1), self.requests.recv())
+            .await
+            .expect("RPC question request")
+            .expect("RPC UI channel remains open")
+    }
+
+    async fn manage(&self, params: JsValue) -> Result<JsValue, String> {
+        let execute = create_manage_questions_tool_definition().execute;
+        let call = execute("manage".into(), params, None, None, Some(self.context.clone()));
+        tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("manage_questions settles")
+            .map(|result| result.details.unwrap())
+            .map_err(|error| error.to_string())
+    }
+
+    async fn withdraw(&self, request_id: &str) -> Result<JsValue, String> {
+        self.manage(json!({"action":"withdraw","requestId":request_id})).await
+    }
+
+    async fn open_ids(&self) -> Vec<String> {
+        let details = self.manage(json!({"action":"list"})).await.unwrap();
+        let open = details["openQuestions"].as_array().unwrap();
+        open.iter()
+            .map(|question| question["requestId"].as_string().unwrap().to_utf8().unwrap())
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn an_agent_withdraws_a_shown_and_a_waiting_question_without_inbox_mail() {
+    let mut queued = QueuedQuestions::new("withdraw-session", &["shown", "waiting", "kept"]).await;
+    let shown = queued.next_dialog().await;
+    assert_eq!(queued.open_ids().await, ["shown", "waiting", "kept"]);
+
+    let waiting = queued.withdraw("waiting").await.unwrap();
+    assert_eq!(waiting, json!({"withdrawn":true,"requestId":"waiting"}));
+    assert_eq!(queued.ui.aborted_dialogs.load(Ordering::SeqCst), 0);
+    queued.withdraw("shown").await.unwrap();
+    assert_eq!(queued.ui.aborted_dialogs.load(Ordering::SeqCst), 1);
+    assert_eq!(queued.open_ids().await, ["kept"]);
+    drop(shown);
+
+    let kept = queued.next_dialog().await;
+    let tool_call_id = kept.options.as_ref().and_then(|options| options.tool_call_id.clone());
+    assert_eq!(tool_call_id, Some("kept".into()), "a withdrawn question is never shown");
+    kept.result.send(rpc_answers("Color?", "blue")).unwrap();
+    let messages = wait_messages(&queued.db, 1).await;
+    assert!(messages[0].body.starts_with("User answered questions (request kept):"));
+    let repeated = queued.withdraw("shown").await.unwrap_err();
+    assert!(
+        repeated.contains("no open question with request ID shown"),
+        "{repeated}"
+    );
+}
+
+#[tokio::test]
+async fn withdrawal_after_the_user_answered_fails_and_the_answer_still_arrives() {
+    let mut queued = QueuedQuestions::new("answered-session", &["answered"]).await;
+    let dialog = queued.next_dialog().await;
+    dialog.result.send(rpc_answers("Color?", "blue")).unwrap();
+    // The dialog accepted the answer, but the question task has not run yet.
+    let error = queued.withdraw("answered").await.unwrap_err();
+    assert!(error.contains("already answered"), "{error}");
+    let messages = wait_messages(&queued.db, 1).await;
+    assert!(messages[0].body.contains("blue"), "{:?}", messages[0].body);
+}
+
+#[tokio::test]
+async fn an_agent_cannot_list_or_withdraw_a_question_of_another_session() {
+    let mut owner = QueuedQuestions::new("owner-session", &["owned"]).await;
+    let _dialog = owner.next_dialog().await;
+    let other = QueuedQuestions::new("other-session", &[]).await;
+    assert!(other.open_ids().await.is_empty());
+    let error = other.withdraw("owned").await.unwrap_err();
+    assert!(error.contains("no open question with request ID owned"), "{error}");
+    assert_eq!(owner.open_ids().await, ["owned"]);
+    assert_eq!(owner.ui.aborted_dialogs.load(Ordering::SeqCst), 0);
 }
 
 struct RejectingQueuedUi {

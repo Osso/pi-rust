@@ -8,6 +8,13 @@ pub(super) struct InboxTarget {
     path: JsString,
     recipient: RuntimeMailboxAddress,
 }
+
+impl InboxTarget {
+    pub(super) fn session_id(&self) -> &JsString {
+        &self.recipient.session_id
+    }
+}
+
 pub(super) fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, ToolError> {
     let db = context.control_db_path()?;
     let manager = context.session_manager()?;
@@ -91,9 +98,9 @@ pub(super) async fn deliver_queued(
     ui: Arc<dyn ExtensionUiContext>,
     target: InboxTarget,
     request: &JsString,
-    pending: impl Future<Output = Result<PanelResult, CallbackError>>,
+    result: Result<PanelResult, CallbackError>,
 ) -> Result<(), CallbackError> {
-    let (body, images) = match pending.await {
+    let (body, images) = match result {
         Ok(result) => (format_queued_result(request, &result), result.images),
         Err(error) => {
             let body = js_format!(

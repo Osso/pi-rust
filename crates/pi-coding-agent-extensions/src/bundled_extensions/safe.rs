@@ -132,5 +132,5 @@ fn block_disallowed_tool(event: &ToolCallEvent, enabled: bool) -> Option<ToolCal
 }
 
 fn is_allowed_safe_mode_tool(tool_name: &str) -> bool {
-    matches!(tool_name, "web_search" | "ask_questions")
+    matches!(tool_name, "web_search" | "ask_questions" | "manage_questions")
 }

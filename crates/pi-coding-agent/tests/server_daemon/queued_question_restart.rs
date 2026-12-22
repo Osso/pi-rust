@@ -116,6 +116,98 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     fixture.stop(&mut server).await;
 }
 
+/// Replies to the next model request with one `manage_questions` call and returns the tool result text.
+async fn manage_questions(provider: &MockProvider, call_id: &str, arguments: serde_json::Value) -> String {
+    let (request, _) = provider.request().await;
+    reply_with_tool(request, call_id, "manage_questions", arguments, None).await;
+    let (request, context) = provider.request().await;
+    reply_with_tool(
+        request,
+        &format!("{call_id}-end"),
+        "end_turn",
+        json!({"reason":"done"}),
+        Some("Done."),
+    )
+    .await;
+    let messages = context["messages"].as_array().expect("model messages");
+    messages
+        .iter()
+        .rfind(|message| message["tool_call_id"] == call_id)
+        .unwrap_or_else(|| panic!("no result for {call_id}: {context}"))["content"]
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_withdrawn_question_leaves_the_user_view_and_stays_closed_after_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Queue a question."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"blocking":false,"questions":[{"question":QUESTION}]});
+    reply_with_tool(request, "obsolete-question", "ask_questions", arguments, None).await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "queued",
+        "end_turn",
+        json!({"reason":"queued"}),
+        Some("Queued."),
+    )
+    .await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    wait_for_listed_question(&mut client, "obsolete-question").await;
+
+    let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
+    wait_for_listed_question(&mut client, "obsolete-question").await;
+    worker_rpc(
+        &mut client,
+        &restored,
+        json!({"type":"prompt","message":"List your questions."}),
+    )
+    .await;
+    let listed = manage_questions(&provider, "list-call", json!({"action":"list"})).await;
+    assert!(
+        listed.contains("obsolete-question") && listed.contains(QUESTION),
+        "{listed}"
+    );
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+
+    worker_rpc(
+        &mut client,
+        &restored,
+        json!({"type":"prompt","message":"Withdraw it."}),
+    )
+    .await;
+    let arguments = json!({"action":"withdraw","requestId":"obsolete-question"});
+    let withdrawn = manage_questions(&provider, "withdraw-call", arguments).await;
+    assert!(
+        withdrawn.contains("Withdrew question request obsolete-question"),
+        "{withdrawn}"
+    );
+    daemon_event(&mut client, |frame| {
+        frame["type"] == "question_updated"
+            && frame["question"]["toolCallId"] == "obsolete-question"
+            && frame["question"]["state"] == "cancelled"
+    })
+    .await;
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"], json!([]));
+
+    drop(client);
+    let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &restored).await;
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"], json!([]), "a withdrawn question is not asked again");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// Appends one assistant `ask_questions` call and its queued result, both stamped `timestamp`.
 fn append_queued_question(path: &std::path::Path, parent: &str, request: &str, question: &str, timestamp: &str) {
     let millis = pi_js_compat::date::date_parse_millis(timestamp).unwrap();

@@ -586,6 +586,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
             "send_agent_message",
             "contact_parent",
             "ask_questions",
+            "manage_questions",
             "answer_question",
         ]
     );

@@ -69,7 +69,10 @@ impl QuestionJob {
     async fn open_panel(&self, ui: &dyn ExtensionUiContext) -> Result<PanelResult, CallbackError> {
         let result = match &self.dialog {
             QuestionDialog::Inline(questions) => return self.open_custom_panel(ui, questions).await,
-            QuestionDialog::Rpc { questions, options } => ui.questions(questions, Some(options)).await?,
+            QuestionDialog::Rpc { questions, options } => {
+                self.race.rpc_dialog_open.store(true, Ordering::SeqCst);
+                ui.questions(questions, Some(options)).await?
+            }
         };
         Ok(PanelResult {
             answers: Value::Object(result.answers),
@@ -193,20 +196,13 @@ pub(super) fn subscribe_question_abort(
     race: &Arc<QuestionRace>,
 ) -> Option<AbortSubscription> {
     let signal = signal?;
-    let cancelled = PanelResult {
-        answers: json!({}),
-        cancelled: true,
-        answered_by: None,
-        images: Vec::new(),
-    };
-    let callback_cancelled = cancelled.clone();
     let callback_race = Arc::clone(race);
     if let Ok(subscription) = signal.subscribe(move |_| {
-        callback_race.settle(&callback_cancelled);
+        callback_race.settle(&cancelled_result());
     }) {
         Some(subscription)
     } else {
-        race.settle(&cancelled);
+        race.settle(&cancelled_result());
         None
     }
 }
