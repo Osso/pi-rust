@@ -10,6 +10,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 - [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
 - [x] Track queued nonblocking `ask_questions` requests by request ID. Remove a request when its inbox reply arrives; include successful user answers as messages, but exclude cancellation, failure, and Supervisor answers.
 - [x] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
+- [x] Track the last idle-review `continue` in memory. When the session called no tool other than `end_turn` since, add `unansweredContinue` (`instructions`, `idleTurns`) to the next review of the same goal. If that review returns the same or the generic instruction, also as the fallback of a rejected instruction, send a correction that names the number of idle turns and the evidence rule instead. A tool call, a user message, or a `wait`, `pause` or `complete` decision ends the tracking.
 - [x] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty.
 
 ## How it works
@@ -28,6 +29,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 - `crates/pi-coding-agent/tests/goal_extension/part_1.rs::cross_session_send_checks_missing_goal_without_scheduling_review` — checkpoint guidance, receipt preservation and no review; no checkpoint for a failed send, a send to a child agent without a session target, or a sender with a running or paused goal.
 - `crates/pi-coding-agent/tests/goal_extension.rs` — review evidence accumulation, active agents, and listing errors.
+- `crates/pi-coding-agent/tests/goal_extension/part_3.rs::a_continue_that_produced_no_work_is_not_repeated` — `unansweredContinue` and the replaced instruction.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_retains_latest_twenty_user_messages`: latest 20 messages and blocking answers.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_merges_questions_and_consumes_only_reviewed_prefix`: queued replies, payload field preservation, counts and partial consumption.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_keeps_sessions_separate_and_does_not_consume_replaced_goal`: session isolation and protection of replacement goal evidence.

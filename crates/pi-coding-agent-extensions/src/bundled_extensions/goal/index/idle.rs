@@ -156,8 +156,9 @@ pub(super) fn create_idle_goal_scheduler(
                 terminal_turn,
             });
             let is_error = matches!(reviewed.decision, GoalSupervisorResponse::Error { .. });
+            let decision = evidence.record_idle_decision(&ctx, &goal, reviewed.decision)?;
             apply_goal_idle_decision(
-                reviewed.decision,
+                decision,
                 goal.clone(),
                 &ctx,
                 IdleDecisionEffects {

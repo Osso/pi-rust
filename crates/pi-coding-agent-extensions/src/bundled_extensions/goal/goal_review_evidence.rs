@@ -1,5 +1,6 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`.
 
+use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -12,8 +13,10 @@ use crate::core::tools::ask_questions::{read_queued_question_answers, read_queue
 use super::goal_scheduling::ActiveAgentEvidence;
 use super::goal_state::{load_or_migrate_active_goal, save_goal};
 use super::goal_types::{
-    Goal, GoalEvidenceReview, GoalReviewEvidenceEvent, GoalReviewInput, GoalSupervisorReview, ReviewedGoalResponse,
+    Goal, GoalEvidenceReview, GoalReviewEvidenceEvent, GoalReviewInput, GoalSupervisorResponse, GoalSupervisorReview,
+    ReviewedGoalResponse,
 };
+use super::goal_work::GENERIC_GOAL_CONTINUATION;
 
 #[derive(Clone)]
 pub struct GoalReviewEvidenceController {
@@ -27,6 +30,24 @@ const MAX_USER_MESSAGES: usize = 20;
 struct UserReviewContext {
     messages: Vec<JsString>,
     open_questions: Vec<OpenQuestionRequest>,
+    last_continue: Option<SentContinue>,
+}
+
+/// The last idle-review `continue` sent to the session.
+#[derive(Clone)]
+struct SentContinue {
+    goal_created_at: JsString,
+    instructions: JsString,
+    /// Consecutive earlier continues that the session answered without work.
+    idle_turns: usize,
+    /// The session called a tool other than `end_turn` since.
+    worked: bool,
+}
+
+impl SentContinue {
+    fn is_unanswered(&self, goal: &Goal) -> bool {
+        !self.worked && self.goal_created_at == goal.created_at
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -196,6 +217,18 @@ fn active_agents_value(agents: Vec<ActiveAgentEvidence>) -> JsValue {
     )
 }
 
+fn unanswered_continue_value(sent: &SentContinue) -> JsValue {
+    pi_js_compat::js_json!({"instructions": sent.instructions, "idleTurns": sent.idle_turns + 1})
+}
+
+/// Replaces an instruction that the session already answered without work.
+fn unanswered_continue_correction(idle_turns: usize) -> JsString {
+    js_format!(
+        "You ended the turn {} time(s) in a row without work after an instruction to continue. The goal is active. Your own statement that the user paused the work, or that it is blocked, is not evidence: only a user message or an open ask_questions request is. Continue the goal now. If you need a user decision, ask it with ask_questions.",
+        idle_turns
+    )
+}
+
 /// Key order: input, userMessages, openQuestions, active-agent evidence, conversationEvents.
 fn assemble_review_payload(
     mut payload: JsObject,
@@ -250,10 +283,15 @@ fn create_evidence_review(
                 .unwrap_or_default();
             // Await agent evidence before loading persisted conversation evidence.
             let agents = list_active_agents().await;
-            let conversation_events = load_or_migrate_active_goal(&cwd, &session)?
-                .and_then(|goal| goal.review_evidence)
-                .unwrap_or_default();
-            let payload = assemble_review_payload(input.payload, user, agents, &conversation_events)?;
+            let goal = load_or_migrate_active_goal(&cwd, &session)?;
+            let mut payload = input.payload;
+            if let (Some(sent), Some(goal)) = (&user.last_continue, &goal)
+                && sent.is_unanswered(goal)
+            {
+                payload.insert("unansweredContinue".into(), unanswered_continue_value(sent));
+            }
+            let conversation_events = goal.and_then(|goal| goal.review_evidence).unwrap_or_default();
+            let payload = assemble_review_payload(payload, user, agents, &conversation_events)?;
             let decision = review_goal(GoalReviewInput {
                 kind: input.kind,
                 payload,
@@ -292,6 +330,9 @@ impl GoalReviewEvidenceController {
     pub fn append_tool_result(&self, event: &ToolResultEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         append_end_turn_evidence(event, ctx)?;
         let session_id = ctx.session_manager()?.get_session_id();
+        if event.tool_name.as_str() != "end_turn" {
+            self.record_work(&session_id);
+        }
         if let Some(request) = queued_question_request(event) {
             self.sessions
                 .lock()
@@ -331,10 +372,55 @@ impl GoalReviewEvidenceController {
 
     fn record_user_message(&self, session_id: JsString, message: JsString) {
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let messages = &mut sessions.entry(session_id).or_default().messages;
+        let session = sessions.entry(session_id).or_default();
+        session.last_continue = None;
+        let messages = &mut session.messages;
         messages.push(message);
         let excess = messages.len().saturating_sub(MAX_USER_MESSAGES);
         messages.drain(..excess);
+    }
+
+    fn record_work(&self, session_id: &JsString) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(sent) = sessions
+            .get_mut(session_id)
+            .and_then(|session| session.last_continue.as_mut())
+        {
+            sent.worked = true;
+        }
+    }
+
+    /// Records an idle decision. A session that did no work after the last `continue` does not get
+    /// the same or the generic instruction again: a rejected review also falls back to the generic one.
+    pub fn record_idle_decision(
+        &self,
+        ctx: &ExtensionContext,
+        goal: &Goal,
+        mut decision: GoalSupervisorResponse,
+    ) -> Result<GoalSupervisorResponse, HandlerError> {
+        let session_id = ctx.session_manager()?.get_session_id();
+        let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last_continue = &mut sessions.entry(session_id).or_default().last_continue;
+        match &mut decision {
+            GoalSupervisorResponse::Continue { instructions, .. } => {
+                let mut idle_turns = 0;
+                if let Some(sent) = last_continue.take().filter(|sent| sent.is_unanswered(goal)) {
+                    idle_turns = sent.idle_turns + 1;
+                    if *instructions == sent.instructions || *instructions == GENERIC_GOAL_CONTINUATION {
+                        *instructions = unanswered_continue_correction(idle_turns);
+                    }
+                }
+                *last_continue = Some(SentContinue {
+                    goal_created_at: goal.created_at.clone(),
+                    instructions: instructions.clone(),
+                    idle_turns,
+                    worked: false,
+                });
+            }
+            GoalSupervisorResponse::Error { .. } => {}
+            _ => *last_continue = None,
+        }
+        Ok(decision)
     }
 
     pub fn consume(

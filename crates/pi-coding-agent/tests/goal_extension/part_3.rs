@@ -136,6 +136,55 @@ async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
     assert!(goal.review_evidence.is_none());
 }
 
+/// Vermintide Reference, 2026-12-22: 54 identical continues in seven minutes, then a pause.
+#[tokio::test]
+async fn a_continue_that_produced_no_work_is_not_repeated() {
+    let harness = harness(
+        "unanswered-continue",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: GENERIC_GOAL_CONTINUATION.into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Investigate the Keep").await;
+    let stop = async || {
+        harness.run_end_turn("The user's pause remains in effect.", false).await;
+        harness.run_agent_end(vec![assistant_message("Paused.", "stop")]).await;
+        let sent = harness.records.lock().unwrap().messages.last().unwrap().clone();
+        let review = harness.review_payloads.lock().unwrap().last().unwrap().1.clone();
+        let sent = pi_js_compat::js_json::to_value(&sent).unwrap()["content"].clone();
+        (
+            sent.as_string().unwrap().to_utf8_lossy(),
+            review["unansweredContinue"].clone(),
+        )
+    };
+    let generic = |text: &str| text.contains(GENERIC_GOAL_CONTINUATION);
+
+    let (first, review) = stop().await;
+    assert!(generic(&first) && review.is_null(), "{first} {review:?}");
+
+    let (second, review) = stop().await;
+    assert!(!generic(&second), "{second}");
+    assert!(
+        second.contains("1 time(s)") && second.contains("not evidence"),
+        "{second}"
+    );
+    assert_eq!(
+        review,
+        json!({"instructions": GENERIC_GOAL_CONTINUATION, "idleTurns": 1})
+    );
+
+    let (third, review) = stop().await;
+    assert!(!generic(&third) && third != second, "{third}");
+    assert_eq!(review["idleTurns"], json!(2));
+
+    harness.run_tool_result("read").await;
+    let (after_work, review) = stop().await;
+    assert!(generic(&after_work) && review.is_null(), "{after_work} {review:?}");
+}
+
 #[tokio::test]
 async fn status_and_clear_report_and_remove_the_goal() {
     let harness = harness(

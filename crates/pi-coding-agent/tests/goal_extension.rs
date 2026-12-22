@@ -423,6 +423,21 @@ impl Harness {
             .await;
     }
 
+    async fn run_tool_result(&self, name: &str) {
+        let _ = self
+            .runner
+            .emit_tool_result(ToolResultEvent {
+                tool_name: pi_coding_agent::core::extensions::types::ToolName::parse(name),
+                tool_call_id: "tool-1".to_owned(),
+                input: pi_js_compat::js_json::JsObject::new(),
+                content: vec![TextOrImageContent::Text(TextContent::new("ok"))],
+                is_error: false,
+                usage: None,
+                details: None,
+            })
+            .await;
+    }
+
     async fn run_end_turn(&self, reason: &str, is_error: bool) {
         let mut input = pi_js_compat::js_json::JsObject::new();
         input.insert(JsString::from("reason"), Value::String(reason.to_owned().into()));
