@@ -418,6 +418,14 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     let login = path("agent/auth.json");
     let login_text = json!({"key": VALUE}).to_string();
     std::fs::write(&login, &login_text).unwrap();
+    for job in ["bash", "pyrun"] {
+        let directory = path("agent/sessions/detached-jobs").join(job);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("launch.json"), &login_text).unwrap();
+    }
+    let bash_launch = path("agent/sessions/detached-jobs/bash/launch.json");
+    let pyrun_launch = path("agent/sessions/detached-jobs/pyrun/launch.json");
+    std::fs::write(pyrun_launch.with_file_name("script.py"), "pass").unwrap();
     let temp_log = path("tmp/pi-tool-0011.log");
     std::fs::write(&temp_log, VALUE).unwrap();
     set_mode(&temp_log, 0o644);
@@ -457,7 +465,7 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
             format!("{}: JIRA_API_TOKEN=2\n", session.display()),
             format!("{}: JIRA_API_TOKEN=2 (report only)\n", archive.display()),
             format!("{}: JIRA_API_TOKEN=1 (report only)\n", login.display()),
-            format!("{action}: JIRA_API_TOKEN=3\n"),
+            format!("{action}: JIRA_API_TOKEN=4\n"),
         ] {
             assert!(stdout.contains(&expected), "{stdout}");
         }
@@ -475,6 +483,8 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     assert_eq!(entries[1]["content"], format!("a {filler} b {filler}"));
     assert_eq!(std::fs::read(&archive).unwrap(), archived);
     assert_eq!(std::fs::read_to_string(&login).unwrap(), login_text);
+    assert_eq!(std::fs::read_to_string(&pyrun_launch).unwrap(), login_text);
+    assert!(!std::fs::read_to_string(&bash_launch).unwrap().contains("quoted"));
     assert_eq!(
         std::fs::metadata(&temp_log).unwrap().permissions().mode() & 0o777,
         0o600

@@ -38,6 +38,10 @@ async fn a_finished_job_log_has_no_secret_values() {
     assert_eq!(result.unwrap().exit_code, Some(0));
     let log = std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&data.artifacts.output_path)).unwrap();
     assert_eq!(log, "a [secret:JOB_LOG_PAS b");
+    assert!(
+        !fixture.directory.path().join("launch.json").exists(),
+        "the launch file holds the environment"
+    );
 }
 
 #[tokio::test]

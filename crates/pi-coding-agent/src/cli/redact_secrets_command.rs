@@ -264,9 +264,10 @@ fn file_kind(path: &Path) -> io::Result<FileKind> {
     File::open(path)?
         .take(ZSTD_MAGIC.len() as u64)
         .read_to_end(&mut start)?;
-    let is_record = path
-        .extension()
-        .is_some_and(|extension| extension == "jsonl" || extension == "log");
+    let is_record = is_finished_bash_launch(path)
+        || path
+            .extension()
+            .is_some_and(|extension| extension == "jsonl" || extension == "log");
     Ok(if start == ZSTD_MAGIC {
         FileKind::Zstd
     } else if is_record {
@@ -274,6 +275,16 @@ fn file_kind(path: &Path) -> io::Result<FileKind> {
     } else {
         FileKind::Other
     })
+}
+
+/// Older versions left the launch file of a Bash job, with its environment, after the job had read it.
+/// A Pyrun job has a script beside its launch file and reads that file again on restore.
+fn is_finished_bash_launch(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| name == "launch.json")
+        && path
+            .ancestors()
+            .any(|parent| parent.file_name().is_some_and(|name| name == "detached-jobs"))
+        && !path.with_file_name("script.py").exists()
 }
 
 fn scan_compressed(path: &Path, filter: &SecretFilter, on_match: &mut impl FnMut(&str)) -> io::Result<()> {

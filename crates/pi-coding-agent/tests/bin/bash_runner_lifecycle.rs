@@ -157,7 +157,7 @@ async fn run_cases() {
     pi_js_compat::process_env::set("BASH_REMOVE", "inherited");
     let temp = tempfile::tempdir().unwrap();
     check_completion_published_during_runner_exit(temp.path()).await;
-    bash_gap_tool_launch_preserves_fractional_milliseconds_and_omits_undefined_env(temp.path()).await;
+    bash_gap_tool_launch_omits_undefined_env(temp.path()).await;
     let cases = lifecycle_cases();
     let expected = js_json::parse_lossless(include_str!("../fixtures/bash_runner_lifecycle.json")).unwrap();
     let expected = expected.as_array().unwrap();
@@ -476,26 +476,11 @@ fn wait_for_bash_completion_marker(path: &Path) {
     }
 }
 
-async fn bash_gap_tool_launch_preserves_fractional_milliseconds_and_omits_undefined_env(root: &Path) {
-    let root = root.join("fractional-timeout");
+async fn bash_gap_tool_launch_omits_undefined_env(root: &Path) {
+    let root = root.join("undefined-environment");
     std::fs::create_dir(&root).unwrap();
-    let command = r#"cp "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json" "$BASH_TEST_ROOT/captured.json" && printf captured"#;
-    let actual = execute_case(
-        &root,
-        &json!({"mode":"environment-undefined","command":command,"timeout":5.00025}),
-    )
-    .await;
+    let command = r#"printf '%s %s' "${BASH_REMOVE-absent}" "$BASH_KEEP""#;
+    let actual = execute_case(&root, &json!({"mode":"environment-undefined","command":command})).await;
     assert_eq!(actual["result"]["ok"], json!(true), "{actual:?}");
-    assert_eq!(actual["result"]["value"]["content"][0]["text"], json!("captured"));
-    let captured = root.join("captured.json");
-    let manifest = pi_coding_agent::core::detached_bash_runner::read_detached_bash_launch_manifest(
-        &captured.to_str().unwrap().into(),
-    )
-    .unwrap();
-    assert_eq!(manifest.data.timeout_ms, Some(5000.25));
-    assert_eq!(manifest.data.env.get(&JsString::from("BASH_REMOVE")), None);
-    assert_eq!(
-        manifest.data.env.get(&JsString::from("BASH_KEEP")),
-        Some(&json!("kept"))
-    );
+    assert_eq!(actual["result"]["value"]["content"][0]["text"], json!("absent kept"));
 }

@@ -11,6 +11,7 @@ Secret values from the environment must not reach session files, tool logs or mo
 - [x] Mask the text, details, errors and live updates of every tool before the output limit cuts them. A cut through a value would leave a part that no longer matches.
 - [x] Mask streamed output when a value is split across chunks; hold back a possible start of a value until the next chunk.
 - [x] Mask the log of a finished background job before its size and SHA-256 are recorded.
+- [x] Delete the launch file of a Bash job, which holds the whole environment, before its command runs.
 - [x] Create temporary tool, Bash and Pyrun logs with mode 600.
 
 ### Existing files
@@ -31,5 +32,5 @@ Secret values from the environment must not reach session files, tool logs or mo
 - A value that is encoded, split by other text or already cut is not found.
 - A secret that is not in the environment of the Pi process, or that changed there after the process started, is not known.
 - Text that the user types or pastes is not masked.
-- Databases, compressed archives and files other than `.jsonl` and `.log` are counted, not changed.
+- Databases, compressed archives and files that are not sessions or logs are counted, not changed.
 - Data already sent to a provider cannot be recalled; only key rotation makes it harmless.

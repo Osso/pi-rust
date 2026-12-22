@@ -273,6 +273,8 @@ pub async fn run_detached_bash_runner(
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
     let mut payload = spawn_detached_bash_payload(&manifest)?;
+    // The manifest holds the whole environment, secrets included, and only this runner reads it.
+    fs::remove_file(encode_node_utf8(manifest_path))?;
     let cancellation_path = detached_bash_foreground_cancellation_path(&manifest.data.artifacts.directory);
     if !exists_sync(&cancellation_path) {
         payload.release()?;
