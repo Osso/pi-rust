@@ -1,5 +1,6 @@
 //! Search-only session history traversal, including compacted ancestors.
 use super::reverse_lines::ReverseLines;
+use super::session_control_db::MAILBOX_MESSAGE_RETENTION_MS;
 use super::session_manager::{SessionEntry, SessionManager, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use std::fs::{File, OpenOptions};
@@ -110,11 +111,18 @@ impl ReverseEntries {
 
 /// Question delivery belongs to the session, not a branch. Scan all branches in a
 /// sliced session without loading unrelated messages into memory or model context.
+/// Stop at the first entry too old to reopen a question: replies and withdrawals follow their question.
 pub(super) fn read_question_entries(path: &JsString) -> Result<Vec<SessionEntry>, SessionManagerError> {
+    let now = pi_js_compat::date::js_now_millis();
     let mut source = ReverseEntries::open(path)?;
     let mut entries = Vec::new();
     while let Some((_, line)) = source.lines.read_line(&mut source.file).map_err(error)? {
-        if may_record_question(&line)
+        // Leave unusual encodings to the lossless parser, as for `chain_link`.
+        let record = serde_json::from_slice::<QuestionRecord>(&line).ok();
+        if record.as_ref().is_some_and(|record| record.is_expired(now)) {
+            break;
+        }
+        if record.is_none_or(QuestionRecord::may_record_question)
             && let Some(entry) = parse_entry(&line)
         {
             entries.push(entry);
@@ -124,30 +132,41 @@ pub(super) fn read_question_entries(path: &JsString) -> Result<Vec<SessionEntry>
     Ok(entries)
 }
 
-/// Leave unusual encodings to the lossless parser, as for `chain_link`.
-fn may_record_question(line: &[u8]) -> bool {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Record {
-        mailbox_store_refs: Option<serde::de::IgnoredAny>,
-        custom_type: Option<String>,
-        message: Option<Message>,
+/// The fields that tell whether an entry queues or settles a question.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuestionRecord {
+    timestamp: Option<String>,
+    mailbox_store_refs: Option<serde::de::IgnoredAny>,
+    custom_type: Option<String>,
+    message: Option<QuestionMessage>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QuestionMessage {
+    tool_name: Option<String>,
+}
+
+impl QuestionRecord {
+    /// An entry without a readable timestamp does not end the scan.
+    fn is_expired(&self, now: f64) -> bool {
+        let written_at = self
+            .timestamp
+            .as_deref()
+            .and_then(pi_js_compat::date::date_parse_millis);
+        written_at.is_some_and(|written_at| now - written_at as f64 >= MAILBOX_MESSAGE_RETENTION_MS as f64)
     }
-    #[derive(serde::Deserialize)]
-    struct Message {
-        #[serde(rename = "toolName")]
-        tool_name: Option<String>,
+
+    fn may_record_question(self) -> bool {
+        self.mailbox_store_refs.is_some()
+            || self.custom_type.as_deref()
+                == Some(super::runtime_mailbox_transcript::RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE)
+            || matches!(
+                self.message.and_then(|message| message.tool_name).as_deref(),
+                Some("ask_questions" | "manage_questions")
+            )
     }
-    let Ok(record) = serde_json::from_slice::<Record>(line) else {
-        return true;
-    };
-    record.mailbox_store_refs.is_some()
-        || record.custom_type.as_deref()
-            == Some(super::runtime_mailbox_transcript::RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE)
-        || matches!(
-            record.message.and_then(|message| message.tool_name).as_deref(),
-            Some("ask_questions" | "manage_questions")
-        )
 }
 
 /// Forks copy entry IDs even if the parent later changes branches or compacts.

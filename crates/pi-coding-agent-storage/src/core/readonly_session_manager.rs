@@ -118,7 +118,8 @@ impl ReadonlySessionManager {
     pub fn get_entries(&self) -> Vec<SessionEntry> {
         self.lock_session().get_entries()
     }
-    /// Include queued results and mailbox receipts outside the loaded compaction slice.
+    /// Include queued results and mailbox receipts outside the loaded compaction slice, back to the
+    /// first entry older than the mailbox retention window.
     pub fn read_question_entries(&self) -> Result<Vec<SessionEntry>, SessionManagerError> {
         let session = self.lock_session();
         let Some(path) = session.get_session_file().filter(|_| session.has_active_slice).cloned() else {

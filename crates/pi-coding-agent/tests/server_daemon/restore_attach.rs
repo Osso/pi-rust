@@ -106,17 +106,21 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let seed = std::fs::read_to_string(&path).unwrap();
     let mut answer: serde_json::Value = serde_json::from_str(seed.lines().nth(2).unwrap()).unwrap();
+    // The compacted history is older than the window in which a queued question reopens.
+    let old = "2026-01-01T00:00:00.000Z";
+    let seeded_at = answer["timestamp"].as_str().unwrap();
+    std::fs::write(&path, seed.replace(seeded_at, old)).unwrap();
     answer["id"] = json!("answer");
     answer["parentId"] = json!("cut");
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-    let mode = json!({"type":"custom","id":"mode","parentId":"second","timestamp":now,
+    let mode = json!({"type":"custom","id":"mode","parentId":"second","timestamp":old,
         "customType":"multi-agent-mode","data":{"mode":"disabled"}});
     writeln!(file, "{mode}").unwrap();
     let mut parent = String::from("mode");
     let padding = "x".repeat(64 * 1024);
     for index in 0..entries {
         let id = format!("old-{index}");
-        let record = json!({"type":"message","id":id,"parentId":parent,"timestamp":now,
+        let record = json!({"type":"message","id":id,"parentId":parent,"timestamp":old,
             "message":{"role":"user","content":padding,"timestamp":2}});
         writeln!(file, "{record}").unwrap();
         parent = id;
@@ -162,7 +166,8 @@ async fn indexed_worker_restore_scans_compacted_history_once() {
     let large = measure_compacted_restore(256).await;
     let extra = large.saturating_sub(small);
     eprintln!("compacted prefix: {extra} additional logical bytes");
-    // Restoration must read the older mode entry, but not scan 16 MiB once per extension.
+    // Restoration must read the older mode entry, but not scan 16 MiB once per extension or
+    // for queued questions that are too old to reopen.
     assert!(extra < 24 * 1024 * 1024, "restore reread the compacted prefix");
 }
 
