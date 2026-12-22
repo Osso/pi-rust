@@ -68,9 +68,15 @@ pub(super) fn format_lost_pyrun_runtime(
         raw: None,
     };
     let mut formatted = format_streamed_pyrun_eval_result(params, result, progress);
+    // The runner creates the file with its first output.
+    let output_note = if exists_sync(output_path) {
+        js_format!("\nPreserved output: {}", output_path)
+    } else {
+        "\nThe script had printed nothing yet.".into()
+    };
     for item in &mut formatted.content {
         if let TextOrImageContent::Text(text) = item {
-            text.text.push_str(js_format!("\nPreserved output: {}", output_path));
+            text.text.push_str(&output_note);
         }
     }
     if let Some(Value::Object(details)) = &mut formatted.details {

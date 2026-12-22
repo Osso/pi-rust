@@ -186,6 +186,22 @@ async fn ignores_an_incomplete_trailing_record_when_reporting_a_lost_runtime() {
 }
 
 #[tokio::test]
+async fn a_lost_runtime_without_output_does_not_name_a_missing_file() {
+    let fixture = fixture("lost-silent-runtime").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("silent-call"), "original code", "");
+    std::fs::remove_file(&artifact.output_path).unwrap();
+
+    let input = evaluation_input(&fixture, "pyrun_1", "original code", Some("silent-call"));
+    let result = run_durable_detachable_pyrun_evaluation(input)
+        .await
+        .expect("lost runtime");
+
+    let text = content_text(&result);
+    assert!(text.contains("The script had printed nothing yet."), "{text:?}");
+    assert!(!text.contains("Preserved output"), "{text:?}");
+}
+
+#[tokio::test]
 async fn rejects_an_artifact_collision_when_the_params_differ() {
     let fixture = fixture("collision").await;
     let output = [
