@@ -39,6 +39,8 @@ Measured on 2026-12-21 through CLIProxy, one early compaction per method on copi
 | `deepseek-flash`, 117k | 116,224 of 117,029 cached | 0 of 111,547 cached |
 | `gemini-4-neon`, 132k | 128,885 of 131,585 cached | no cached tokens reported for 126,147, 2 requests |
 
+Repeated on 2026-12-22 with the request prefix check (`f1d8c748d`), after a restart of the session: `opus`, 118k, 117,658 cache read, 1,078 cache write, 4 input and 865 output tokens in 1 request.
+
 The previous request was smaller than the context because it leaves out the recent messages that stay and cuts each tool result to 2,000 characters.
 
 ### Other opportunities
