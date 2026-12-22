@@ -90,7 +90,8 @@ fn check_siblings(requests: &Receiver<Request>, phase: &str) -> [TcpStream; 2] {
                 "end_turn",
                 tool,
                 "send_agent_message",
-                "spawn_agent"
+                "spawn_agent",
+                "web_search"
             ]
         );
         let messages = &request["messages"];
