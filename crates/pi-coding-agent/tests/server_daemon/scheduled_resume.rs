@@ -45,6 +45,8 @@ async fn request_schedule(
     let (stream, result) = provider.request().await;
     let last = result["messages"].as_array().unwrap().last().unwrap();
     assert!(last.to_string().contains("Scheduled"), "{last}");
+    // Mail cancels a schedule without another notice, so the result must tell the model now.
+    assert!(last.to_string().contains("cancels this schedule"), "{last}");
     stream
 }
 
