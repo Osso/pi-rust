@@ -73,6 +73,9 @@ impl StartupInput {
                 self.dialogs.resolve(response);
                 return Ok(());
             }
+            if self.dialogs.answer(&response) {
+                return Ok(());
+            }
         }
 
         match &mut *lock(&self.phase) {

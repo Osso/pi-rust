@@ -165,7 +165,7 @@ async fn a_withdrawn_question_leaves_the_user_view_and_stays_closed_after_restar
     wait_for_listed_question(&mut client, "obsolete-question").await;
 
     let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
-    wait_for_listed_question(&mut client, "obsolete-question").await;
+    let question = wait_for_listed_question(&mut client, "obsolete-question").await;
     worker_rpc(
         &mut client,
         &restored,
@@ -199,6 +199,21 @@ async fn a_withdrawn_question_leaves_the_user_view_and_stays_closed_after_restar
     .await;
     let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
     assert_eq!(list["questions"], json!([]));
+    let late =
+        json!({"id":"late","type":"answer_question","questionId":question["questionId"],"answers":{QUESTION:"Yes"}});
+    assert_eq!(daemon_request(&mut client, late).await["error"]["code"], "not_found");
+    let dialog_id = question["questionId"].as_str().unwrap().rsplit(':').next().unwrap();
+    let late = json!({"type":"extension_ui_response","id":dialog_id,"answers":{QUESTION:"Yes"}});
+    let refused = daemon_rpc(&mut client, &restored, late).await["response"].clone();
+    assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(refused["id"], dialog_id);
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawn or answered elsewhere"),
+        "{refused}"
+    );
 
     drop(client);
     let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &restored).await;

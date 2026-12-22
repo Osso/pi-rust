@@ -282,13 +282,14 @@ pub(super) async fn execute_session_rpc(
     context: &CommandContext<'_>,
 ) -> Result<JsObject, JsString> {
     if request.command_type == "extension_ui_response" {
-        let _activity = crate::cli::server_daemon::lock_session_activity().await;
-        write_worker_line(&request.worker, JsValue::Object(request.command.clone())).await?;
+        let guard = crate::cli::server_daemon::lock_session_activity().await;
+        let command = crate::cli::server_worker::answer_dialog_command(request.command.clone());
+        let reply = crate::cli::server_worker::rpc_during_activity(&request.worker, command, guard).await?;
         let dialog_id = frame_string(request.command.get("id"))?;
         if remove_dialog_state(&request.worker, &dialog_id) {
             context.publish_updates();
         }
-        return Ok(synthetic_extension_response(&request.command));
+        return dialog_response(reply, &request.command);
     }
     if request.command_type == "call_tool" {
         request.command.shift_remove("remoteComputerUse");
@@ -315,15 +316,14 @@ pub(super) fn remove_dialog_state(worker: &SharedWorker, dialog_id: &JsString) -
     worker.direct_questions.shift_remove(&key).is_some()
 }
 
-pub(super) fn synthetic_extension_response(command: &JsObject) -> JsObject {
-    let mut response = JsObject::new();
-    response.insert("type".into(), JsValue::String("response".into()));
-    response.insert("command".into(), JsValue::String("extension_ui_response".into()));
-    response.insert("success".into(), JsValue::Bool(true));
-    if let Some(id) = command.get("id") {
-        response.insert("id".into(), id.clone());
+/// Cancelling a dialog that is already closed succeeds; an answer to it is refused, so the client can keep the text.
+fn dialog_response(reply: JsValue, command: &JsObject) -> Result<JsObject, JsString> {
+    let mut response = rpc_response_with_original_id(reply, command)?;
+    if command.get("cancelled").and_then(JsValue::as_bool) == Some(true) {
+        response.insert("success".into(), JsValue::Bool(true));
+        response.shift_remove("error");
     }
-    response
+    Ok(response)
 }
 
 pub(super) fn rpc_response_with_original_id(response: JsValue, command: &JsObject) -> Result<JsObject, JsString> {

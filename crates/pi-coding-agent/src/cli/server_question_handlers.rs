@@ -10,7 +10,7 @@ use crate::cli::server_question_utils::{
     WorkerQuestionView, control_center, direct_question_summary, is_live_question, live_question_keys,
     make_question_summary, open_local_question_center, question_store_host, same_answers, supervisor_settings,
 };
-use crate::cli::server_worker::write_worker_line;
+use crate::cli::server_worker::{answer_dialog_command, rpc_command};
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, SessionAddress, answer_agent_question,
     ask_agent, list_question_entries,
@@ -185,7 +185,16 @@ async fn answer_direct_question(
                     context.fail("invalid_answer", "Unknown image question");
                     return Ok(true);
                 }
-                write_worker_line(worker, direct_answer_frame(&direct, answers, context.frame)).await?;
+                let command = answer_dialog_command(direct_answer_frame(&direct, answers, context.frame));
+                let reply = rpc_command(worker, command).await?;
+                if reply["success"].as_bool() != Some(true) {
+                    let error = reply["error"].as_string().cloned();
+                    context.fail(
+                        "already_resolved",
+                        error.unwrap_or_else(|| "Question is no longer pending".into()),
+                    );
+                    return Ok(true);
+                }
                 let record = AnsweredDirectQuestion {
                     answers: answers.clone(),
                     question: question.clone(),
@@ -246,17 +255,14 @@ fn has_all_direct_answers(question: &DirectQuestion, answers: &JsObject) -> bool
     })
 }
 
-fn direct_answer_frame(question: &DirectQuestion, answers: &JsObject, frame: &JsObject) -> JsValue {
-    let mut reply = JsValue::object([
-        ("type", JsValue::String("extension_ui_response".into())),
-        ("id", JsValue::String(question.dialog_id.clone())),
-        ("answers", JsValue::Object(answers.clone())),
+fn direct_answer_frame(question: &DirectQuestion, answers: &JsObject, frame: &JsObject) -> JsObject {
+    let mut reply = JsObject::from([
+        ("type".into(), JsValue::String("extension_ui_response".into())),
+        ("id".into(), JsValue::String(question.dialog_id.clone())),
+        ("answers".into(), JsValue::Object(answers.clone())),
     ]);
     if let Some(images) = frame.get("images") {
-        reply
-            .as_object_mut()
-            .expect("answer object")
-            .insert("images".into(), images.clone());
+        reply.insert("images".into(), images.clone());
     }
     reply
 }

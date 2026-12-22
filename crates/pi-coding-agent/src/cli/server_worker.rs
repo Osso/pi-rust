@@ -385,6 +385,15 @@ pub(super) async fn rpc_during_activity(
         .frame)
 }
 
+/// Wraps a client's `extension_ui_response` in the private command whose reply tells whether the
+/// worker's dialog was still open and took it.
+pub(super) fn answer_dialog_command(response: JsObject) -> JsObject {
+    JsObject::from([
+        ("type".into(), JsValue::String("answer_dialog".into())),
+        ("response".into(), JsValue::Object(response)),
+    ])
+}
+
 /// Startup loading has no deadline other than the worker's exit.
 pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
     Ok(send_rpc_command(worker, command, RpcMode::UntilExit).await?.frame)

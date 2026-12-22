@@ -265,6 +265,9 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
         state.dialogs.resolve(parsed);
         return;
     }
+    if state.dialogs.answer(&parsed) {
+        return;
+    }
     if state.worker.intercept(&parsed) {
         return;
     }

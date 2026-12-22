@@ -508,6 +508,7 @@ async fn mailbox_registration_includes_question_relay_tools() {
             "send_agent_message",
             "contact_parent",
             "ask_questions",
+            "manage_questions",
             "answer_question"
         ]
     );

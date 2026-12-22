@@ -2,6 +2,9 @@ use super::*;
 
 type PendingSender = oneshot::Sender<Option<JsValue>>;
 
+/// Shown to the user whose answer came too late.
+const CLOSED_DIALOG_ERROR: &str = "This question is no longer open: it was withdrawn or answered elsewhere";
+
 /// Pending extension UI requests awaiting a client response line.
 #[derive(Clone, Default)]
 pub(super) struct DialogBroker {
@@ -36,6 +39,25 @@ impl DialogBroker {
             return false;
         };
         self.settle(&id, Some(response))
+    }
+
+    /// Routes a response from the daemon and reports whether an open dialog took it.
+    /// Returns false for any other line.
+    pub(super) fn answer(&self, command: &JsValue) -> bool {
+        if command.get("type").and_then(JsValue::as_string) != Some(&"answer_dialog".into()) {
+            return false;
+        }
+        let id = command.get("id").and_then(JsValue::as_string).cloned();
+        let accepted = command
+            .get("response")
+            .is_some_and(|response| self.resolve(response.clone()));
+        let reply = if accepted {
+            RpcResponse::success(id, "extension_ui_response")
+        } else {
+            RpcResponse::error(id, "extension_ui_response", CLOSED_DIALOG_ERROR)
+        };
+        RpcState::output_response(&reply);
+        true
     }
 
     fn settle(&self, id: &str, response: Option<JsValue>) -> bool {

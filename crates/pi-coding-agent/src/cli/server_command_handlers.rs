@@ -28,7 +28,7 @@ use crate::cli::server_session_admin::{
 use crate::cli::server_session_flag_commands::dispatch_local_session_flag_admin;
 use crate::cli::server_worker::{
     WorkerResume, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
-    session_summary_for_id, start_worker, write_worker_line,
+    session_summary_for_id, start_worker,
 };
 use crate::core::remote_host::ToolOwner;
 use crate::core::runtime_process::read_process_identity_liveness;
@@ -612,7 +612,8 @@ fn find_summary(summaries: &[ServerSessionSummary], session_id: &JsValue) -> Opt
 pub(super) fn private_worker_command(command: &str) -> bool {
     matches!(
         command,
-        "bind_worker_pipe"
+        "answer_dialog"
+            | "bind_worker_pipe"
             | "describe_session"
             | "get_loop_active"
             | "compact_before_stop"
