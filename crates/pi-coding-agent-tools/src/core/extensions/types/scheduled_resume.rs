@@ -79,7 +79,7 @@ async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentT
         .map_err(HandlerError::new)?;
     *resume.paused_session() = Some(session_id);
     Ok(crate::core::tools::result::text_result(
-        "Scheduled. Tell the user, then call end_turn now. Do not continue the goal in this turn.",
+        "Scheduled. Tell the user, then call end_turn now. Do not continue the goal in this turn. Any message that arrives before that time cancels this schedule: after you handle the message, call schedule_resume again if you still need it.",
         JsValue::Null,
     ))
 }
