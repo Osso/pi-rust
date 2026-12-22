@@ -81,6 +81,8 @@ struct Harness {
     records: Arc<Mutex<Records>>,
     review_payloads: Arc<Mutex<Vec<(String, Value)>>>,
     review_decision: Arc<Mutex<GoalSupervisorResponse>>,
+    /// A test holds this lock to keep reviews in progress.
+    review_gate: Arc<tokio::sync::Mutex<()>>,
     idle: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
     retry_cancellation: RetryCancellationSlot,
@@ -166,13 +168,19 @@ async fn harness_with_session(
     let review_payloads_for_review = Arc::clone(&review_payloads);
     let review_decision = Arc::new(Mutex::new(default_decision));
     let decision_for_review = Arc::clone(&review_decision);
+    let review_gate = Arc::new(tokio::sync::Mutex::new(()));
+    let gate_for_review = Arc::clone(&review_gate);
     let review_goal: GoalSupervisorReview = Arc::new(move |input: GoalReviewInput| {
         review_payloads_for_review
             .lock()
             .unwrap()
             .push((input.kind.as_str().to_owned(), Value::Object(input.payload)));
         let decision = decision_for_review.lock().unwrap().clone();
-        Box::pin(async move { Ok(decision) })
+        let gate = Arc::clone(&gate_for_review);
+        Box::pin(async move {
+            let _open = gate.lock().await;
+            Ok(decision)
+        })
             as pi_coding_agent::core::extensions::types::BoxFuture<
                 'static,
                 Result<GoalSupervisorResponse, pi_coding_agent::core::extensions::types::HandlerError>,
@@ -236,6 +244,7 @@ async fn harness_with_session(
         records,
         review_payloads,
         review_decision,
+        review_gate,
         idle,
         pending,
         retry_cancellation,

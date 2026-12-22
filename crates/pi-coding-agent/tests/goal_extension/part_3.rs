@@ -35,6 +35,72 @@ async fn a_failed_completion_review_is_not_shown_as_a_rejected_report() {
     );
 }
 
+/// Completes the goal and runs `during_review` while its completion review is in progress.
+async fn complete_with_interruption(harness: &Harness, during_review: impl Future<Output = ()>) -> JsString {
+    let gate = harness.review_gate.lock().await;
+    let interruption = async {
+        while harness.review_payloads.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        during_review.await;
+        drop(gate);
+    };
+    let complete = harness.run_tool(json!({"action": "complete", "completionReport": "Parser shipped."}));
+    let (result, ()) = tokio::join!(complete, interruption);
+    text_of(&result)
+}
+
+#[tokio::test]
+async fn a_completion_interrupted_by_input_says_to_complete_again() {
+    let harness = harness(
+        "completion-review-input",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "verified".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    let text = complete_with_interruption(&harness, async {
+        harness.run_input("Also check the docs").await;
+    })
+    .await;
+    assert_eq!(
+        text,
+        "Completion not recorded: new input arrived or the review was canceled before it finished. The goal did not change and is still active. Handle any new input, then call manage_goal with action complete again if the goal is still achieved."
+    );
+    assert!(harness.stored_goal().unwrap().completed_at.is_none());
+
+    let retried = harness
+        .run_tool(json!({"action": "complete", "completionReport": "Parser and docs shipped."}))
+        .await;
+    assert_eq!(text_of(&retried), "Goal marked complete: Parser and docs shipped.");
+}
+
+#[tokio::test]
+async fn a_completion_of_a_goal_replaced_during_review_says_the_goal_changed() {
+    let harness = harness(
+        "completion-review-replaced",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "verified".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    let text = complete_with_interruption(&harness, async {
+        harness.run_command("set Ship the lexer").await;
+    })
+    .await;
+    assert_eq!(
+        text,
+        "Completion not recorded: the goal changed during the review. Call manage_goal with action status to see the current goal."
+    );
+    let goal = harness.stored_goal().unwrap();
+    assert_eq!(goal.objective, "Ship the lexer");
+    assert!(goal.completed_at.is_none());
+}
+
 #[tokio::test]
 async fn completion_pause_does_not_suppress_review_for_a_replacement_goal() {
     let harness = harness(

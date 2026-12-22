@@ -261,6 +261,10 @@ fn continue_goal_result(reason: &JsString, instructions: JsString) -> AgentToolR
     text_result(text, Value::Object(details))
 }
 
+const COMPLETION_GOAL_CHANGED: &str = "Completion not recorded: the goal changed during the review. Call manage_goal with action status to see the current goal.";
+/// The reviewer did not see input that arrived during its review, so its decision is not used.
+const COMPLETION_REVIEW_INTERRUPTED: &str = "Completion not recorded: new input arrived or the review was canceled before it finished. The goal did not change and is still active. Handle any new input, then call manage_goal with action complete again if the goal is still achieved.";
+
 struct CompleteGoalActionOptions<'a> {
     ctx: &'a ExtensionContext,
     completion_report_input: Option<&'a JsString>,
@@ -291,13 +295,11 @@ async fn run_complete_goal_action(options: CompleteGoalActionOptions<'_>) -> Res
         ctx: options.ctx.clone(),
     })
     .await?;
-    let review_still_applies = (options.is_review_current)()?
-        && goal_matches_review(load_or_migrate_active_goal(&cwd, &session)?.as_ref(), &active_goal);
-    if !review_still_applies {
-        return Ok(text_result(
-            "Goal changed or review was canceled; stale decision ignored.",
-            empty_details(),
-        ));
+    if !goal_matches_review(load_or_migrate_active_goal(&cwd, &session)?.as_ref(), &active_goal) {
+        return Ok(text_result(COMPLETION_GOAL_CHANGED, empty_details()));
+    }
+    if !(options.is_review_current)()? {
+        return Ok(text_result(COMPLETION_REVIEW_INTERRUPTED, empty_details()));
     }
     let is_error = matches!(reviewed.decision, GoalSupervisorResponse::Error { .. });
     let result =
