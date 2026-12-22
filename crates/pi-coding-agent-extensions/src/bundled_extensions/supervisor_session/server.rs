@@ -42,7 +42,7 @@ pub const CHAT_RESPONSE_BLOCK: &str =
     "supervisor_response answers [Supervisor request] messages only. Answer the user's message in plain text.";
 const RESUME_INTERRUPTED_TURN: &str =
     "Your previous turn was interrupted so a Supervisor approval request could be answered. Continue that turn.";
-pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 9] = [
+pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 10] = [
     "read",
     "edit",
     "write",
@@ -52,6 +52,7 @@ pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 9] = [
     "send_agent_message",
     "ask_questions",
     "end_turn",
+    "web_search",
 ];
 
 struct ServerState {

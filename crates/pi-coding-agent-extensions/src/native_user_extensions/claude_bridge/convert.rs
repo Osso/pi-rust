@@ -185,7 +185,7 @@ fn result_content(content: &JsValue) -> JsValue {
 
 pub fn custom_tool_name_map(tools: &[Tool]) -> indexmap::IndexMap<JsString, JsString> {
     let mut names = indexmap::IndexMap::new();
-    for tool in tools.iter().filter(|tool| tool.name != "web_search") {
+    for tool in tools {
         let sdk_name = pi_js_compat::js_format!("{}{}", MCP_PREFIX, tool.name);
         names.insert(tool.name.as_str().into(), sdk_name.clone());
         names.insert(tool.name.to_lowercase().into(), sdk_name);

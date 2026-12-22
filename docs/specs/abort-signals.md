@@ -19,7 +19,7 @@ One shared native signal carrier implements Node AbortController/AbortSignal sem
 
 - [x] OpenAI/Anthropic SDK fetch wrappers retain their own signal and default abort reason, deliberately discard caller custom reasons as pinned SDKs do, clear header timers after fetch, and preserve caller listeners after completion. Their connection timeout classification consumes branded fetch rejections and native cause/value conversion.
 
-- [x] Bundled Codex hosted tools expose custom timeout Error reasons and synchronous caller reasons. Web search rejects pre-abort before invoking its worker and converts only non-Error reasons to its generic abort message; image generation still invokes its worker. Clear timers at completion without breaking retained caller forwarding.
+- [x] Codex image generation exposes custom timeout Error reasons and synchronous caller reasons, and still invokes its worker on pre-abort. Web search ends with the caller's Error reason, or a generic abort message. Clear timers at completion without breaking retained caller forwarding.
 
 - [x] Google SDK child signals discard caller custom reasons but preserve lifecycle; send/body non-Error failures use JSON text.
 

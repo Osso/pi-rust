@@ -163,6 +163,9 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     if method == "inspect_session" {
         return inspect::session(state, &sender, &frame["payload"]).await;
     }
+    if method == "web_search" {
+        return search_web(&sender, &frame["payload"]).await;
+    }
     if method.starts_with("hub_") {
         hub_sender(&sender)?;
         let payload = &frame["payload"];
@@ -178,6 +181,22 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
         };
     }
     dispatch_project(state, sender, &method, &frame["payload"]).await
+}
+
+/// Any registered worker may search: the daemon holds the Exa key, so no project needs a copy.
+async fn search_web(sender: &WorkerSender, payload: &JsValue) -> io::Result<JsValue> {
+    if !sender.registered {
+        return Err(io::Error::other("Unregistered worker sender"));
+    }
+    let query = payload["query"]
+        .as_string()
+        .ok_or_else(|| io::Error::other("Missing query"))?;
+    let found = crate::core::exa_search::ExaSearch::for_current_user()
+        .search(query)
+        .await;
+    found
+        .map(JsValue::String)
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn schedule_request(

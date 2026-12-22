@@ -150,9 +150,11 @@ pub(super) fn resolve_child_agent_tools(agent: &AgentSnapshot, tools: Option<Vec
             EXPLORE_CONSULTATION_TOOLS
                 .iter()
                 .filter(|name| {
-                    tools
-                        .as_ref()
-                        .is_none_or(|configured| configured.iter().any(|tool| tool == **name))
+                    // As for other children, a profile's tool list does not take web search away.
+                    **name == "web_search"
+                        || tools
+                            .as_ref()
+                            .is_none_or(|configured| configured.iter().any(|tool| tool == **name))
                 })
                 .map(|name| (*name).to_owned())
                 .collect(),

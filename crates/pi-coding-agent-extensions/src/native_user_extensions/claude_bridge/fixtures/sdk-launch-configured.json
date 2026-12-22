@@ -6,7 +6,7 @@
     "--input-format",
     "stream-json",
     "--tools",
-    "WebSearch",
+    "",
     "--permission-mode",
     "bypassPermissions",
     "--include-partial-messages",

@@ -71,30 +71,22 @@ fn pending_search() -> Value {
     json!({"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "floor lamp"}})
 }
 
-/// The provider runs a search called beside a client tool only when the next request returns
-/// the original call (live probe 2026-12-22).
+/// An old transcript can end with a hosted search that has no result. Sending the original call
+/// back would start a hosted search, so the model reads a record of it. The record must precede
+/// the tool_use: "does not support assistant message prefill" (2026-12-10).
 #[tokio::test]
-async fn a_search_waiting_for_its_result_is_replayed_as_the_original_call() {
-    let messages = replay_search_beside_tool_call(Vec::new()).await;
-    let blocks = &messages[1]["content"];
-    assert_eq!(blocks[0]["type"], "tool_use", "{blocks}");
-    assert_eq!(blocks[1], pending_search(), "{blocks}");
-    assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
-}
-
-/// The provider rejects a waiting search when anything but tool results follows it. The text must
-/// also precede the tool_use: "does not support assistant message prefill" (2026-12-10).
-#[tokio::test]
-async fn a_search_that_can_no_longer_complete_is_recorded_as_a_call_without_a_result() {
-    let messages = replay_search_beside_tool_call(vec![user(json!("keep it short"))]).await;
-    let blocks = &messages[1]["content"];
-    let record = blocks[0]["text"].as_str().unwrap();
-    assert!(
-        record.contains("floor lamp") && record.contains("no result reached"),
-        "{record}"
-    );
-    assert_eq!(blocks[1]["type"], "tool_use", "{blocks}");
-    assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
+async fn a_stored_search_without_a_result_is_recorded_and_not_run() {
+    for later_messages in [Vec::new(), vec![user(json!("keep it short"))]] {
+        let messages = replay_search_beside_tool_call(later_messages).await;
+        let blocks = &messages[1]["content"];
+        let record = blocks[0]["text"].as_str().unwrap();
+        assert!(
+            record.contains("floor lamp") && record.contains("no result reached"),
+            "{record}"
+        );
+        assert_eq!(blocks[1]["type"], "tool_use", "{blocks}");
+        assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
+    }
 }
 
 #[tokio::test]

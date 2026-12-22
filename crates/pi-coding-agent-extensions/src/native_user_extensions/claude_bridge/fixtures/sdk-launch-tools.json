@@ -9,7 +9,7 @@
     "xhigh",
     "--resume=existing",
     "--tools",
-    "WebSearch",
+    "",
     "--permission-mode",
     "bypassPermissions",
     "--include-partial-messages",

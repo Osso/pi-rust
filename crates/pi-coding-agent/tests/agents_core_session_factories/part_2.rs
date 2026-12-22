@@ -352,6 +352,7 @@ async fn child_agent_tools_append_control_tools_in_order() {
             "contact_parent".to_owned(),
             "send_agent_message".to_owned(),
             "spawn_agent".to_owned(),
+            "web_search".to_owned(),
         ]
     );
     assert!(
@@ -456,6 +457,23 @@ async fn the_periodic_audit_cannot_delegate_its_checks() {
             "{name}: {excluded:?}"
         );
     }
+}
+
+/// Provider-hosted search was in every request, whatever a profile's tool list said.
+#[tokio::test]
+async fn an_explore_consultation_keeps_web_search_with_a_configured_tool_list() {
+    let env = test_env_with_settings(Some(json!({"agents": {"explore": {"tools": ["read", "bash"]}}}))).await;
+    let captured = Arc::new(Captured::default());
+    let factory = create_production_child_agent_session_factory(child_options(&env, Arc::clone(&captured), None, None));
+    let mut agent = child_agent(&env, "consultation", "Consultation");
+    agent.agent_type = "explore".into();
+    pi_coding_agent::bundled_extensions::agents_core::shared::mark_explore_consultation(&mut agent);
+    factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "Read"))
+        .await
+        .expect("consultation session");
+    let options = captured.options.lock().expect("options").take().expect("options");
+    assert_eq!(options.tools.expect("tools"), ["read", "web_search"]);
 }
 
 #[tokio::test]

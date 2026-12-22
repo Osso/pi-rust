@@ -124,15 +124,9 @@ impl LaunchOptions {
     }
 
     fn append_tool_arguments(&self, args: &mut Vec<String>) {
+        args.extend(["--tools".into(), "".into()]);
         if self.summary {
-            args.extend([
-                "--tools".into(),
-                "".into(),
-                "--setting-sources=".into(),
-                "--strict-mcp-config".into(),
-            ]);
-        } else {
-            args.extend(["--tools".into(), "WebSearch".into()]);
+            args.extend(["--setting-sources=".into(), "--strict-mcp-config".into()]);
         }
     }
 

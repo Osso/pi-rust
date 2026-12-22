@@ -3,7 +3,8 @@
 
 use super::*;
 use pi_coding_agent::bundled_extensions::bwrap::{BwrapExtensionOptions, bwrap_extension_factory};
-use pi_coding_agent::bundled_extensions::codex_web_search::create_web_search_tool_definition;
+use pi_coding_agent::bundled_extensions::web_search::create_web_search_tool_definition;
+use pi_coding_agent::core::exa_search::ExaSearch;
 use pi_coding_agent::core::multi_agent_store::NetworkAccess;
 use pi_coding_agent::core::session_control_db::read_session_network_disabled;
 
@@ -34,7 +35,9 @@ async fn reopen_session(env: &TestEnv, session_file: &JsString) -> AgentSession 
         model: Some(faux.get_model(None).expect("model")),
         resource_loader: Some(StaticResourceLoader::new()),
         session_manager: Some(manager),
-        custom_tool_definitions: vec![create_web_search_tool_definition(&Default::default())],
+        custom_tool_definitions: vec![create_web_search_tool_definition(Arc::new(
+            ExaSearch::for_current_user(),
+        ))],
         ..Default::default()
     })
     .await

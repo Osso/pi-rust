@@ -5,6 +5,8 @@ use serde_json::{Value, json};
 mod release_control;
 #[path = "file_manager_pilot/scheduled_resume.rs"]
 mod scheduled_resume;
+#[path = "file_manager_pilot/web_search.rs"]
+mod web_search;
 
 const ROOT: &str = "/home/osso/file-manager";
 const LAUNCHER: &str = "/usr/local/libexec/pi-project-launch";

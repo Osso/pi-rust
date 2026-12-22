@@ -38,22 +38,22 @@ struct MockReply {
     body: Value,
 }
 
-struct RecordedRequest {
-    path: String,
+pub(super) struct RecordedRequest {
+    pub(super) path: String,
     headers: Vec<(String, String)>,
     body: String,
     at: Instant,
 }
 
 impl RecordedRequest {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(header, _)| header.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_str(&self.body).unwrap()
     }
 }
@@ -173,7 +173,7 @@ async fn serve_mock_connection(
     }
 }
 
-async fn read_mock_request(socket: &mut BufReader<TcpStream>) -> Option<RecordedRequest> {
+pub(super) async fn read_mock_request(socket: &mut BufReader<TcpStream>) -> Option<RecordedRequest> {
     let mut line = String::new();
     if socket.read_line(&mut line).await.ok()? == 0 {
         return None;

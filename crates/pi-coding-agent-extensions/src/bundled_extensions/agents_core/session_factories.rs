@@ -111,14 +111,15 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
 
 const GOAL_EXTENSION_PATH: &str = "<first-party:goal>";
 const BWRAP_EXTENSION_PATH: &str = "<first-party:bwrap>";
-const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 5] = [
+const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 6] = [
     "ask_questions",
     "contact_parent",
     "send_agent_message",
     "end_turn",
     "spawn_agent",
+    "web_search",
 ];
-const EXPLORE_CONSULTATION_TOOLS: [&str; 8] = [
+const EXPLORE_CONSULTATION_TOOLS: [&str; 9] = [
     "read",
     "grep",
     "find",
@@ -127,6 +128,7 @@ const EXPLORE_CONSULTATION_TOOLS: [&str; 8] = [
     "symbol",
     "references",
     "end_turn",
+    "web_search",
 ];
 
 /// `extensionFactories?: ExtensionFactory[] | (() => ExtensionFactory[])`.

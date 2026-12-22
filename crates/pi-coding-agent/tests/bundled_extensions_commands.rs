@@ -190,7 +190,7 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:codex-fast>",
         "<first-party:codex-image-generation>",
         "<first-party:codex-usage>",
-        "<first-party:codex-web-search>",
+        "<first-party:web-search>",
         "<first-party:mcp-servers>",
         "<first-party:debug>",
         "<first-party:default-footer>",

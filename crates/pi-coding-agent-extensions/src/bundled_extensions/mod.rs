@@ -21,7 +21,6 @@ pub mod codex_daybreak;
 pub mod codex_fast;
 pub mod codex_image_generation;
 pub mod codex_usage;
-pub mod codex_web_search;
 pub mod debug;
 pub mod default_footer;
 pub mod effort;
@@ -44,6 +43,7 @@ pub mod session_id;
 pub mod spec_validation;
 pub mod supervisor_session;
 pub mod t3_code;
+pub mod web_search;
 
 use debug::DebugReplControllerProvider;
 
@@ -141,9 +141,9 @@ fn register_codex_usage_and_search_extensions(registry: &mut ExtensionRegistry, 
         })
     });
     registry.register(
-        "<first-party:codex-web-search>",
+        "<first-party:web-search>",
         installer_factory(|pi| {
-            codex_web_search::codex_web_search_extension(pi, &codex_web_search::WebSearchToolOptions::default())
+            web_search::web_search_extension(pi, Arc::new(crate::core::exa_search::ExaSearch::for_current_user()))
         }),
     );
     registry.register("<first-party:mcp-servers>", {

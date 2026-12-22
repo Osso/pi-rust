@@ -37,7 +37,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - `crates/pi-ai/src/api/openai_sdk/tests.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
 
 - `crates/pi-ai/tests/anthropic_messages.rs::hosted_search_blocks_survive_stream_storage_and_replay` — ordered SSE blocks, citation-bearing text, serialization, and replay as summary text without hosted blocks, citations or opaque tokens.
-- `crates/pi-ai/tests/anthropic_messages/request_shaping.rs` — `a_search_waiting_for_its_result_is_replayed_as_the_original_call`, `a_search_that_can_no_longer_complete_is_recorded_as_a_call_without_a_result` (sent before the `tool_use`) and `a_completed_search_is_recorded_as_tool_output_without_encrypted_fields`.
+- `crates/pi-ai/tests/anthropic_messages/request_shaping.rs` — `a_stored_search_without_a_result_is_recorded_and_not_run` (sent before the `tool_use`) and `a_completed_search_is_recorded_as_tool_output_without_encrypted_fields`.
 - `crates/pi-coding-agent/tests/interactive_components_c.rs::assistant_renders_hosted_search_card_without_opaque_payload` — visible result summary and answer order.
 - `crates/pi-ai/tests/anthropic_messages.rs::root_tool_schema_keyword_reaches_anthropic_request` — checks the root `$schema` value on the wire.
 - `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks the relocation and grouped wire content.

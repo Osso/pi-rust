@@ -370,7 +370,7 @@ async fn claude_bridge_sdk_runs_configured_js_cli_with_node() {
         actual.get("cwd").unwrap().as_string().unwrap(),
         dir.path().to_str().unwrap()
     );
-    let expected = js_json::to_value(&vec!["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--tools", "WebSearch", "--permission-mode", "bypassPermissions", "--include-partial-messages", "--model", "claude-opus-5-5[1m]", "--strict-mcp-config", "--settings", r#"{"autoMemoryEnabled":false,"claudeMdExcludes":["**/CLAUDE.md","**/AGENTS.md","**/.claude/rules/**"],"includeGitInstructions":false}"#]).unwrap();
+    let expected = js_json::to_value(&vec!["--output-format", "stream-json", "--verbose", "--input-format", "stream-json", "--tools", "", "--permission-mode", "bypassPermissions", "--include-partial-messages", "--model", "claude-opus-5-5[1m]", "--strict-mcp-config", "--settings", r#"{"autoMemoryEnabled":false,"claudeMdExcludes":["**/CLAUDE.md","**/AGENTS.md","**/.claude/rules/**"],"includeGitInstructions":false}"#]).unwrap();
     assert_eq!(actual.get("argv").unwrap(), &expected);
 }
 

@@ -301,9 +301,6 @@ impl BridgeProvider {
         mut context: Context,
         options: SimpleStreamOptions,
     ) -> Result<AssistantMessageEventStream, CallbackError> {
-        if let Some(tools) = &mut context.tools {
-            tools.retain(|tool| tool.name != "web_search");
-        }
         let (sender, stream) = create_assistant_message_event_stream();
         let results = recent_tool_result_ids(&context);
         self.log_stream_request(&context)?;

@@ -78,22 +78,15 @@ impl BridgeProvider {
     }
 
     fn mcp_manifest(context: &Context) -> Result<Option<JsValue>, CallbackError> {
-        let tools: Vec<_> = context
-            .tools
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .filter(|tool| tool.name != "web_search")
-            .cloned()
-            .collect();
+        let tools = context.tools.as_deref().unwrap_or_default();
         if tools.is_empty() {
             return Ok(None);
         }
-        validate_tools(&tools)?;
+        validate_tools(tools)?;
         let request = |method: &str| JsValue::object([("method", JsValue::String(method.into()))]);
         Ok(Some(JsValue::object([
-            ("initializeResult", mcp_result(&request("initialize"), &tools)?),
-            ("toolsListResult", mcp_result(&request("tools/list"), &tools)?),
+            ("initializeResult", mcp_result(&request("initialize"), tools)?),
+            ("toolsListResult", mcp_result(&request("tools/list"), tools)?),
         ])))
     }
 
