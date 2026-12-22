@@ -68,19 +68,11 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     let owned = serde_json::json!([{"sessionId":"crash-session","cwd":fixture.path("work")}]);
     std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
-    let sessions =
-        daemon_data(daemon_request(&mut client, serde_json::json!({"id":"list","type":"list_sessions"})).await);
-    let session = sessions["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|session| session["sessionId"] == "crash-session")
-        .cloned()
-        .expect("restored session is listed");
     // Answering after the startup get_state means the restore finished; killing it earlier fails the restore.
     let attach =
         serde_json::json!({"id":"attach","type":"attach_session","sessionId":"crash-session","mode":"control"});
-    daemon_data(daemon_request(&mut client, attach).await);
+    // The attach waits for the restore; a listing before it can miss the worker's runtime.
+    let session = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
     daemon_rpc(&mut client, &session, serde_json::json!({"type":"get_state"})).await;
     let crash = "pi server: session crash-session worker (pid";
     let mut worker = session_worker_pid(&server, "crash-session").await;
