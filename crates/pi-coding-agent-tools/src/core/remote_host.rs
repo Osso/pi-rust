@@ -34,8 +34,11 @@ const HUB_CLOSED: &str = "Connection to pi server hub closed";
 const CALL_ABORTED: &str = "Remote tool call aborted";
 /// `hub_response` text for a request from a client the target server no longer has attached.
 const NOT_ATTACHED: &str = "session_rpc failed: not_attached:";
-/// Reattach errors after the host restarted: its tool worker is gone, so the tool never ran.
-const WORKER_GONE: [&str; 2] = [
+/// Errors after the host restarted: its tool worker is gone, so the tool never ran. The host checks
+/// the target before it starts the command.
+const WORKER_GONE: [&str; 4] = [
+    "session_rpc failed: unknown_session:",
+    "attach_session failed: unknown_session:",
     "attach_session failed: not_attachable:",
     "attach_session failed: not_running:",
 ];

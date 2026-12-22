@@ -85,8 +85,9 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
             .get("type")
             .and_then(JsValue::as_string)
             .is_some_and(|kind| crate::cli::server_access::is_local_admin_command(&encode_node_utf8(kind)));
-    if !remote_forward && let Err(message) = crate::cli::server_access::authorize_command(&context, &peer).await {
-        context.fail("not_allowed", message);
+    if !remote_forward && let Err((code, message)) = crate::cli::server_access::authorize_command(&context, &peer).await
+    {
+        context.fail(code, message);
         return;
     }
     #[cfg(target_os = "linux")]

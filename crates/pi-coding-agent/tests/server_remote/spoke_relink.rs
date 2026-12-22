@@ -112,6 +112,33 @@ async fn a_remote_tool_call_after_the_spoke_relinks_reattaches_its_cached_worker
     pair.finish().await;
 }
 
+/// The restarted spoke has no tool worker for the cached session: a later call failed with
+/// "Pi server control is off" until the caller restarted (File Manager, 2026-12-22).
+#[tokio::test]
+async fn a_remote_tool_call_after_a_spoke_restart_runs_once_on_a_new_worker() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let work = pair.spoke_machine.path("work");
+    let bash = |text: &str| json!({"command":format!("echo {text} | tee -a runs.txt"), "host":SPOKE, "cwd":work});
+    pair.model.next().await.respond(None, "bash", bash("first-run")).await;
+    let second = pair.model.next().await;
+    assert!(last_message(&second).contains("first-run"), "{}", last_message(&second));
+
+    pair.restart_spoke().await;
+    pair.wait_relinked().await;
+    second.respond(None, "bash", bash("second-run")).await;
+    let third = pair.model.next().await;
+    let result = last_message(&third);
+    assert!(result.contains("second-run"), "{result}");
+    assert_eq!(
+        std::fs::read_to_string(work.join("runs.txt")).unwrap(),
+        "first-run\nsecond-run\n"
+    );
+    third
+        .respond(Some("Both commands ran."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
+}
+
 /// The child's `agent_settled` went out while the hub had no attachment on the spoke, so the
 /// parent showed the finished child as running forever.
 #[tokio::test]

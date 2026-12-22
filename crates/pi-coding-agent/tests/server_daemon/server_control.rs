@@ -144,6 +144,18 @@ async fn assert_agent_without_grant_is_refused(
     )
     .await;
     assert_eq!(attach["error"]["code"], "not_allowed", "{attach}");
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+    let refusal =
+        format!("refused command attach_session: Pi server control is off for session {agent_id}; target={target_id} ");
+    assert!(log.contains(&refusal), "{log}");
+    let unknown = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"gone","type":"attach_session","sessionId":"gone-session","mode":"control"}),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], "unknown_session", "{unknown}");
 
     let list = session_socket_request(fixture, user, agent, json!({"id":"list","type":"list_sessions"})).await;
     assert_eq!(list["success"], true, "{list}");

@@ -184,9 +184,11 @@ pub(in crate::cli) fn peer_details_from_value(value: Option<&JsValue>) -> PeerDe
 
 fn log_refusal(context: &CommandContext<'_>, peer: &ClientPeer, message: &JsString) {
     let command = command_type(context.frame).unwrap_or_else(|| "unknown".into());
+    let target = frame_string(context.frame, "sessionId").unwrap_or_else(|| "-".into());
     eprintln!(
-        "pi server: refused command {command}: {}; {}",
+        "pi server: refused command {command}: {}; target={} {}",
         encode_node_utf8(message),
+        target.replace(['\r', '\n'], ";"),
         refusal_peer_fields(context, peer)
     );
 }
@@ -215,8 +217,14 @@ fn refusal_peer_fields(context: &CommandContext<'_>, peer: &ClientPeer) -> Strin
     format!("peer={kind} pid={pid} cgroup={cgroup} mapped_session={mapped} caller_peer={caller_peer}")
 }
 
+const NOT_ALLOWED: &str = "not_allowed";
+const UNKNOWN_SESSION: &str = "unknown_session";
+
+/// A refused command: its error code and message.
+pub(in crate::cli) type Refusal = (&'static str, JsString);
+
 /// Refuse a control command for an agent session without `server_control`.
-pub(in crate::cli) async fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), JsString> {
+pub(in crate::cli) async fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), Refusal> {
     match peer {
         ClientPeer::User => Ok(()),
         ClientPeer::Agent(agent) => {
@@ -224,10 +232,13 @@ pub(in crate::cli) async fn authorize_command(context: &CommandContext<'_>, peer
                 || command_allowed_for_agent(context.frame, agent)
             {
                 Ok(())
+            } else if let Some(target) = unknown_target(context) {
+                let message = js_format!("Unknown session {} on host {}", target, server_host_id());
+                Err((UNKNOWN_SESSION, message))
             } else {
                 let message = js_format!("Pi server control is off for session {}", agent.session_id);
                 log_refusal(context, peer, &message);
-                Err(message)
+                Err((NOT_ALLOWED, message))
             }
         }
         ClientPeer::UnmappedAgent => {
@@ -236,10 +247,28 @@ pub(in crate::cli) async fn authorize_command(context: &CommandContext<'_>, peer
             } else {
                 let message = JsString::from("Pi server control is off for this process");
                 log_refusal(context, peer, &message);
-                Err(message)
+                Err((NOT_ALLOWED, message))
             }
         }
     }
+}
+
+/// The target of a command on one session, when this host has no record of it. A caller whose tool
+/// session ended with a daemon restart must learn that it is gone, not that it lacks a grant.
+fn unknown_target(context: &CommandContext<'_>) -> Option<JsString> {
+    use crate::core::host_relay_store::RelaySessions;
+    let kind = command_type(context.frame)?;
+    if !matches!(
+        kind.as_str(),
+        "attach_session" | "session_rpc" | "stop_session" | "restart_session"
+    ) {
+        return None;
+    }
+    let target = context.frame.get("sessionId").and_then(JsValue::as_string)?;
+    let db = control_db_path().ok()?;
+    let known = !matches!(read_session_identity(&db, target), Ok(None))
+        || !matches!(context.state.knows_session(target), Ok(false));
+    (!known).then(|| target.clone())
 }
 
 async fn agent_has_server_control(state: &ServerState, peer: &AgentPeer) -> Result<bool, JsString> {
