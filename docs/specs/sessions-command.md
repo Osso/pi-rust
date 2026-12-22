@@ -10,6 +10,9 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`
 - [x] Archive with a five-day default or positive finite day count; the default effect compresses selected files, removes old files and relocates archived metadata. During refresh, preserve the indexed cwd after session relocation instead of restoring the transcript's initial cwd.
 - [x] Compress only archived .jsonl candidates, excluding resident ids/directories; dry-run changes no files. Preserve order, continue after per-file failures and report failures with exit1.
 - [x] Preserve complete truncation reports and UTF-16 error text.
+- [x] `redact-secrets [--apply] [--name <variable>]... [--values-file <file>] [<path>...]` counts the values of secret variables per file and per variable, and never prints a value. Without paths it scans the agent directory and the control database; it always scans the temporary `pi-tool-*`, `pi-bash-*` and `pi-pyrun-*` logs.
+- [x] `--apply` overwrites matches in plain files with a filler of the same length, without a backup, and sets the temporary logs to mode 600. SQLite files and `.zst` archives are reported, not changed.
+- [x] Values come from the environment or from a `NAME=VALUE` file that only its owner can read. A chosen `--name` without a usable value fails before any scan. Any unreadable file gives exit 1.
 
 ## How it works
 
@@ -19,6 +22,7 @@ Port `packages/coding-agent/src/cli/sessions-command.ts` from pinned `e731bb033`
 ## Implementation inventory
 
 - `crates/pi-coding-agent/src/cli/sessions_command.rs`: dispatch, validation, effects and reports.
+- `crates/pi-coding-agent/src/cli/redact_secrets_command.rs`: secret count and overwrite; the matching rules are in [Secret filter](secret-filter.md).
 - `crates/pi-coding-agent-storage/src/core/session_archive_storage.rs`: shared file publication/metadata relocation.
 
 ## Tests asserting this spec

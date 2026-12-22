@@ -383,3 +383,111 @@ fn prints_help_and_ignores_non_sessions_commands() {
         assert_eq!(outcome.exit_code, None);
     });
 }
+
+fn redact_secrets_command(root: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["sessions", "redact-secrets"])
+        .env("PI_CODING_AGENT_DIR", root.join("agent"))
+        .env("PI_CODING_AGENT_STATE_DIR", root.join("state"))
+        .env("TMPDIR", root.join("tmp"))
+        .stdin(std::process::Stdio::null());
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
+    use std::os::unix::fs::PermissionsExt;
+    const VALUE: &str = "redact-\"quoted\"-value-31";
+    let root = tempfile::tempdir().unwrap();
+    let path = |name: &str| root.path().join(name);
+    for directory in ["agent/sessions/nested", "state", "tmp"] {
+        std::fs::create_dir_all(path(directory)).unwrap();
+    }
+    let set_mode = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let session = path("agent/sessions/nested/one.jsonl");
+    let line = |text: &str| json!({"type":"message","content":text}).to_string();
+    let original = format!("{}\n{}\n", line("before"), line(&format!("a {VALUE} b {VALUE}")));
+    std::fs::write(&session, &original).unwrap();
+    let archive = path("agent/sessions/old.jsonl.zst");
+    std::fs::write(&archive, zstd::stream::encode_all(original.as_bytes(), 0).unwrap()).unwrap();
+    let archived = std::fs::read(&archive).unwrap();
+    let temp_log = path("tmp/pi-tool-0011.log");
+    std::fs::write(&temp_log, VALUE).unwrap();
+    set_mode(&temp_log, 0o644);
+    std::fs::write(path("tmp/unrelated.log"), VALUE).unwrap();
+    let values = path("values");
+    std::fs::write(
+        &values,
+        format!("JIRA_API_TOKEN={VALUE}\nOTHER_API_TOKEN=some-other-value\n"),
+    )
+    .unwrap();
+    let run = |arguments: &[&str]| {
+        redact_secrets_command(root.path())
+            .args(["--name", "JIRA_API_TOKEN", "--values-file"])
+            .arg(&values)
+            .args(arguments)
+            .output()
+            .unwrap()
+    };
+
+    set_mode(&values, 0o644);
+    let refused = run(&[]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("other users can read this file"));
+    set_mode(&values, 0o600);
+
+    for (arguments, action) in [(&[][..], "Would replace"), (&["--apply"][..], "Replaced")] {
+        assert_eq!(std::fs::read_to_string(&session).unwrap(), original);
+        let output = run(arguments);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for expected in [
+            format!("{}: JIRA_API_TOKEN=2\n", session.display()),
+            format!("{}: JIRA_API_TOKEN=2 (report only)\n", archive.display()),
+            format!("{action}: JIRA_API_TOKEN=3\n"),
+        ] {
+            assert!(stdout.contains(&expected), "{stdout}");
+        }
+        assert!(!stdout.contains("quoted"), "{stdout}");
+    }
+
+    let cleaned = std::fs::read_to_string(&session).unwrap();
+    assert_eq!(cleaned.len(), original.len());
+    let entries: Vec<serde_json::Value> = cleaned
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(entries[0]["content"], "before");
+    let filler = "[secret:JIRA_API_TOKEN]***";
+    assert_eq!(entries[1]["content"], format!("a {filler} b {filler}"));
+    assert_eq!(std::fs::read(&archive).unwrap(), archived);
+    assert_eq!(
+        std::fs::metadata(&temp_log).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(std::fs::read_to_string(path("tmp/unrelated.log")).unwrap(), VALUE);
+    let again = String::from_utf8(run(&[]).stdout).unwrap();
+    assert!(again.contains("Would replace: none\n"), "{again}");
+}
+
+#[test]
+fn redact_secrets_fails_when_a_chosen_variable_has_no_usable_value() {
+    let root = tempfile::tempdir().unwrap();
+    let output = redact_secrets_command(root.path())
+        .args(["--name", "NOTION_API_TOKEN"])
+        .env("NOTION_API_TOKEN", "short")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("No usable value for: NOTION_API_TOKEN"), "{stderr}");
+}

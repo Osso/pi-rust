@@ -15,6 +15,7 @@ pub mod project_trust;
 pub mod questions_control;
 pub mod questions_list;
 pub mod questions_tui;
+mod redact_secrets_command;
 pub mod resident_console_command;
 mod server_access;
 #[cfg(target_os = "linux")]

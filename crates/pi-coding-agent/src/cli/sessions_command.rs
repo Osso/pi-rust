@@ -33,14 +33,14 @@ pub struct SessionsCommandOutcome {
 }
 
 impl SessionsCommandOutcome {
-    const fn handled() -> Self {
+    pub(super) const fn handled() -> Self {
         Self {
             handled: true,
             exit_code: None,
         }
     }
 
-    const fn failed() -> Self {
+    pub(super) const fn failed() -> Self {
         Self {
             handled: true,
             exit_code: Some(1),
@@ -168,7 +168,9 @@ pub async fn handle_sessions_command(
     }
 
     match args.get(1).map(String::as_str) {
-        Some("truncate-tool-output" | "archive" | "compress-archived") if super::is_help_flag(args.get(2)) => {
+        Some("truncate-tool-output" | "archive" | "compress-archived" | "redact-secrets")
+            if super::is_help_flag(args.get(2)) =>
+        {
             print_sessions_help(dependencies, true);
             Ok(SessionsCommandOutcome {
                 handled: true,
@@ -178,6 +180,7 @@ pub async fn handle_sessions_command(
         Some("truncate-tool-output") => handle_truncate(args, dependencies),
         Some("archive") => handle_archive(args, dependencies).await,
         Some("compress-archived") => handle_compress(&args[2..], dependencies),
+        Some("redact-secrets") => super::redact_secrets_command::handle_redact_secrets(&args[2..], dependencies),
         _ => {
             let help = matches!(args.get(1).map(String::as_str), Some("--help" | "-h"));
             print_sessions_help(dependencies, help);
@@ -356,7 +359,7 @@ fn format_truncate_tool_output_report(report: &ToolResultSessionMigrationReport)
 }
 
 fn print_sessions_help(dependencies: &dyn SessionsCommandDependencies, to_stdout: bool) {
-    let help = "Usage:\n  pi sessions archive [--older-than <days>]\n  pi sessions compress-archived [--dry-run]\n  pi sessions truncate-tool-output\n\nCommands:\n  archive                  Archive sessions older than the cutoff (default: 5 days).\n  compress-archived       Compress existing archived .jsonl sessions as .jsonl.zst.\n  truncate-tool-output    Rewrite oversized persisted tool results under the agent directory.\n                           Changed files receive a .tool-output-backup-* copy.\n";
+    let help = "Usage:\n  pi sessions archive [--older-than <days>]\n  pi sessions compress-archived [--dry-run]\n  pi sessions truncate-tool-output\n  pi sessions redact-secrets [--apply] [--name <variable>]... [--values-file <file>] [<path>...]\n\nCommands:\n  archive                  Archive sessions older than the cutoff (default: 5 days).\n  compress-archived       Compress existing archived .jsonl sessions as .jsonl.zst.\n  truncate-tool-output    Rewrite oversized persisted tool results under the agent directory.\n                           Changed files receive a .tool-output-backup-* copy.\n  redact-secrets          Count the values of secret environment variables in sessions and logs.\n                           --apply overwrites them in place, without a backup.\n";
     let help = JsString::from(help);
     if to_stdout {
         dependencies.stdout(&help);
