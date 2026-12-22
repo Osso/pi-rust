@@ -12,7 +12,8 @@ use crate::core::session_archive_storage::{
     ARCHIVED_SESSION_SUFFIX, archive_persisted_session, read_live_session_paths, restore_archived_session,
 };
 use crate::core::session_control_db::{
-    SessionMetadata, get_control_db_path, read_session_identity, read_session_metadata, write_session_name,
+    SessionMetadata, get_control_db_path, read_session_identity, read_session_metadata, retain_control_db_connection,
+    write_session_name,
 };
 use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
 use crate::core::session_manager::read_session_header;
@@ -127,6 +128,8 @@ fn delete_unlisted_session(db: &JsString, command: &ProjectArchiveCommand) -> Re
 
 /// Deletes the transcript, its sub-agent sessions and their metadata.
 fn delete_session_files(db: &JsString, original_path: &JsString) -> Result<(), String> {
+    // A moved history can hold thousands of sub-agent sessions; each one reads the database.
+    let _retained = retain_control_db_connection(db.clone()).map_err(|error| encode_node_utf8(error.message()))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -7,10 +7,14 @@ use pi_js_compat::node_fs::exists_sync;
 use serde::{Serialize, Serializer};
 use tokio::io::AsyncReadExt;
 
-use super::session_control_db::{list_descendant_session_paths, remove_deleted_sessions_control_data};
+use super::session_control_db::remove_deleted_sessions_control_data;
 use super::tools::node_fs::node_fs_error;
 
 mod background_jobs;
+mod session_tree;
+
+pub use session_tree::MOVED_HISTORY_PREFIX;
+use session_tree::{list_descendants, remove_job_directories};
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -39,7 +43,7 @@ fn serialize_error<S: Serializer>(error: &JsString, serializer: S) -> Result<S::
 /// IDs of the running background jobs that deleting the session tree at `path` stops, read from
 /// the same control rows as the deletion, root session first (QA r137 F3).
 pub fn list_running_background_job_ids(db: &JsString, path: &JsString) -> Result<Vec<JsString>, JsString> {
-    let descendants = list_descendant_session_paths(db, path)
+    let descendants = list_descendants(db, path)
         .map_err(|error| js_format!("Cannot read background jobs of {}: {}", path, error.message()))?;
     let mut ids = Vec::new();
     for session in std::iter::once(path).chain(&descendants) {
@@ -56,6 +60,9 @@ pub async fn delete_session_tree(path: &JsString, db: Option<&JsString>) -> Sess
     let db = db.filter(|db| !db.is_empty());
     let mut deleted = Vec::new();
     let mut result = delete_tree_files(path, db, &mut deleted).await;
+    if let Err(error) = remove_job_directories(&deleted) {
+        result = failure(error);
+    }
     if let Some(db) = db.filter(|_| !deleted.is_empty())
         && let Err(error) = remove_deleted_sessions_control_data(db, &deleted)
     {
@@ -70,7 +77,7 @@ pub async fn delete_session_tree(path: &JsString, db: Option<&JsString>) -> Sess
 }
 
 async fn delete_tree_files(path: &JsString, db: Option<&JsString>, deleted: &mut Vec<JsString>) -> SessionDeleteResult {
-    let mut paths = match db.map(|db| list_descendant_session_paths(db, path)).transpose() {
+    let mut paths = match db.map(|db| list_descendants(db, path)).transpose() {
         Ok(paths) => paths.unwrap_or_default(),
         Err(error) => {
             return failure(js_format!(

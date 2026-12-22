@@ -305,7 +305,7 @@ pub(super) async fn reopen_project_file(
         && relative
             .parent()
             .and_then(std::path::Path::to_str)
-            .is_some_and(|dir| dir.starts_with(".pi-move-") && !dir.contains('/'))
+            .is_some_and(|dir| dir.starts_with(crate::core::session_delete::MOVED_HISTORY_PREFIX) && !dir.contains('/'))
         && relative.file_stem().and_then(|s| s.to_str()) == Some(encode_node_utf8(session_id).as_str())
     {
         let db = control_db_path().map_err(|e| e.message().clone())?;

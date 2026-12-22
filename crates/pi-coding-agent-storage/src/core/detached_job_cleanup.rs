@@ -653,7 +653,7 @@ fn detached_artifact_directory(
 
 /// The `detached-jobs/<name>` directory name of a session: its transcript basename without the
 /// extension, the same for a plain and an archived transcript.
-fn artifact_session_name(session_path: &JsString) -> JsString {
+pub fn artifact_session_name(session_path: &JsString) -> JsString {
     let plain_session_path = if is_archived_session_file(session_path) {
         session_path.slice(0, session_path.len() - ARCHIVED_SESSION_SUFFIX.len())
     } else {

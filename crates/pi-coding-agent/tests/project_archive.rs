@@ -269,6 +269,51 @@ fn delete_removes_the_session_its_sub_agents_and_their_metadata() {
 }
 
 #[test]
+fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
+    let fixture = Fixture::new("moved");
+    let history = fixture.root.join(".pi-move-test");
+    fs::create_dir(&history).unwrap();
+    let write = |id: &str, parent: Option<&Path>| {
+        let path = history.join(format!("{id}.jsonl"));
+        let parent = parent.map_or_else(String::new, |parent| {
+            format!(",\"parentSession\":\"{}\"", parent.display())
+        });
+        fs::write(&path, format!("{{\"type\":\"session\",\"id\":\"{id}\"{parent}}}\n")).unwrap();
+        let output = history.join("detached-jobs").join(id).join("job-1/output.log");
+        fs::create_dir_all(output.parent().unwrap()).unwrap();
+        fs::write(&output, "output").unwrap();
+        path
+    };
+    let main = write("main", None);
+    let child = write("child", Some(&main));
+    let grandchild = write("grandchild", Some(&child));
+    let new_child = write("new-child", Some(&grandchild));
+    let fork = write("fork", Some(&main));
+    let other = write("other", None);
+    let other_child = write("other-child", Some(&other));
+    let register = |path: &Path, id: &str, is_subagent: bool, parent: &Path| {
+        let mut metadata = main_session_metadata(path, id, &fixture.root);
+        metadata.is_subagent = Some(is_subagent);
+        metadata.parent_session_path = Some(path_string(parent).into());
+        write_session_metadata(&fixture.db, &metadata).unwrap();
+    };
+    register(&new_child, "new-child", true, &grandchild);
+    register(&fork, "fork", false, &main);
+
+    assert_success(&fixture.run_as("delete", "main", &main));
+
+    let job_directory = |path: &Path| history.join("detached-jobs").join(path.file_stem().unwrap());
+    for path in [&main, &child, &grandchild, &new_child] {
+        assert!(!path.exists(), "{}", path.display());
+        assert!(!job_directory(path).exists(), "{}", path.display());
+    }
+    for path in [&fork, &other, &other_child] {
+        assert!(path.exists(), "{}", path.display());
+        assert!(job_directory(path).exists(), "{}", path.display());
+    }
+}
+
+#[test]
 fn delete_accepts_a_transcript_without_metadata_only_for_the_same_session_id() {
     let fixture = Fixture::new("unlisted");
     remove_session_metadata(&fixture.db, JsString::from(path_string(&fixture.transcript))).unwrap();

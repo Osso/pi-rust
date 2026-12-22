@@ -1,13 +1,13 @@
 //! Stage full transcripts outside the checkout; the host helper transfers ownership.
 use super::*;
 use crate::core::session_control_db::{list_descendant_session_paths, read_session_metadata};
+use crate::core::session_delete::MOVED_HISTORY_PREFIX;
 use crate::core::session_transcript::read_session_transcript_path;
 use pi_js_compat::js_json::parse_lossless;
 #[cfg(test)]
 use std::collections::HashSet;
 use std::fs;
 use std::io::{BufRead, BufReader, BufWriter, Write};
-const STAGE_PREFIX: &str = ".pi-move-";
 
 fn js_string_of(path: &Path) -> JsString {
     path.to_string_lossy().as_ref().into()
@@ -24,7 +24,7 @@ pub(super) fn stage(
 ) -> Result<(tempfile::TempDir, PathBuf), JsString> {
     let parent = source.parent().ok_or_else(|| JsString::from("Missing source parent"))?;
     let dir = tempfile::Builder::new()
-        .prefix(STAGE_PREFIX)
+        .prefix(MOVED_HISTORY_PREFIX)
         .tempdir_in(parent)
         .map_err(io_error)?;
     let virtual_dir = project_root.join(dir.path().file_name().expect("temporary directory name"));
@@ -274,7 +274,7 @@ mod tests {
                 .file_name()
                 .unwrap()
                 .to_string_lossy()
-                .starts_with(STAGE_PREFIX)
+                .starts_with(MOVED_HISTORY_PREFIX)
         );
         assert_eq!(dir.path().parent(), Some(root.path()));
         assert!(!dir.path().starts_with(&source));
