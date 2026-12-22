@@ -54,6 +54,20 @@ fn append_resume_args(command: &mut Command, resume: Option<WorkerResume<'_>>) {
     }
 }
 
+#[cfg(target_os = "linux")]
+async fn worker_environment() -> Vec<(String, String)> {
+    crate::core::self_restart::read_worker_environment()
+        .await
+        .iter()
+        .map(|(name, value)| (encode_node_utf8(name), encode_node_utf8(value)))
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn worker_environment() -> Vec<(String, String)> {
+    pi_js_compat::process_env::vars()
+}
+
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
 /// A tool session worker gets `--tool-session`, so it never starts a model turn on its own.
 pub async fn start_worker(
@@ -71,7 +85,7 @@ pub async fn start_worker(
         .arg("rpc")
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
-        .envs(pi_js_compat::process_env::vars())
+        .envs(worker_environment().await)
         .env("PI_SERVER_WORKER", "1");
     append_resume_args(&mut command, resume);
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {

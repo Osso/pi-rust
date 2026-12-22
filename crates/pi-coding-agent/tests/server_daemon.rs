@@ -72,6 +72,9 @@ mod stdio_connector;
 mod stored_question_updates;
 #[path = "server_daemon/tool_sessions.rs"]
 mod tool_sessions;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/worker_environment.rs"]
+mod worker_environment;
 #[path = "server_daemon/worker_executables.rs"]
 mod worker_executables;
 #[cfg(target_os = "linux")]

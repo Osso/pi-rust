@@ -77,7 +77,10 @@ pub(super) async fn read_manager_environment(dependencies: &SelfRestartDependenc
     }
     #[cfg(target_os = "linux")]
     {
-        read_systemd_user_environment().await
+        read_systemd_user_environment().await.unwrap_or_else(|error| {
+            report_systemd_environment_error("Pi restart", &error);
+            RestartEnvironment::new()
+        })
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -86,7 +89,7 @@ pub(super) async fn read_manager_environment(dependencies: &SelfRestartDependenc
 }
 
 #[cfg(target_os = "linux")]
-async fn read_systemd_user_environment() -> RestartEnvironment {
+async fn read_systemd_user_environment() -> Result<RestartEnvironment, String> {
     let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command("systemctl"));
     command
         .args(["--user", "show-environment"])
@@ -102,16 +105,10 @@ async fn read_systemd_user_environment() -> RestartEnvironment {
     let output = match output {
         Ok(Ok(output)) => output,
         Ok(Err(error)) => {
-            report_systemd_environment_error(format!(
-                "spawnSync systemctl {}",
-                pi_js_compat::node_fs::node_error_code(&error)
-            ));
-            return RestartEnvironment::new();
+            let code = pi_js_compat::node_fs::node_error_code(&error);
+            return Err(format!("spawnSync systemctl {code}"));
         }
-        Err(_) => {
-            report_systemd_environment_error("spawnSync systemctl ETIMEDOUT");
-            return RestartEnvironment::new();
-        }
+        Err(_) => return Err("spawnSync systemctl ETIMEDOUT".to_owned()),
     };
     if !output.status.success() {
         let mut message = String::from("Command failed: systemctl --user show-environment");
@@ -119,18 +116,31 @@ async fn read_systemd_user_environment() -> RestartEnvironment {
             message.push('\n');
             message.push_str(&String::from_utf8_lossy(&output.stderr));
         }
-        report_systemd_environment_error(message);
-        return RestartEnvironment::new();
+        return Err(message);
     }
     // Node's `encoding: "utf8"` decoding also replaces invalid output bytes.
-    parse_systemd_environment(&String::from_utf8_lossy(&output.stdout))
+    Ok(parse_systemd_environment(&String::from_utf8_lossy(&output.stdout)))
 }
 
 #[cfg(target_os = "linux")]
-fn report_systemd_environment_error(error: impl std::fmt::Display) {
+fn report_systemd_environment_error(source: &str, error: &str) {
     pi_coding_agent_base::console::console_error(format!(
-        "Pi restart: could not read the systemd user environment: {error}"
+        "{source}: could not read the systemd user environment: {error}"
     ));
+}
+
+/// The environment of an ordinary pi server worker: the server's own, with the user manager's current
+/// values over it. The server can be older than the graphical login that set them.
+#[cfg(target_os = "linux")]
+pub async fn read_worker_environment() -> RestartEnvironment {
+    let own = read_current_environment();
+    match read_systemd_user_environment().await {
+        Ok(manager) => merge_manager_environment_overrides(own, &manager),
+        Err(error) => {
+            report_systemd_environment_error("pi server: worker start", &error);
+            own
+        }
+    }
 }
 
 /// `buildSelfRestartEnv` with manager overrides applied before handoff values.

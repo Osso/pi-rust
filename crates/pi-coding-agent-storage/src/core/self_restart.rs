@@ -706,5 +706,7 @@ mod process_tests {
 }
 
 mod environment;
+#[cfg(target_os = "linux")]
+pub use environment::read_worker_environment;
 pub use environment::{build_self_restart_env, parse_systemd_environment};
 use environment::{read_current_environment, read_manager_environment};
