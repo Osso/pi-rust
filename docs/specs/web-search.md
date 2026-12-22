@@ -6,6 +6,7 @@ The bundled `web-search` extension registers the `web_search` tool. Every search
 
 - [x] Use Exa for Claude, GPT and Chat Completions sessions. Put no provider-hosted search tool in a request. A failed Exa call fails the tool call; there is no other search.
 - [x] Ask for 5 sources with highlights. Return the title, URL and passages of each source below a header that marks them as untrusted web text. Start each passage line with `> ` and keep titles and URLs on one line, so page text cannot pose as the text around it.
+- [x] Keep the whole result within the 10 KB that Pi shows to a model: the sources share the space for passages, a shortened source says so, and the header and every title and URL stay.
 - [x] Trim the query; reject an empty query with `web_search query is required` before any request.
 - [x] Give different errors for: key missing, key refused, query refused by content policy, credit used up, rate limit (with the wait time when Exa gives one), no answer within 30 s, Exa unavailable, request rejected. Do not repeat Exa's error text.
 - [x] Retry only transport errors, 429 and 5xx: at most 3 attempts inside one 30 s deadline, with exponential backoff and jitter. Use `Retry-After` when Exa sends it; when that wait does not fit before the deadline, fail at once.

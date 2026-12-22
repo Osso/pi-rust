@@ -177,3 +177,23 @@ async fn a_silent_server_and_a_missing_key_have_their_own_errors() {
     }
     assert!(exa.requests.lock().unwrap().is_empty());
 }
+
+/// Live search 2026-12-22: 13 KB of passages pushed the header and the first source out of the
+/// last 10 KB, which is all that Pi shows to a model.
+#[tokio::test(start_paused = true)]
+async fn a_long_result_keeps_the_header_and_every_source_in_the_visible_size() {
+    let source = |name: &str, passage: String| serde_json::json!({"title":name,"url":format!("https://example.org/{name}"),"highlights":[passage]});
+    let reply = serde_json::json!({"results":[
+        source("short", "Brass.".to_owned()),
+        source("wide", "\u{706f}".repeat(5000)),
+        source("lines", "a line of text\n".repeat(900)),
+    ]});
+    let (result, _) = search(vec![Reply::Http(200, Vec::new(), reply.to_string())]).await;
+    let text = result.unwrap();
+    assert!((9_500..=DEFAULT_MAX_BYTES).contains(&text.len()), "{}", text.len());
+    assert!(text.starts_with(RESULT_HEADER));
+    for name in ["short", "wide", "lines"] {
+        assert!(text.contains(&format!("URL: https://example.org/{name}\n> ")), "{name}");
+    }
+    assert_eq!(text.matches(SHORTENED_MARK).count(), 2);
+}
