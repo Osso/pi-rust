@@ -23,7 +23,8 @@ use crate::cli::server_restore::{
     forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
 };
 use crate::cli::server_session_admin::{
-    handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
+    delete_managed_session, handle_archive_session, handle_list_archived_sessions, handle_rename_session,
+    handle_unarchive_session,
 };
 use crate::cli::server_session_flag_commands::dispatch_local_session_flag_admin;
 use crate::cli::server_worker::{
@@ -502,15 +503,23 @@ async fn handle_delete_session(context: &CommandContext<'_>) -> Result<(), JsStr
         return Ok(());
     }
     let db_path = control_db_path().map_err(|error| error.message().clone())?;
-    match delete_session_tree(path, Some(&db_path)).await {
-        SessionDeleteResult::Success { .. } => {
+    let deleted = if session.contains_key("projectId") {
+        delete_managed_session(&db_path, &session).await
+    } else {
+        match delete_session_tree(path, Some(&db_path)).await {
+            SessionDeleteResult::Success { .. } => Ok(()),
+            SessionDeleteResult::Failure { error, .. } => Err(error),
+        }
+    };
+    match deleted {
+        Ok(()) => {
             context.publish_updates();
             let session_id = session.get("sessionId").cloned().expect("summary has session ID");
             let mut data = JsObject::new();
             data.insert("sessionId".into(), session_id);
             context.respond(JsValue::Object(data));
         }
-        SessionDeleteResult::Failure { error, .. } => context.fail("delete_failed", error),
+        Err(error) => context.fail("delete_failed", error),
     }
     Ok(())
 }

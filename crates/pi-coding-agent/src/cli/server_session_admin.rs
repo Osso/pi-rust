@@ -6,7 +6,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 
 use crate::cli::server_command::{CommandContext, SharedWorker};
-use crate::cli::server_restore::{is_archived, saved_sessions, set_project_archived};
+use crate::cli::server_restore::{is_archived, remove_project_record, saved_sessions, set_project_archived};
 use crate::cli::server_worker::{
     control_db_path, list_visible_session_ids_among, project_location, rpc_command, session_summaries,
 };
@@ -14,7 +14,8 @@ use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
     ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, clear_session_stop_reason,
-    list_resume_session_metadata, list_session_health, retain_control_db_connection, write_session_name,
+    list_resume_session_metadata, list_session_health, remove_deleted_sessions_control_data,
+    retain_control_db_connection, write_session_name,
 };
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
@@ -328,6 +329,21 @@ async fn restore_managed(db: &JsString, target: &ManagedSessionTarget) -> Result
     run_managed_helper(target, "restore", None).await?;
     clear_managed_markers(db, target)?;
     set_project_archived(&target.id, &target.path, false)
+}
+
+/// Deletes a managed session's files inside its project, then its host control data and record.
+/// The saved path exists only in the project sandbox, so the host cannot delete it directly.
+pub(crate) async fn delete_managed_session(db: &JsString, session: &JsObject) -> Result<(), JsString> {
+    let target = managed_target_for_session(session).ok_or("Session is not a valid managed session")?;
+    run_managed_helper(&target, "delete", None).await?;
+    crate::core::session_grants::revoke_session_root_before_removal(db, &target.path);
+    clear_managed_markers(db, &target)
+        .and_then(|()| {
+            remove_deleted_sessions_control_data(db, std::slice::from_ref(&target.path))
+                .map_err(|error| error.message().clone())
+        })
+        .and_then(|()| remove_project_record(&target.id, &target.path))
+        .map_err(|error| js_format!("Session files deleted, but the server record remains: {}", error))
 }
 
 /// Archives an ended session and removes it from the active session inventory.

@@ -58,6 +58,11 @@ if '--project-archive' in sys.argv:
         assert sys.argv[8:10] == ['pilot','/home/osso/file-manager/.pi/pilot.jsonl'], sys.argv
         (root / 'private-name').write_text(sys.argv[10])
         sys.exit(0)
+    if operation == 'delete' and not (root / 'fail-launch').exists():
+        # The sandbox maps /home/osso/file-manager to the project directory on the host.
+        path = pathlib.Path(sys.argv[9])
+        (root / 'file-manager' / path.relative_to('/home/osso/file-manager')).unlink(missing_ok=True)
+        sys.exit(0)
     if operation not in ('archive', 'restore') or pathlib.Path(__file__).with_name('fail-launch').exists():
         print('pi-project-launch: cwd missing', file=sys.stderr)
         sys.exit(65)
@@ -2131,6 +2136,45 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
         ])
     });
     assert_eq!(project_archive_calls(&fixture), expected);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_delete_removes_the_host_file_and_the_saved_record() {
+    let fixture = RealDaemonFixture::new();
+    let id = "pilot";
+    let saved = json!([
+        {"sessionId":id,"cwd":ROOT,"projectFile":format!("{ROOT}/.pi/pilot.jsonl"),"stopped":true},
+        {"sessionId":"kept","cwd":ROOT,"projectFile":format!("{ROOT}/.pi/kept.jsonl"),"stopped":true}
+    ]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), saved.to_string()).unwrap();
+    std::fs::create_dir_all(fixture.path("file-manager/.pi")).unwrap();
+    let host_file = fixture.path("file-manager/.pi/pilot.jsonl");
+    std::fs::write(&host_file, "{\"type\":\"session\",\"id\":\"pilot\"}\n").unwrap();
+    let (mut server, mut client) = start(&fixture).await;
+    let delete = json!({"id":"delete","type":"delete_session","sessionId":id});
+
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    let failed = daemon_request(&mut client, delete.clone()).await;
+    assert_eq!(failed["error"]["code"], "delete_failed", "{failed}");
+    assert!(
+        failed["error"]["message"].as_str().unwrap().contains("cwd missing"),
+        "{failed}"
+    );
+    assert!(host_file.exists());
+    assert!(listed(&mut client).await.iter().any(|row| row["sessionId"] == id));
+
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    let deleted = daemon_request(&mut client, delete).await;
+    assert_eq!(deleted["success"], true, "{deleted}");
+    assert!(!host_file.exists());
+    let rows = listed(&mut client).await;
+    let ids: Vec<_> = rows.iter().map(|row| row["sessionId"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["kept"]);
+    let records: Value =
+        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
+    assert_eq!(records.as_array().unwrap().len(), 1, "{records}");
+    assert_eq!(records[0]["sessionId"], "kept");
     fixture.stop(&mut server).await;
 }
 

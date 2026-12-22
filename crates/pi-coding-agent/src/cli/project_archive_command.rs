@@ -1,9 +1,9 @@
-//! Private one-shot archive, restore, and rename for ended managed-project sessions.
+//! Private one-shot archive, restore, rename, and delete for ended managed-project sessions.
 
 use std::fs;
 use std::path::Path;
 
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::exists_sync;
 
 use crate::config::get_user_state_root;
@@ -14,15 +14,18 @@ use crate::core::session_archive_storage::{
 use crate::core::session_control_db::{
     SessionMetadata, get_control_db_path, read_session_identity, read_session_metadata, write_session_name,
 };
+use crate::core::session_delete::{SessionDeleteResult, delete_session_tree};
+use crate::core::session_manager::read_session_header;
 use crate::utils::paths::node_resolve;
 
 const FLAG: &str = "--project-archive";
-const USAGE: &str = "usage: pi --project-archive archive|restore <session-id> <absolute-original-jsonl-path>\n       pi --project-archive rename <session-id> <absolute-original-jsonl-path> <name>";
+const USAGE: &str = "usage: pi --project-archive archive|restore|delete <session-id> <absolute-original-jsonl-path>\n       pi --project-archive rename <session-id> <absolute-original-jsonl-path> <name>";
 
 enum Operation {
     Archive,
     Restore,
     Rename(JsString),
+    Delete,
 }
 
 impl Operation {
@@ -31,6 +34,7 @@ impl Operation {
             Self::Archive => "archive",
             Self::Restore => "restore",
             Self::Rename(_) => "rename",
+            Self::Delete => "delete",
         }
     }
 }
@@ -75,6 +79,7 @@ fn parse_command(args: &[String]) -> Result<ProjectArchiveCommand, String> {
     let operation = match (operation.as_str(), extra) {
         ("archive", []) => Operation::Archive,
         ("restore", []) => Operation::Restore,
+        ("delete", []) => Operation::Delete,
         ("rename", [name]) => Operation::Rename(JsString::from(name)),
         _ => return Err(USAGE.to_owned()),
     };
@@ -100,12 +105,50 @@ struct SelectedMetadata {
 
 fn change_persisted_session(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
     let persisted = read_persisted_metadata(db, command)?;
+    let is_unlisted = persisted.active.is_none() && persisted.archived.is_none();
+    if is_unlisted && matches!(command.operation, Operation::Delete) {
+        return delete_unlisted_session(db, command);
+    }
     let selected = select_metadata(command, persisted)?;
     validate_session(db, command, &selected.metadata)?;
     if selected.completed {
         return Ok(());
     }
     apply_operation(db, command)
+}
+
+/// Deletes a session that has no metadata. An already deleted session succeeds, so that the server
+/// can repeat the operation after it failed to remove its own record.
+fn delete_unlisted_session(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
+    validate_transcript_id(command)?;
+    validate_inactive(db, command)?;
+    delete_session_files(db, &command.original_path)
+}
+
+/// Deletes the transcript, its sub-agent sessions and their metadata.
+fn delete_session_files(db: &JsString, original_path: &JsString) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    match runtime.block_on(delete_session_tree(original_path, Some(db))) {
+        SessionDeleteResult::Success { .. } => Ok(()),
+        SessionDeleteResult::Failure { error, .. } => Err(encode_node_utf8(&error)),
+    }
+}
+
+/// A transcript without metadata must name the requested session in its own header.
+fn validate_transcript_id(command: &ProjectArchiveCommand) -> Result<(), String> {
+    if !exists_sync(&command.original_path) {
+        return Ok(());
+    }
+    let header = read_session_header(&command.original_path);
+    let id = header.as_ref().and_then(|header| header.fields.get("id"));
+    if id.and_then(JsValue::as_string) == Some(&command.session_id) {
+        Ok(())
+    } else {
+        Err(exact_metadata_error())
+    }
 }
 
 fn read_persisted_metadata(db: &JsString, command: &ProjectArchiveCommand) -> Result<PersistedMetadata, String> {
@@ -129,7 +172,7 @@ fn read_persisted_metadata(db: &JsString, command: &ProjectArchiveCommand) -> Re
 fn select_metadata(command: &ProjectArchiveCommand, persisted: PersistedMetadata) -> Result<SelectedMetadata, String> {
     let archived_path = command.archived_path();
     match (&command.operation, persisted.active, persisted.archived) {
-        (Operation::Archive | Operation::Rename(_), Some(metadata), None)
+        (Operation::Archive | Operation::Rename(_) | Operation::Delete, Some(metadata), None)
         | (Operation::Restore, None, Some(metadata)) => Ok(SelectedMetadata {
             metadata,
             completed: false,
@@ -138,6 +181,9 @@ fn select_metadata(command: &ProjectArchiveCommand, persisted: PersistedMetadata
         (Operation::Restore, Some(metadata), None) => select_restore_retry(command, &archived_path, metadata),
         (Operation::Rename(_), None, Some(_)) => {
             Err("archived sessions cannot be renamed by --project-archive".to_owned())
+        }
+        (Operation::Delete, None, Some(_)) => {
+            Err("archived sessions cannot be deleted by --project-archive".to_owned())
         }
         (_, None, None) => Err(exact_metadata_error()),
         (_, Some(_), Some(_)) => Err(ambiguous_metadata_error()),
@@ -176,6 +222,7 @@ fn apply_operation(db: &JsString, command: &ProjectArchiveCommand) -> Result<(),
     match &command.operation {
         Operation::Archive => archive_persisted_session(db, &command.original_path),
         Operation::Restore => restore_archived_session(db, &command.archived_path()),
+        Operation::Delete => return delete_session_files(db, &command.original_path),
         Operation::Rename(name) => return rename_persisted_session(db, &command.original_path, name),
     }
     .map_err(|error| encode_node_utf8(error.message()))?;
@@ -220,7 +267,8 @@ fn exact_metadata_error() -> String {
 }
 
 fn validate_session(db: &JsString, command: &ProjectArchiveCommand, metadata: &SessionMetadata) -> Result<(), String> {
-    if metadata.message_count <= 0 {
+    let needs_messages = !matches!(command.operation, Operation::Delete);
+    if needs_messages && metadata.message_count <= 0 {
         return Err("session is not resumable: its persisted message count is zero".to_owned());
     }
     if is_resident_session_identity(&metadata.id, &command.original_path) {
@@ -232,6 +280,10 @@ fn validate_session(db: &JsString, command: &ProjectArchiveCommand, metadata: &S
     {
         return Err("session is not an eligible main session; sub-agent and tool sessions are excluded".to_owned());
     }
+    validate_inactive(db, command)
+}
+
+fn validate_inactive(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
     let live = read_live_session_paths(db).map_err(|error| encode_node_utf8(&error.message))?;
     let archived_path = command.archived_path();
     for path in [&command.original_path, &archived_path] {

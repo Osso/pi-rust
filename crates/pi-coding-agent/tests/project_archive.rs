@@ -4,7 +4,8 @@ use std::process::{Command, Output, Stdio};
 
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, read_session_metadata,
-    read_session_name_state, register_runtime_mailbox_listener, register_server_session, write_session_metadata,
+    read_session_name_state, register_runtime_mailbox_listener, register_server_session, remove_session_metadata,
+    write_session_metadata,
 };
 use pi_js_compat::js_json::JsString;
 use tempfile::TempDir;
@@ -40,28 +41,12 @@ impl Fixture {
         );
         fs::write(&transcript, &content).unwrap();
         let db = get_control_db_path(JsString::from(state.to_str().unwrap()));
-        write_session_metadata(
-            &db,
-            &WritableSessionMetadata {
-                session_path: path_string(&transcript).into(),
-                id: id.into(),
-                cwd: path_string(&root).into(),
-                name: None,
-                parent_session_path: None,
-                archived_at: None,
-                is_archived: Some(false),
-                is_subagent,
-                subagent_name: None,
-                model_provider: None,
-                model_id: None,
-                thinking_level: None,
-                created_at: "2026-01-01T00:00:00.000Z".into(),
-                modified_at: "2026-01-01T00:00:00.000Z".into(),
-                message_count,
-                first_message: "private fixture".into(),
-            },
-        )
-        .unwrap();
+        let metadata = WritableSessionMetadata {
+            is_subagent,
+            message_count,
+            ..main_session_metadata(&transcript, id, &root)
+        };
+        write_session_metadata(&db, &metadata).unwrap();
         Self {
             _temp: temp,
             root,
@@ -111,6 +96,16 @@ impl Fixture {
             .unwrap()
     }
 
+    fn add_sub_agent(&self, id: &str) -> PathBuf {
+        let path = self.root.join("transcripts").join(format!("{id}.jsonl"));
+        fs::write(&path, format!("{{\"type\":\"session\",\"id\":\"{id}\"}}\n")).unwrap();
+        let mut metadata = main_session_metadata(&path, id, &self.root);
+        metadata.parent_session_path = Some(path_string(&self.transcript).into());
+        metadata.is_subagent = Some(true);
+        write_session_metadata(&self.db, &metadata).unwrap();
+        path
+    }
+
     fn register_live_listener(&self) {
         register_runtime_mailbox_listener(
             &self.db,
@@ -154,6 +149,27 @@ impl Fixture {
     }
 }
 
+fn main_session_metadata(transcript: &Path, id: &str, cwd: &Path) -> WritableSessionMetadata {
+    WritableSessionMetadata {
+        session_path: path_string(transcript).into(),
+        id: id.into(),
+        cwd: path_string(cwd).into(),
+        name: None,
+        parent_session_path: None,
+        archived_at: None,
+        is_archived: Some(false),
+        is_subagent: Some(false),
+        subagent_name: None,
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: "2026-01-01T00:00:00.000Z".into(),
+        modified_at: "2026-01-01T00:00:00.000Z".into(),
+        message_count: 1,
+        first_message: "private fixture".into(),
+    }
+}
+
 fn path_string(path: &Path) -> String {
     path.to_str().unwrap().to_owned()
 }
@@ -187,13 +203,13 @@ fn malformed_invocation_is_a_one_shot_cli_error() {
     let fixture = Fixture::new("usage");
     let cases: &[&[&str]] = &[
         &["--project-archive"],
-        &["--project-archive", "delete", "usage", "/tmp/usage.jsonl"],
+        &["--project-archive", "destroy", "usage", "/tmp/usage.jsonl"],
         &["--project-archive", "archive", "usage"],
         &["--project-archive", "archive", "usage", "/tmp/usage.jsonl", "extra"],
     ];
     for args in cases {
         let output = fixture.command().args(*args).output().unwrap();
-        assert!(rejection(&output).contains("usage: pi --project-archive archive|restore"));
+        assert!(rejection(&output).contains("usage: pi --project-archive archive|restore|delete"));
     }
     let archived = fixture.archived();
     for path in [Path::new("relative.jsonl"), archived.as_path()] {
@@ -232,6 +248,43 @@ fn archive_restore_round_trip_and_lost_reply_retries_are_idempotent() {
     assert_eq!(fs::read_to_string(&fixture.transcript).unwrap(), fixture.content);
     assert!(!fixture.archived().exists());
     fixture.assert_no_startup();
+}
+
+#[test]
+fn delete_removes_the_session_its_sub_agents_and_their_metadata() {
+    let fixture = Fixture::new("delete");
+    let child = fixture.add_sub_agent("delete-child");
+    let output = fixture.run_as("delete", "some-other-id", &fixture.transcript);
+    assert!(rejection(&output).contains("exact session ID and path"));
+    assert!(fixture.transcript.exists());
+
+    assert_success(&fixture.run("delete"));
+    for path in [&fixture.transcript, &child] {
+        assert!(!path.exists(), "{}", path.display());
+        assert!(fixture.metadata(path).is_none(), "{}", path.display());
+    }
+    // The server repeats the operation when it could not remove its own record.
+    assert_success(&fixture.run("delete"));
+    fixture.assert_no_startup();
+}
+
+#[test]
+fn delete_accepts_a_transcript_without_metadata_only_for_the_same_session_id() {
+    let fixture = Fixture::new("unlisted");
+    remove_session_metadata(&fixture.db, JsString::from(path_string(&fixture.transcript))).unwrap();
+    let output = fixture.run_as("delete", "some-other-id", &fixture.transcript);
+    assert!(rejection(&output).contains("exact session ID and path"));
+    assert!(fixture.transcript.exists());
+    assert_success(&fixture.run("delete"));
+    assert!(!fixture.transcript.exists());
+}
+
+#[test]
+fn delete_keeps_a_session_that_is_still_active() {
+    let fixture = Fixture::new("delete-live");
+    fixture.register_live_listener();
+    assert!(rejection(&fixture.run("delete")).contains("still active"));
+    assert!(fixture.transcript.exists());
 }
 
 #[test]

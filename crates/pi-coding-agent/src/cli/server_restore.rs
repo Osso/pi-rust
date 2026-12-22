@@ -73,6 +73,17 @@ pub(crate) fn set_project_archived(id: &JsString, file: &JsString, archived: boo
     write_owned_sessions(&path, records)
 }
 
+pub(crate) fn remove_project_record(id: &JsString, file: &JsString) -> Result<(), JsString> {
+    let path = owned_sessions_path()?;
+    let _write = OWNED_SESSIONS_WRITE
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut records = read_records(&path)?;
+    records
+        .retain(|row| !(is_session_id(row, id) && row.get("projectFile").and_then(JsValue::as_string) == Some(file)));
+    write_owned_sessions(&path, records)
+}
+
 fn set_project_name(record: &mut JsObject, name: Option<&JsString>) {
     if let Some(name) = name {
         record.insert("name".into(), JsValue::String(name.clone()));
