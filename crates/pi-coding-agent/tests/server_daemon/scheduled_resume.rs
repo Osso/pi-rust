@@ -211,3 +211,101 @@ async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     drop(client);
     fixture.stop(&mut server).await;
 }
+
+/// Opens the waiting session as a client does to read it.
+async fn open_waiting_session(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+) -> serde_json::Value {
+    let id = &session["sessionId"];
+    let resume = json!({"id":"open","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+    let opened = daemon_data(daemon_request(client, resume).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":id,"mode":"control"});
+    daemon_data(daemon_request(client, attach).await);
+    opened
+}
+
+#[tokio::test]
+async fn opening_a_waiting_session_keeps_its_schedule_goal_pause_and_worker() {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 1_000).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    let at = jiff::Timestamp::now() + Duration::from_secs(8);
+    schedule(
+        &fixture,
+        &mut client,
+        &session,
+        &provider,
+        at,
+        Some("Verify the transfer"),
+    )
+    .await;
+    let due = |summary: serde_json::Value| {
+        let text = summary["scheduledResumeAt"].as_str().expect("due time").to_owned();
+        text.parse::<jiff::Timestamp>().unwrap().as_millisecond()
+    };
+    assert_eq!(
+        due(session_summary(&mut client, &id).await.unwrap()),
+        at.as_millisecond()
+    );
+
+    open_waiting_session(&fixture, &mut client, &session).await;
+    // Longer than the idle timeout: neither the goal nor an unload may start below the reader.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), provider.request())
+            .await
+            .is_err()
+    );
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap().len(), 1);
+    let summary = session_summary(&mut client, &id).await.unwrap();
+    assert_ne!(summary["status"], "ended", "{summary}");
+    assert_eq!(due(summary), at.as_millisecond());
+
+    let (stream, context) = provider.request().await;
+    assert!(jiff::Timestamp::now() >= at);
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
+    let summary = session_summary(&mut client, &id).await.unwrap();
+    assert!(summary.get("scheduledResumeAt").is_none(), "{summary}");
+    reply_with_tool(
+        stream,
+        "end-check",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Verified."),
+    )
+    .await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn a_prompt_in_an_opened_waiting_session_cancels_its_schedule() {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let at = jiff::Timestamp::now() + Duration::from_secs(60);
+    schedule(&fixture, &mut client, &session, &provider, at, None).await;
+    let opened = open_waiting_session(&fixture, &mut client, &session).await;
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap().len(), 1);
+
+    worker_rpc(&mut client, &opened, json!({"type":"prompt","message":"Check now"})).await;
+    let (stream, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, "Check now"), 1);
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    reply_with_tool(
+        stream,
+        "finish",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Checked."),
+    )
+    .await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}

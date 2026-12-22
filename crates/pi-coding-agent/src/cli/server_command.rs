@@ -353,6 +353,8 @@ pub struct Worker {
     pub request_queue: Option<WorkerRequestQueue>,
     pub project_model: Option<JsString>,
     pub project_goal_active: bool,
+    /// This worker asked for its own release until a scheduled time.
+    pub waits_for_schedule: bool,
     pub project_agents: IndexMap<JsString, JsValue>,
     /// Originating process, when the tool caller reports its identity.
     pub tool_owner: Option<ToolOwner>,

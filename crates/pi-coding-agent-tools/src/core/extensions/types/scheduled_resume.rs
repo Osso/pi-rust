@@ -29,6 +29,13 @@ pub fn worker_resume_scheduled(session_id: &JsString) -> bool {
         .is_some_and(|pipe| pipe.scheduled_resume.paused_session().as_ref() == Some(session_id))
 }
 
+/// The daemon says at the start of a worker that a schedule from an earlier worker still waits.
+pub fn restore_worker_resume_schedule(session_id: JsString) {
+    if let Some(pipe) = WORKER_PIPE.get() {
+        *pipe.scheduled_resume.paused_session() = Some(session_id);
+    }
+}
+
 pub async fn cancel_worker_resume_schedule(session_id: &JsString) -> Result<(), CallbackError> {
     let Some(pipe) = WORKER_PIPE.get() else {
         return Ok(());

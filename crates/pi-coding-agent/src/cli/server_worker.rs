@@ -1,6 +1,6 @@
 //! Worker processes, RPC framing, and session summaries for `server-worker.ts`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -182,6 +182,7 @@ fn summarize_entries(
         .collect::<Vec<_>>();
     let agents = read_active_session_agents(control_db_path, &live_paths)?;
     let idle_unloaded = list_idle_unloaded_session_paths(control_db_path.clone())?;
+    let schedules = scheduled_resume_times(control_db_path)?;
     let mut flags = Vec::new();
     for flag in SessionCapability::ALL {
         let paths = list_session_capability(control_db_path.clone(), flag)?
@@ -213,7 +214,22 @@ fn summarize_entries(
             {
                 summary.insert("unloaded".into(), JsValue::Bool(true));
             }
+            if let Some(at) = schedules.get(&entry.session_path) {
+                summary.insert("scheduledResumeAt".into(), JsValue::String(at.clone()));
+            }
             summary
+        })
+        .collect())
+}
+
+/// The RFC3339 due time of each waiting `schedule_resume`, by session path.
+fn scheduled_resume_times(control_db_path: &JsString) -> Result<HashMap<JsString, JsString>, ControlDbError> {
+    let schedules = crate::core::session_control_db::list_scheduled_resumes(control_db_path)?;
+    Ok(schedules
+        .into_iter()
+        .map(|row| {
+            let at = format_iso_millis(row.due_ms);
+            (row.session_path, at.into())
         })
         .collect())
 }

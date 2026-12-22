@@ -231,6 +231,7 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
         flags.push((flag.field(), rows));
     }
     let idle_unloaded = list_idle_unloaded_session_paths(control_db_path()?)?;
+    let schedules = super::scheduled_resume_times(&control_db_path()?)?;
     for summary in summaries {
         let (Some(path), Some(id)) = (
             summary.get("sessionPath").and_then(JsValue::as_string).cloned(),
@@ -245,6 +246,9 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
         }
         if !summary.contains_key("runtimeInstanceId") && idle_unloaded.contains(&path) {
             summary.insert("unloaded".into(), JsValue::Bool(true));
+        }
+        if let Some(at) = schedules.get(&path) {
+            summary.insert("scheduledResumeAt".into(), JsValue::String(at.clone()));
         }
     }
     Ok(())

@@ -342,6 +342,9 @@ async fn dispatch_worker_or_session_command(
         }
         "bind_worker_pipe" => {
             super::worker::bind_daemon_pipe(state, command["computerUse"].as_bool() == Some(true))?;
+            if command["scheduledResume"].as_bool() == Some(true) {
+                crate::core::extensions::types::restore_worker_resume_schedule(session.session_id());
+            }
             session.refresh_daemon_worker_tools()?;
             command_response(command, true, None).map(Some)
         }

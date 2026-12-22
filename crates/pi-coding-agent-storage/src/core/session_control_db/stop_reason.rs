@@ -54,21 +54,16 @@ pub fn clear_session_stop_reason(
     })
 }
 
-/// Starting a worker consumes an idle-unload marker and its schedule, if present.
+/// Starting a worker consumes its idle-unload marker. A schedule stays: opening a session is no message.
 pub fn clear_idle_unload_on_start(db: &JsString, path: &JsString, id: &JsString) -> Result<(), ControlDbError> {
     let path = encode_node_utf8(path);
     let id = encode_node_utf8(id);
     with_control_db(db, |db| {
-        with_immediate_transaction(db, |db| {
-            let cleared = db.execute(
-                "DELETE FROM session_stop_reasons WHERE reason = ? AND (session_path = ? OR session_id = ?)",
-                params![SESSION_STOP_REASON_IDLE_UNLOAD, path, id],
-            )?;
-            if cleared > 0 {
-                cancel_scheduled_resume_rows(db, Some(&path), Some(&id))?;
-            }
-            Ok(())
-        })
+        db.execute(
+            "DELETE FROM session_stop_reasons WHERE reason = ? AND (session_path = ? OR session_id = ?)",
+            params![SESSION_STOP_REASON_IDLE_UNLOAD, path, id],
+        )?;
+        Ok(())
     })
 }
 

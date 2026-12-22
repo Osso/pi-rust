@@ -12,7 +12,7 @@ use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_session_stop_reason,
+    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_idle_unload_on_start,
     has_pending_supervisor_requests, list_idle_unloaded_session_ids, list_pending_runtime_mailbox_session_ids,
     list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
     write_session_stop_reason,
@@ -234,7 +234,9 @@ fn unload_idle_sessions(
             continue;
         };
         seen.insert(id.clone());
-        let (mode, delay) = unload_policy(schedules.get(&id) == Some(&path), keep_open.contains(&path), timeout);
+        let asked_for_release = worker.lock().expect("worker state lock").waits_for_schedule;
+        let scheduled = (schedules.get(&id) == Some(&path)).then_some(asked_for_release);
+        let (mode, delay) = unload_policy(scheduled, keep_open.contains(&path), timeout);
         let reason = match idle_candidate(&worker, mode, active_agents.contains_key(&path), &db, &path) {
             Ok(None) => None,
             Ok(Some(reason)) => Some(reason.to_owned()),
@@ -280,11 +282,13 @@ async fn unload_worker(
     (id, result)
 }
 
-fn unload_policy(scheduled: bool, keep_open: bool, timeout: Duration) -> (Unload, Duration) {
-    if scheduled {
-        (Unload::Scheduled, Duration::ZERO)
-    } else {
-        (Unload::Automatic { keep_open }, timeout)
+/// `scheduled` is absent without a pending schedule; it is `false` when a client opened the waiting
+/// session again, which must not end below that client.
+fn unload_policy(scheduled: Option<bool>, keep_open: bool, timeout: Duration) -> (Unload, Duration) {
+    match scheduled {
+        Some(true) => (Unload::Scheduled { opened: false }, Duration::ZERO),
+        Some(false) => (Unload::Scheduled { opened: true }, timeout),
+        None => (Unload::Automatic { keep_open }, timeout),
     }
 }
 
@@ -327,7 +331,7 @@ fn idle_timeout_reached(
 enum Unload {
     Automatic { keep_open: bool },
     Manual,
-    Scheduled,
+    Scheduled { opened: bool },
 }
 
 fn idle_candidate(
@@ -360,7 +364,7 @@ fn idle_candidate(
     if metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
         return Ok(Some("archived"));
     }
-    if !matches!(mode, Unload::Scheduled) && active_goal(metadata.goal_json.as_ref()) {
+    if !matches!(mode, Unload::Scheduled { .. }) && active_goal(metadata.goal_json.as_ref()) {
         return Ok(Some("active_goal"));
     }
     if active_agents {
@@ -376,7 +380,7 @@ fn worker_blocker(worker: &crate::cli::server_command::Worker, mode: Unload) -> 
     if worker.turn.busy {
         return Some("turn_busy");
     }
-    if matches!(mode, Unload::Automatic { .. }) && !worker.clients.is_empty() {
+    if matches!(mode, Unload::Automatic { .. } | Unload::Scheduled { opened: true }) && !worker.clients.is_empty() {
         return Some("client_attached");
     }
     if !worker.pending.is_empty() {
@@ -385,7 +389,7 @@ fn worker_blocker(worker: &crate::cli::server_command::Worker, mode: Unload) -> 
     if !worker.direct_questions.is_empty() || !worker.pending_dialogs.is_empty() {
         return Some("dialog_open");
     }
-    if worker.project_worker && worker.project_goal_active && !matches!(mode, Unload::Scheduled) {
+    if worker.project_worker && worker.project_goal_active && !matches!(mode, Unload::Scheduled { .. }) {
         return Some("active_goal");
     }
     if worker.project_worker && !worker.project_agents.is_empty() {
@@ -459,7 +463,7 @@ async fn stop_if_idle(
     write_session_stop_reason(db, path, id, SESSION_STOP_REASON_IDLE_UNLOAD)
         .map_err(|error| format!("recording idle unload: {error}"))?;
     if let Err(error) = crate::cli::server_worker::end_worker(worker, state).await {
-        if let Err(clear) = clear_session_stop_reason(db, Some(path.clone()), id) {
+        if let Err(clear) = clear_idle_unload_on_start(db, path, id) {
             return Err(format!(
                 "unload: {}; clearing reason: {clear}",
                 encode_node_utf8(&error)
@@ -493,7 +497,7 @@ fn still_idle(
                 .map_err(|error| format!("keep-open lookup: {error}"))?;
             Unload::Automatic { keep_open }
         }
-        Unload::Scheduled => {
+        Unload::Scheduled { .. } => {
             if scheduled_wake(db, id, path)?.is_none() {
                 return Err("schedule cancelled".into());
             }
@@ -575,6 +579,10 @@ async fn load_for_wake(state: &ServerState, id: &JsString, reason: Wake) -> Resu
         return Err("Session is no longer unloaded".into());
     }
     require_resumable(id)?;
+    if matches!(reason, Wake::Mail) {
+        let db = control_db_path().map_err(|error| error.message().clone())?;
+        crate::core::session_control_db::cancel_scheduled_resume(&db, id).map_err(|error| error.message().clone())?;
+    }
     crate::cli::server_command_handlers::reopen_owned_session(state, id, None).await?;
     (state.publish_updates)();
     find_worker(state, id).ok_or_else(|| JsString::from("Session did not start after wake"))

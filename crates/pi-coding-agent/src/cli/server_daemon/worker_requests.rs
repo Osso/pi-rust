@@ -214,7 +214,9 @@ fn schedule_request(
         .session_path
         .clone()
         .ok_or_else(|| io::Error::other("Missing session path"))?;
-    super::scheduled_resume::request(sender.session_id, path, method, payload)
+    let reply = super::scheduled_resume::request(sender.session_id, path, method, payload)?;
+    source.lock().expect("worker lock").waits_for_schedule = method == "schedule_resume";
+    Ok(reply)
 }
 
 async fn dispatch_project(

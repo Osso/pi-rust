@@ -148,7 +148,7 @@ fn scheduled_resume_survives_mailbox_write_failure() {
 }
 
 #[test]
-fn scheduled_resume_startup_cancels_only_after_idle_unload() {
+fn starting_the_worker_keeps_the_schedule() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);
     let row = resume();
@@ -165,7 +165,7 @@ fn scheduled_resume_startup_cancels_only_after_idle_unload() {
     );
     clear_idle_unload_on_start(&db, &row.session_path, &row.session_id).unwrap();
     assert!(list_idle_unloaded_session_ids(&db).unwrap().is_empty());
-    assert!(list_scheduled_resumes(&db).unwrap().is_empty());
+    assert_eq!(list_scheduled_resumes(&db).unwrap(), [row]);
 }
 
 #[test]

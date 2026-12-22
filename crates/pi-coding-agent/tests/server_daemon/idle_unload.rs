@@ -295,7 +295,7 @@ async fn scheduled_release_compacts_only_when_the_cache_expires_before_the_wake(
         let id = "scheduled-warm-session";
         let path = seed_warm_session(&fixture, &provider, id, seed).await;
         let (requests, provider_task) = spawn_warm_provider(provider, false).await;
-        let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
+        let (mut server, mut client) = start_fixture_with_idle(&fixture, 1_000).await;
         let session = resume_saved(&fixture, &mut client, id).await;
         let due_ms = pi_ai::request::now_millis() + wake_delay_ms;
         let schedule = pi_coding_agent::core::session_control_db::ScheduledResume {

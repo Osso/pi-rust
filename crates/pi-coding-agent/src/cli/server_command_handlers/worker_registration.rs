@@ -182,6 +182,16 @@ fn bind_request_queue(state: &ServerState, worker: &SharedWorker) {
     }
 }
 
+fn has_scheduled_resume(session_id: Option<&JsString>) -> Result<bool, JsString> {
+    let Some(session_id) = session_id else {
+        return Ok(false);
+    };
+    let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+    let schedules =
+        crate::core::session_control_db::list_scheduled_resumes(&db).map_err(|error| error.message().clone())?;
+    Ok(schedules.iter().any(|row| &row.session_id == session_id))
+}
+
 pub(super) async fn verify_worker_start(
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
@@ -190,6 +200,10 @@ pub(super) async fn verify_worker_start(
     if let Some(computer_use) = computer_use {
         let mut bind = rpc_command_frame("bind_worker_pipe");
         bind.insert("computerUse".into(), JsValue::Bool(computer_use));
+        bind.insert(
+            "scheduledResume".into(),
+            JsValue::Bool(has_scheduled_resume(resume_session_id)?),
+        );
         let bound = rpc_command_until_exit(worker, bind).await?;
         if bound["success"].as_bool() != Some(true) {
             return Err(worker_startup_error(&bound));
