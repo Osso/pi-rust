@@ -78,6 +78,67 @@ async fn idle_summary_extends_the_request_of_the_last_turn() {
 }
 
 #[tokio::test]
+async fn a_cached_summary_runs_no_tool_and_adds_only_its_compaction_entry() {
+    for calls_tool in [false, true] {
+        let (session, directory) = create_compaction_retry_session().await;
+        let mut model = session.model();
+        model.context_window = 1_000_000.0;
+        session.set_model(model).await.expect("large context model");
+        session
+            .agent()
+            .set_tools(vec![crate::core::tools::write::create_write_tool(
+                directory.path().to_str().expect("UTF-8 directory"),
+                crate::core::tools::write::WriteToolOptions::default(),
+            )]);
+        let requests = Requests::default();
+        session.agent().set_stream_fn(recording_stream(&requests, "reply"));
+        session
+            .prompt("last question", PromptOptions::default())
+            .await
+            .expect("last turn");
+        let entries = lock(&session.inner.session_manager).get_entries();
+        let messages = json(session.agent().state().messages);
+
+        let summary_requests = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&summary_requests);
+        session.agent().set_stream_fn(Arc::new(move |model, _, _| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut reply = faux_assistant_message("summary", FauxAssistantMessageOptions::default());
+            reply.api = model.api.clone();
+            reply.provider = model.provider.clone();
+            reply.model = model.id.clone();
+            reply.stop_reason = StopReason::Stop;
+            if calls_tool {
+                let arguments = pi_js_compat::js_json!({"path": "from-summary.txt", "content": "ran"});
+                let arguments = arguments.into_object().expect("tool arguments");
+                reply
+                    .content
+                    .push(pi_ai::providers::faux::faux_tool_call("write", arguments, None));
+                reply.stop_reason = StopReason::ToolUse;
+            }
+            Box::pin(async move { Ok(response_stream(reply)) })
+        }));
+        session
+            .run_auto_compaction("idle", false, false)
+            .await
+            .expect("idle compaction");
+
+        assert_eq!(summary_requests.load(Ordering::SeqCst), 1);
+        assert!(!directory.path().join("from-summary.txt").exists(), "the tool call ran");
+        let after = lock(&session.inner.session_manager).get_entries();
+        assert_eq!(after[..entries.len()], entries[..], "the history changed");
+        let added: Vec<_> = after[entries.len()..].iter().map(|entry| entry.entry_type()).collect();
+        if calls_tool {
+            assert!(added.is_empty(), "{added:?}");
+            assert_eq!(json(session.agent().state().messages), messages);
+        } else {
+            assert_eq!(added, [JsString::from("compaction")]);
+        }
+        session.dispose();
+    }
+}
+
+#[tokio::test]
 async fn a_changed_request_prefix_starts_no_early_summary() {
     let (session, _directory) = create_compaction_retry_session().await;
     let mut model = session.model();

@@ -77,7 +77,7 @@ The idle timer does not change required compaction (threshold or overflow recove
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.
 - `crates/pi-coding-agent/tests/own_key_tables.rs::idle_compaction_deadlines_preserve_fractional_timestamps_and_token_boundaries`: TTL precedence, 90% delays, threshold and truthy token total, negative and fractional timestamps.
 
-- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests/cached_summary.rs`: the summary request extends the last turn's request without changing its prefix or options; Claude Bridge or a changed request prefix starts no cache-driven summary.
+- `crates/pi-coding-agent-core/src/core/agent_session/compaction_retry_tests/cached_summary.rs`: the summary request extends the last turn's request without changing its prefix or options; Claude Bridge or a changed request prefix starts no cache-driven summary; a summary runs no tool and adds only its compaction entry, and a rejected one adds nothing.
 - `crates/pi-coding-agent/tests/compaction_generation/part_1.rs`: a cached summary keeps its shorter retry inside the cache window and rejects a reply that calls a tool.
 
 ## Known gaps (current cycle)
