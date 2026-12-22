@@ -29,7 +29,7 @@ impl Plan {
                 .iter()
                 .filter(|s| s.running && find_worker(state, &s.id).is_none())
             {
-                if let Err(e) = reopen_owned_session(state, &session.id, field(&session.summary, "cwd")?, None).await {
+                if let Err(e) = reopen_owned_session(state, &session.id, None).await {
                     problems.push(e);
                 }
             }

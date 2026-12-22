@@ -573,6 +573,43 @@ async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_s
     )));
 }
 
+/// A project directory can move while the saved server record and the session header keep its old path
+/// (Enpass on aso, 2026-12-22: "spawn systemd-run ENOENT", which stopped a deployment).
+#[tokio::test]
+async fn daemon_reopens_a_session_in_its_current_directory_and_names_a_missing_one() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let old = fixture.path("work/old-place");
+    let current = fixture.path("work/new-place");
+    let gone = fixture.path("work/gone");
+    std::fs::create_dir_all(&current).unwrap();
+    let transcript = fixture.seed_session_in("moved-session", &current);
+    let text = std::fs::read_to_string(&transcript).unwrap();
+    std::fs::write(
+        &transcript,
+        text.replace(current.to_str().unwrap(), old.to_str().unwrap()),
+    )
+    .unwrap();
+    fixture.seed_session_in("gone-session", &gone);
+    let records = json!([{"sessionId":"gone-session","cwd":gone},{"sessionId":"moved-session","cwd":old}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), records.to_string()).unwrap();
+
+    let (mut server, client) = fixture.start().await;
+    let restored = json!([{"sessionId":"moved-session","cwd":current}]);
+    wait_for_file(&fixture.path("agent/server-sessions.json"), |text| {
+        (serde_json::from_str::<serde_json::Value>(text).ok()? == restored).then_some(())
+    })
+    .await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+    let expected = format!(
+        "not reopening session gone-session: its directory does not exist: {}",
+        gone.display()
+    );
+    assert!(log.contains(&expected), "{log}");
+}
+
 /// A daemon stopped while it restores a session keeps the session's record: systemd also signals the
 /// restoring worker, and that failure must not make the next start forget the session (server.md; QA 2026-12-11).
 #[tokio::test]

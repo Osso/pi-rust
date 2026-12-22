@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};
+use pi_js_compat::js_json::{JsString, encode_node_utf8, parse_lossless};
 use tokio::sync::watch;
 
 use crate::cli::server_command::{ServerState, SharedWorker};
@@ -574,23 +574,24 @@ async fn load_for_wake(state: &ServerState, id: &JsString, reason: Wake) -> Resu
     if matches!(reason, Wake::Mail) && !idle_unloaded_main(state, id)? {
         return Err("Session is no longer unloaded".into());
     }
-    let cwd = resumable_cwd(id)?;
-    crate::cli::server_command_handlers::reopen_owned_session(state, id, &cwd, None).await?;
+    require_resumable(id)?;
+    crate::cli::server_command_handlers::reopen_owned_session(state, id, None).await?;
     (state.publish_updates)();
     find_worker(state, id).ok_or_else(|| JsString::from("Session did not start after wake"))
 }
 
-fn resumable_cwd(id: &JsString) -> Result<JsString, JsString> {
-    if let Some(record) = crate::cli::server_worker::saved_project(id).map_err(|error| error.message().clone())? {
-        return record
-            .get("cwd")
-            .and_then(JsValue::as_string)
-            .cloned()
-            .ok_or_else(|| JsString::from("Missing project directory"));
+fn require_resumable(id: &JsString) -> Result<(), JsString> {
+    if crate::cli::server_worker::saved_project(id)
+        .map_err(|error| error.message().clone())?
+        .is_some()
+    {
+        return Ok(());
     }
     let db = control_db_path().map_err(|error| error.message().clone())?;
-    let row = main_metadata(&db, id)?.ok_or_else(|| JsString::from("Session is not a resumable main session"))?;
-    Ok(row.cwd)
+    match main_metadata(&db, id)? {
+        Some(_) => Ok(()),
+        None => Err("Session is not a resumable main session".into()),
+    }
 }
 
 pub(super) fn main_metadata(

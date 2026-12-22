@@ -285,7 +285,7 @@ async fn restore_worker(
     reason: ServerRestart,
 ) -> Result<(), JsString> {
     let Some(file) = project_file else {
-        return reopen_owned_session(state, session_id, cwd, Some(reason)).await;
+        return reopen_owned_session(state, session_id, Some(reason)).await;
     };
     reopen_project_file(state, session_id, cwd, file, Some(reason)).await
 }
@@ -345,17 +345,25 @@ pub(super) async fn resume_project(
 pub(in crate::cli) async fn reopen_owned_session(
     state: &ServerState,
     session_id: &JsString,
-    cwd: &JsString,
     restart: Option<ServerRestart>,
 ) -> Result<(), JsString> {
     if let Some(record) = crate::cli::server_worker::saved_project(session_id).map_err(|e| e.message().clone())? {
         return resume_project(state, session_id, &record, restart).await;
     }
-    if super::session_start::project_relative(state, cwd).is_some() {
-        return Err("File Manager pilot sessions cannot resume".into());
-    }
     let saved =
         find_session_summary(state, session_id)?.ok_or_else(|| JsString::from("it is not in the session directory"))?;
+    // The server's own record keeps the directory of the last start, which can have moved since.
+    let cwd = saved
+        .get("cwd")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .ok_or_else(|| JsString::from("its directory is not recorded"))?;
+    if super::session_start::project_relative(state, &cwd).is_some() {
+        return Err("File Manager pilot sessions cannot resume".into());
+    }
+    if !crate::cli::server_move_folder::is_directory(&cwd) {
+        return Err(js_format!("its directory does not exist: {}", cwd));
+    }
     let resume_path = saved
         .get("sessionPath")
         .and_then(JsValue::as_string)
@@ -367,7 +375,7 @@ pub(in crate::cli) async fn reopen_owned_session(
     let executable = state.worker_executables.get(session_id);
     let worker = start_worker(
         &state.default_worker_executable,
-        cwd.clone(),
+        cwd,
         Some(WorkerResume {
             path: &resume_path,
             restart,
