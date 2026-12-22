@@ -1,6 +1,6 @@
 # Secret filter
 
-Secret values from the environment must not reach session files, tool logs or model requests through tool output.
+Secret values from the environment must not reach session files, tool logs or model requests through tool output or memory text.
 
 ## What it must do
 
@@ -9,6 +9,7 @@ Secret values from the environment must not reach session files, tool logs or mo
 - [x] Replace each value with `[secret:NAME]` cut or filled with `*` to the same number of bytes. Jobs write their logs directly and sessions keep byte offsets, so no byte may move.
 - [x] Also find the JSON-escaped and the nested-JSON spelling of a value.
 - [x] Mask the text, details, errors and live updates of every tool before the output limit cuts them. A cut through a value would leave a part that no longer matches.
+- [x] Mask the text that `claude-memory enrich` adds to a prompt before it is saved and sent. It can repeat a value from an old session.
 - [x] Mask streamed output when a value is split across chunks; hold back a possible start of a value until the next chunk.
 - [x] Mask the log of a finished background job before its size and SHA-256 are recorded.
 - [x] Delete the launch file of a Bash job, which holds the whole environment, before its command runs.
@@ -21,6 +22,7 @@ Secret values from the environment must not reach session files, tool logs or mo
 
 - `crates/pi-coding-agent-base/src/utils/secret_filter.rs`: unit tests for matching, filler, chunks and files.
 - `crates/pi-coding-agent/tests/tool_definition_wrapper.rs::masks_secret_values_before_the_output_is_cut_and_saved`
+- `crates/pi-coding-agent/tests/claude_memory_enrich_lifecycle.rs::memory_text_has_no_secret_values`
 - `crates/pi-coding-agent/tests/output_accumulator.rs::masks_a_secret_split_across_chunks_in_the_text_and_the_private_spill_file`
 - `crates/pi-coding-agent/tests/detached_bash_runner/part_1.rs::a_finished_job_log_has_no_secret_values`
 - `crates/pi-coding-agent/tests/sessions_command.rs`: `redact_secrets_*`

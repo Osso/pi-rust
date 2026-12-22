@@ -17,6 +17,7 @@ use crate::core::extensions::types::{
     ExtensionApi, ExtensionContext, HandlerError,
 };
 use crate::utils::child_process::node_spawn_error_message;
+use crate::utils::secret_filter::SecretFilter;
 use pi_js_compat::js_json;
 
 const DEFAULT_CLAUDE_MEMORY: &str = "/home/osso/.cargo/bin/claude-memory";
@@ -77,7 +78,9 @@ async fn enrich_before_agent_start(
     }
     match run_enrich(&command, &prompt, ctx.signal()?, shutdown).await {
         Ok(Some(additional_context)) => Ok(Some(BeforeAgentStartEventResult {
-            message: Some(enrichment_message(&additional_context)),
+            message: Some(enrichment_message(
+                &SecretFilter::from_environment().mask_text(&additional_context),
+            )),
             system_prompt: None,
         })),
         Ok(None) => Ok(None),

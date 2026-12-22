@@ -160,6 +160,35 @@ async fn pre_aborted_enrich_child() {
     assert!(result.is_none(), "an aborted enrichment injects nothing");
 }
 
+/// Memory text can repeat a secret from an old session; the message is saved and sent to the model.
+#[test]
+fn memory_text_has_no_secret_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("enrich.py");
+    let body = r"#!/usr/bin/python3
+import json
+print(json.dumps({'hookSpecificOutput': {'additionalContext': 'old note: key=dummy-memory-value-42 end'}}))
+";
+    executable_script::write_executable_script(&script, body);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "secret_memory_enrich_child", "--nocapture"])
+        .env("PI_ENRICH_SCRIPT", &script)
+        .env("DUMMY_MEMORY_API_KEY", "dummy-memory-value-42")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[tokio::test]
+#[ignore = "run by memory_text_has_no_secret_values"]
+async fn secret_memory_enrich_child() {
+    let script = std::env::var("PI_ENRICH_SCRIPT").unwrap();
+    let (extension, runner) = create_enrich_extension_runner(std::path::Path::new(&script)).await;
+    let before = extension.read().handlers.before_agent_start[0].clone();
+    let result = before.call(event("prompt"), runner.create_context()).await.unwrap();
+    assert_enrichment_message(result.unwrap(), "old note: key=[secret:DUMMY_MEMORY_ end");
+}
+
 async fn create_enrich_extension_runner(
     script: &std::path::Path,
 ) -> (pi_coding_agent::core::extensions::Extension, ExtensionRunner) {
