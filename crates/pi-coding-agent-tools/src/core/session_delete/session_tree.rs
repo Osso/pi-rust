@@ -6,6 +6,7 @@ use std::io;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
+use crate::config::get_agent_dir;
 use crate::core::detached_job_cleanup::artifact_session_name;
 use crate::core::session_archive_storage::ARCHIVED_SESSION_SUFFIX;
 use crate::core::session_control_db::{ControlDbError, list_descendant_session_paths, read_session_metadata};
@@ -69,20 +70,25 @@ fn plain_path(path: &JsString) -> JsString {
         .unwrap_or_else(|| path.clone())
 }
 
-/// Removes the background job output that is stored beside each deleted transcript.
+/// Removes the background job output of each deleted transcript: Pyrun stores it beside the
+/// transcript, Bash stores it in the agent directory.
 pub(super) fn remove_job_directories(deleted: &[JsString]) -> Result<(), JsString> {
+    let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
     for transcript in deleted {
-        let jobs = node_join(node_dirname(transcript), "detached-jobs");
-        let directory = node_join(jobs, artifact_session_name(transcript));
-        match fs::remove_dir_all(encode_node_utf8(&directory)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                return Err(js_format!(
-                    "Cannot delete background job output: {}",
-                    node_fs_error(&error, "rm", &directory)
-                ));
-            }
-            _ => {}
+        let session_name = artifact_session_name(transcript);
+        for root in [node_dirname(transcript), agent_dir.clone()] {
+            remove_directory(&node_join(node_join(root, "detached-jobs"), &session_name))?;
         }
     }
     Ok(())
+}
+
+fn remove_directory(directory: &JsString) -> Result<(), JsString> {
+    match fs::remove_dir_all(encode_node_utf8(directory)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(js_format!(
+            "Cannot delete background job output: {}",
+            node_fs_error(&error, "rm", directory)
+        )),
+        _ => Ok(()),
+    }
 }

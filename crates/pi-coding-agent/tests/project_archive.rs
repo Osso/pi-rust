@@ -282,6 +282,9 @@ fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
         let output = history.join("detached-jobs").join(id).join("job-1/output.log");
         fs::create_dir_all(output.parent().unwrap()).unwrap();
         fs::write(&output, "output").unwrap();
+        let bash_output = fixture.agent.join("detached-jobs").join(id).join("bash_1/output.log");
+        fs::create_dir_all(bash_output.parent().unwrap()).unwrap();
+        fs::write(&bash_output, "output").unwrap();
         path
     };
     let main = write("main", None);
@@ -302,14 +305,23 @@ fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
 
     assert_success(&fixture.run_as("delete", "main", &main));
 
-    let job_directory = |path: &Path| history.join("detached-jobs").join(path.file_stem().unwrap());
+    let job_directories =
+        |path: &Path| [&history, &fixture.agent].map(|root| root.join("detached-jobs").join(path.file_stem().unwrap()));
     for path in [&main, &child, &grandchild, &new_child] {
         assert!(!path.exists(), "{}", path.display());
-        assert!(!job_directory(path).exists(), "{}", path.display());
+        assert!(
+            job_directories(path).iter().all(|jobs| !jobs.exists()),
+            "{}",
+            path.display()
+        );
     }
     for path in [&fork, &other, &other_child] {
         assert!(path.exists(), "{}", path.display());
-        assert!(job_directory(path).exists(), "{}", path.display());
+        assert!(
+            job_directories(path).iter().all(|jobs| jobs.exists()),
+            "{}",
+            path.display()
+        );
     }
 }
 
