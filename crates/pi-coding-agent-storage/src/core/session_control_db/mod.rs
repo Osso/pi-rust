@@ -126,7 +126,7 @@ pub use channel::{
     is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, post_shared_channel_message,
     read_shared_channel_cursor, read_shared_channel_tail,
 };
-pub use deployment_permissions::ReleasePermission;
+pub use deployment_permissions::{ReleasePermission, forget_release_scope, list_release_scopes, save_release_scope};
 pub use health::{
     list_session_health, list_session_health_without_metadata, read_local_running_pid, read_running_session_id_by_pid,
     read_session_health, read_session_process_liveness, remove_session_health_without_metadata,

@@ -96,6 +96,14 @@ pub(super) fn scope_unit_for_process_tree(pid: u32) -> Option<String> {
     None
 }
 
+/// Every project scope that still has a process.
+pub(super) fn live_scope_units() -> std::io::Result<BTreeSet<String>> {
+    Ok(std::fs::read_dir("/proc")?
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+        .filter_map(scope_unit_for_pid)
+        .collect())
+}
+
 fn child_pids(pid: u32) -> Vec<u32> {
     std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
         .map(|text| text.split_whitespace().filter_map(|pid| pid.parse().ok()).collect())

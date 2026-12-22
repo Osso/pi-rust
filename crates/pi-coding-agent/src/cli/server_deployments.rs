@@ -2,7 +2,8 @@
 use super::server_command::{ClientPeer, CommandContext, ServerState, SharedWorker};
 use super::server_worker::{control_db_path, project_location, read_projects_mapping, valid_project_id};
 use crate::core::session_control_db::{
-    ControlDbError, ReleasePermission, SessionCapability, list_session_capability, read_session_identity,
+    ControlDbError, ReleasePermission, SessionCapability, forget_release_scope, list_release_scopes,
+    list_session_capability, read_session_identity, save_release_scope,
 };
 use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json;
@@ -118,6 +119,10 @@ impl Target {
             self.read_choice(db, ReleasePermission::Deployments)?
                 || self.read_choice(db, ReleasePermission::Journal)?,
         )
+    }
+
+    fn saved_scopes(&self, db: &JsString) -> Result<Vec<String>, JsString> {
+        list_release_scopes(db, &self.path, &self.id).map_err(|e| e.message().clone())
     }
 
     fn save(&self, db: &JsString, permission: ReleasePermission, enabled: bool) -> Result<(), JsString> {

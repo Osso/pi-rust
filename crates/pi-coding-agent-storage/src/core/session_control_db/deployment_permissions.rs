@@ -97,6 +97,37 @@ pub(super) fn delete_release_permissions_at_path(db: &Connection, path: &str) ->
     Ok(())
 }
 
+/// Records the worker scope that has this session's release lease. A later daemon renews it while
+/// the scope still has processes.
+pub fn save_release_scope(db: &JsString, scope: &str, path: &JsString, id: &JsString) -> Result<(), ControlDbError> {
+    let (path, id) = encode_release_identity(path, id)?;
+    with_control_db(db, |db| {
+        db.execute(
+            "INSERT OR REPLACE INTO session_release_scopes (scope, session_path, session_id) VALUES (?, ?, ?)",
+            params![scope, path, id],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn list_release_scopes(db: &JsString, path: &JsString, id: &JsString) -> Result<Vec<String>, ControlDbError> {
+    let (path, id) = encode_release_identity(path, id)?;
+    with_control_db(db, |db| {
+        let mut statement = db.prepare(
+            "SELECT scope FROM session_release_scopes WHERE session_path = ? AND session_id = ? ORDER BY scope",
+        )?;
+        let rows = statement.query_map(params![path, id], |row| row.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    })
+}
+
+pub fn forget_release_scope(db: &JsString, scope: &str) -> Result<(), ControlDbError> {
+    with_control_db(db, |db| {
+        db.execute("DELETE FROM session_release_scopes WHERE scope = ?", params![scope])?;
+        Ok(())
+    })
+}
+
 fn encode_release_identity(path: &JsString, id: &JsString) -> Result<(String, String), ControlDbError> {
     let path = path
         .to_utf8()

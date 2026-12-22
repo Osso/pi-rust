@@ -1,7 +1,12 @@
-//! The helper grants a 90-second lease for one live worker scope, never a session tree.
+//! The helper grants a 90-second lease for one worker scope, never a session tree. A scope can outlive
+//! its worker across a daemon restart, so each session's leased scopes are saved in the control DB.
 use super::*;
 use crate::cli::server_command_handlers::find_worker;
-use crate::cli::server_local_network::{run_helper, scope_unit_for_process_tree};
+use crate::cli::server_local_network::{live_scope_units, run_helper, scope_unit_for_process_tree};
+
+fn control_db() -> Result<JsString, JsString> {
+    control_db_path().map_err(|error| error.message().clone())
+}
 
 pub(super) async fn change(
     state: &ServerState,
@@ -9,12 +14,11 @@ pub(super) async fn change(
     permission: ReleasePermission,
     enabled: bool,
 ) -> Result<(), JsString> {
-    let db = control_db_path().map_err(|e| e.message().clone())?;
-    let Some(worker) = find_worker(state, &target.id) else {
-        // An unloaded session has no scope. Its next registration applies the choice.
-        return target.save(&db, permission, enabled);
-    };
-    if Target::from_worker(&worker.lock().expect("worker lock")).as_ref() != Some(target) {
+    let db = control_db()?;
+    let worker = find_worker(state, &target.id);
+    if let Some(worker) = &worker
+        && Target::from_worker(&worker.lock().expect("worker lock")).as_ref() != Some(target)
+    {
         return Err("Deployment target changed during lookup".into());
     }
     if !enabled {
@@ -22,66 +26,112 @@ pub(super) async fn change(
         if target.eligible() && target.read_endpoint_required(&db)? {
             return Ok(());
         }
-        return revoke(&worker).await;
+        return revoke(worker.as_ref(), Some(target)).await;
     }
-    if has_live_lease(&worker) {
+    // An unloaded session has no worker scope. Its next registration applies the choice.
+    let Some(worker) = worker.filter(|worker| !has_live_lease(worker)) else {
         return target.save(&db, permission, true);
-    }
-    grant(&worker).await?;
+    };
+    grant(&worker, target).await?;
     if let Err(error) = target.save(&db, permission, true) {
-        revoke_and_log(&worker).await;
+        revoke_and_log(&worker, target).await;
         return Err(error);
     }
     Ok(())
 }
 
-async fn grant(worker: &SharedWorker) -> Result<(), JsString> {
+fn worker_scope(worker: &SharedWorker) -> Option<String> {
     let pid = worker.lock().expect("worker lock").pid;
-    let scope = pid
-        .and_then(scope_unit_for_process_tree)
-        .ok_or_else(|| JsString::from("No live deployment scope"))?;
-    let lease = Lease::new(scope);
-    if let Err(error) = run_helper(&lease.scope, ["deploy-on"]).await {
-        revoke_and_log(worker).await;
+    pid.and_then(scope_unit_for_process_tree)
+}
+
+async fn grant(worker: &SharedWorker, target: &Target) -> Result<(), JsString> {
+    let scope = worker_scope(worker).ok_or_else(|| JsString::from("No live deployment scope"))?;
+    if let Err(error) = lease_worker_scope(worker, target, &scope).await {
+        revoke_and_log(worker, target).await;
         return Err(error);
     }
-    worker.lock().expect("worker lock").deployment = Some(lease);
-    Ok(())
+    renew_surviving_scopes(target, &scope).await
 }
 
-async fn revoke(worker: &SharedWorker) -> Result<(), JsString> {
-    let lease = worker.lock().expect("worker lock").deployment.take();
-    if let Some(lease) = lease {
-        run_helper(&lease.scope, ["deploy-off"]).await?;
+async fn lease_worker_scope(worker: &SharedWorker, target: &Target, scope: &str) -> Result<(), JsString> {
+    let lease = Lease::new(scope.to_owned());
+    run_helper(scope, ["deploy-on"]).await?;
+    worker.lock().expect("worker lock").deployment = Some(lease);
+    save_release_scope(&control_db()?, scope, &target.path, &target.id).map_err(|error| error.message().clone())
+}
+
+/// Renews the session's scopes from before a daemon restart, whose jobs still run, and forgets empty ones.
+async fn renew_surviving_scopes(target: &Target, current: &str) -> Result<(), JsString> {
+    let db = control_db()?;
+    let mut saved = target.saved_scopes(&db)?;
+    saved.retain(|scope| scope != current);
+    if saved.is_empty() {
+        return Ok(());
+    }
+    let live = live_scope_units().map_err(|error| JsString::from(error.to_string()))?;
+    for scope in saved {
+        if live.contains(&scope) {
+            run_helper(&scope, ["deploy-on"]).await?;
+        } else {
+            forget_release_scope(&db, &scope).map_err(|error| error.message().clone())?;
+        }
     }
     Ok(())
 }
 
-async fn revoke_and_log(worker: &SharedWorker) {
-    if let Err(error) = revoke(worker).await {
+/// Ends the lease of the worker's scope and of every saved scope of the session.
+async fn revoke(worker: Option<&SharedWorker>, target: Option<&Target>) -> Result<(), JsString> {
+    let db = control_db()?;
+    let lease = worker.and_then(|worker| worker.lock().expect("worker lock").deployment.take());
+    let mut scopes = target.map_or_else(|| Ok(Vec::new()), |target| target.saved_scopes(&db))?;
+    if let Some(lease) = lease.filter(|lease| !scopes.contains(&lease.scope)) {
+        scopes.push(lease.scope);
+    }
+    let mut result = Ok(());
+    for scope in scopes {
+        // A scope that is no longer saved is not renewed, so its lease ends even if the helper fails.
+        let forgotten = forget_release_scope(&db, &scope).map_err(|error| error.message().clone());
+        result = result.and(forgotten).and(run_helper(&scope, ["deploy-off"]).await);
+    }
+    result
+}
+
+async fn revoke_and_log(worker: &SharedWorker, target: &Target) {
+    if let Err(error) = revoke(Some(worker), Some(target)).await {
         eprintln!("pi server: deployment revoke: {}", error.to_utf8_lossy());
     }
 }
 
+/// Ends the leases of a worker that exits. After `shutdown` the worker has no lease to end.
 pub(in crate::cli) async fn release(worker: &SharedWorker) {
     let _guard = CHANGES.lock().await;
-    revoke_and_log(worker).await;
+    let target = {
+        let worker = worker.lock().expect("worker lock");
+        worker.deployment.as_ref().and_then(|_| Target::from_worker(&worker))
+    };
+    if let Some(target) = target {
+        revoke_and_log(worker, &target).await;
+    }
 }
 
 async fn reconcile(state: &ServerState, id: &JsString, worker: &SharedWorker) -> Result<(), JsString> {
     if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
         return Ok(());
     }
-    let target = Target::from_worker(&worker.lock().expect("worker lock"));
-    let Some(target) = target.filter(|target| target.id == *id && target.eligible()) else {
-        return revoke(worker).await;
-    };
-    let db = control_db_path().map_err(|e| e.message().clone())?;
-    if target.read_endpoint_required(&db)? {
-        grant(worker).await
-    } else {
-        revoke(worker).await
+    let target = Target::from_worker(&worker.lock().expect("worker lock")).filter(|target| target.id == *id);
+    let db = control_db()?;
+    if let Some(target) = &target
+        && target.eligible()
+        && target.read_endpoint_required(&db)?
+    {
+        return grant(worker, target).await;
     }
+    // Scope names repeat after a reboot. A session without access must not keep another one's record.
+    if let Some(scope) = worker_scope(worker) {
+        forget_release_scope(&db, &scope).map_err(|error| error.message().clone())?;
+    }
+    revoke(Some(worker), target.as_ref()).await
 }
 
 pub(in crate::cli) async fn register(state: &ServerState, id: &JsString, worker: &SharedWorker) {
@@ -110,10 +160,12 @@ pub(in crate::cli) fn launch(state: &Arc<ServerState>) -> tokio::task::JoinHandl
     })
 }
 
+/// Leaves the leases to expire: jobs in the worker scopes outlive a daemon restart, and the next
+/// daemon renews the saved scopes.
 pub(in crate::cli) async fn shutdown(state: &ServerState) {
     let _guard = CHANGES.lock().await;
     let workers = state.workers.lock().expect("worker map").clone();
     for worker in workers.values() {
-        revoke_and_log(worker).await;
+        worker.lock().expect("worker lock").deployment = None;
     }
 }

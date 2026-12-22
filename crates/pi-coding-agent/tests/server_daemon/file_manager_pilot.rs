@@ -717,6 +717,117 @@ async fn managed_deployments_restore_grant_and_apply_to_restarted_scope() {
     fixture.stop(&mut server).await;
 }
 
+/// A job in a worker scope that outlives the worker, like a detached runner.
+struct ScopeJob(std::process::Child);
+
+impl ScopeJob {
+    fn start(fixture: &RealDaemonFixture, scope: &str) -> Self {
+        let child = std::process::Command::new("sleep").arg("600").spawn().unwrap();
+        let cgroup = format!("0::/pi.slice/pi-project.slice/{scope}\n");
+        std::fs::write(fixture.path(&format!("cgroup-seam/{}", child.id())), cgroup).unwrap();
+        Self(child)
+    }
+}
+
+impl Drop for ScopeJob {
+    fn drop(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+/// Restarts the daemon and waits until it has restored the session. Returns the session's new scope.
+async fn restart_deployment_daemon(
+    fixture: &RealDaemonFixture,
+    server: &mut tokio::process::Child,
+    session: &Value,
+) -> (tokio::process::Child, Client, String) {
+    fixture.stop(server).await;
+    let (server, mut client) = start_deployment_daemon(fixture).await;
+    let request = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":session["sessionId"]});
+    daemon_data(daemon_request(&mut client, request).await);
+    let scope = read_deployment_scope(fixture, session);
+    (server, client, scope)
+}
+
+async fn wait_for_network_calls(fixture: &RealDaemonFixture, expected: &[Value]) {
+    let settled = tokio::time::timeout(Duration::from_secs(10), async {
+        while read_deployment_network_calls(fixture).len() < expected.len() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let _ = settled.await;
+    assert_eq!(read_deployment_network_calls(fixture), expected);
+}
+
+/// agent-server, 2026-12-22: restarts reset the Release Manager polls of jobs that outlived their worker.
+#[tokio::test]
+async fn managed_deployments_keep_the_lease_of_a_job_that_outlives_a_daemon_restart() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let session = start_deployment_worker(&mut client, "outlive").await;
+    let first = read_deployment_scope(&fixture, &session);
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    let job = ScopeJob::start(&fixture, &first);
+    drop(client);
+
+    let (mut server, client, second) = restart_deployment_daemon(&fixture, &mut server, &session).await;
+    let mut calls = vec![
+        json!([first, "deploy-on"]),
+        json!([second, "deploy-on"]),
+        json!([first, "deploy-on"]),
+    ];
+    wait_for_network_calls(&fixture, &calls).await;
+    drop(client);
+
+    // The second scope is empty after the next restart. The job in the first one still runs.
+    let (mut server, mut client, third) = restart_deployment_daemon(&fixture, &mut server, &session).await;
+    calls.extend([json!([third, "deploy-on"]), json!([first, "deploy-on"])]);
+    wait_for_network_calls(&fixture, &calls).await;
+
+    daemon_data(set_allow_deployments(&mut client, &session, false).await);
+    let mut revoked = read_deployment_network_calls(&fixture).split_off(calls.len());
+    revoked.sort_by_key(Value::to_string);
+    let mut expected = [json!([first, "deploy-off"]), json!([third, "deploy-off"])];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(revoked, expected);
+    drop(client);
+
+    let before = read_deployment_network_calls(&fixture);
+    let (mut server, mut client, fourth) = restart_deployment_daemon(&fixture, &mut server, &session).await;
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    let calls = read_deployment_network_calls(&fixture).split_off(before.len());
+    assert_eq!(calls, [json!([fourth, "deploy-on"])]);
+    drop(job);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_deployments_turned_off_without_a_worker_revoke_the_surviving_scope() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let session = start_deployment_worker(&mut client, "unrestored").await;
+    let scope = read_deployment_scope(&fixture, &session);
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    let _job = ScopeJob::start(&fixture, &scope);
+    drop(client);
+    fixture.stop(&mut server).await;
+    assert_eq!(read_deployment_network_calls(&fixture), [json!([scope, "deploy-on"])]);
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let id = session["sessionId"].as_str().unwrap();
+    wait_for_daemon_log(&fixture, id, 1).await;
+    daemon_data(set_allow_deployments(&mut client, &session, false).await);
+    assert_eq!(
+        read_deployment_network_calls(&fixture),
+        [json!([scope, "deploy-on"]), json!([scope, "deploy-off"])]
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn managed_journal_defaults_off_and_requires_eligible_project() {
     let fixture = deployment_fixture();

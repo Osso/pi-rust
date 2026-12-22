@@ -174,6 +174,12 @@ const CREATE_SCHEMA_SQL: &str = "
 			PRIMARY KEY (session_path, session_id, project_id)
 		);
 
+		CREATE TABLE IF NOT EXISTS session_release_scopes (
+			scope TEXT PRIMARY KEY,
+			session_path TEXT NOT NULL,
+			session_id TEXT NOT NULL
+		);
+
 		CREATE TABLE IF NOT EXISTS multi_agent_agents (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
