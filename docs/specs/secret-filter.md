@@ -31,5 +31,5 @@ Secret values from the environment must not reach session files, tool logs or mo
 - A value that is encoded, split by other text or already cut is not found.
 - A secret that is not in the environment of the Pi process, or that changed there after the process started, is not known.
 - Text that the user types or pastes is not masked.
-- Databases and compressed archives are counted, not changed.
+- Databases, compressed archives and files other than `.jsonl` and `.log` are counted, not changed.
 - Data already sent to a provider cannot be recalled; only key rotation makes it harmless.

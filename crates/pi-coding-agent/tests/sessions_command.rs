@@ -415,6 +415,9 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     let archive = path("agent/sessions/old.jsonl.zst");
     std::fs::write(&archive, zstd::stream::encode_all(original.as_bytes(), 0).unwrap()).unwrap();
     let archived = std::fs::read(&archive).unwrap();
+    let login = path("agent/auth.json");
+    let login_text = json!({"key": VALUE}).to_string();
+    std::fs::write(&login, &login_text).unwrap();
     let temp_log = path("tmp/pi-tool-0011.log");
     std::fs::write(&temp_log, VALUE).unwrap();
     set_mode(&temp_log, 0o644);
@@ -453,6 +456,7 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
         for expected in [
             format!("{}: JIRA_API_TOKEN=2\n", session.display()),
             format!("{}: JIRA_API_TOKEN=2 (report only)\n", archive.display()),
+            format!("{}: JIRA_API_TOKEN=1 (report only)\n", login.display()),
             format!("{action}: JIRA_API_TOKEN=3\n"),
         ] {
             assert!(stdout.contains(&expected), "{stdout}");
@@ -470,6 +474,7 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
     let filler = "[secret:JIRA_API_TOKEN]***";
     assert_eq!(entries[1]["content"], format!("a {filler} b {filler}"));
     assert_eq!(std::fs::read(&archive).unwrap(), archived);
+    assert_eq!(std::fs::read_to_string(&login).unwrap(), login_text);
     assert_eq!(
         std::fs::metadata(&temp_log).unwrap().permissions().mode() & 0o777,
         0o600

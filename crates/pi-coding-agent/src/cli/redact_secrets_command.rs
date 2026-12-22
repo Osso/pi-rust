@@ -13,7 +13,6 @@ use pi_js_compat::js_json::encode_node_utf8;
 use super::sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome};
 use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter};
 
-const SQLITE_MAGIC: &[u8] = b"SQLite format 3\0";
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
 const TEMP_LOG_PREFIXES: [&str; 3] = ["pi-tool-", "pi-bash-", "pi-pyrun-"];
 const READ_CHUNK_BYTES: usize = 1024 * 1024;
@@ -28,9 +27,11 @@ struct Options {
 
 #[derive(Clone, Copy, PartialEq)]
 enum FileKind {
-    Plain,
+    /// A session or a log: a record that nothing reads its credentials from.
+    Record,
     Zstd,
-    Sqlite,
+    /// Databases, and files that can be the working copy of a credential, such as `auth.json`.
+    Other,
 }
 
 type Counts = BTreeMap<String, usize>;
@@ -229,8 +230,8 @@ fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Rep
     let mut count = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
     let scanned = file_kind(path).and_then(|kind| {
         match kind {
-            FileKind::Plain => filter.scan_file(path, apply, &mut count)?,
-            FileKind::Sqlite => filter.scan_file(path, false, &mut count)?,
+            FileKind::Record => filter.scan_file(path, apply, &mut count)?,
+            FileKind::Other => filter.scan_file(path, false, &mut count)?,
             FileKind::Zstd => scan_compressed(path, filter, &mut count)?,
         }
         Ok(kind)
@@ -245,7 +246,7 @@ fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Rep
     if counts.is_empty() {
         return;
     }
-    let (note, totals) = if kind == FileKind::Plain {
+    let (note, totals) = if kind == FileKind::Record {
         ("", &mut report.replaceable)
     } else {
         (" (report only)", &mut report.report_only)
@@ -261,18 +262,17 @@ fn redact_file(path: &Path, filter: &SecretFilter, apply: bool, report: &mut Rep
 fn file_kind(path: &Path) -> io::Result<FileKind> {
     let mut start = Vec::new();
     File::open(path)?
-        .take(SQLITE_MAGIC.len() as u64)
+        .take(ZSTD_MAGIC.len() as u64)
         .read_to_end(&mut start)?;
-    // A database keeps recent rows in its write-ahead log, which has checksums.
-    let is_database_part = ["-wal", "-shm", "-journal"]
-        .iter()
-        .any(|suffix| path.to_string_lossy().ends_with(suffix));
-    Ok(if start == SQLITE_MAGIC || is_database_part {
-        FileKind::Sqlite
-    } else if start.starts_with(ZSTD_MAGIC) {
+    let is_record = path
+        .extension()
+        .is_some_and(|extension| extension == "jsonl" || extension == "log");
+    Ok(if start == ZSTD_MAGIC {
         FileKind::Zstd
+    } else if is_record {
+        FileKind::Record
     } else {
-        FileKind::Plain
+        FileKind::Other
     })
 }
 
@@ -322,7 +322,7 @@ fn format_report(report: &Report, apply: bool) -> String {
     ));
     lines.push(format!("{action}: {}", format_counts(&report.replaceable)));
     lines.push(format!(
-        "Not replaced, in databases and compressed archives: {}",
+        "Not replaced, in databases, archives and files that are not sessions or logs: {}",
         format_counts(&report.report_only)
     ));
     lines.join("\n") + "\n"
