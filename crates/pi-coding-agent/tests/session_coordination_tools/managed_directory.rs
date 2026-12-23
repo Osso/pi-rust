@@ -11,6 +11,7 @@ impl WorkerTransport for Directory {
                 "mailbox_list" => Ok(json!([{"sessionId":"sibling","sessionPath":"/project/sibling.jsonl",
                     "pid":4321,"status":"running","startedAt":"now","checkStatus":"ok",
                     "agentGeneration":0,"eligibleToReceive":true}])),
+                "mailbox_target" => Ok(json!(payload["sessionId"] == json!("sibling"))),
                 "mailbox_send" => {
                     self.0.send(payload).unwrap();
                     Ok(JsValue::Null)

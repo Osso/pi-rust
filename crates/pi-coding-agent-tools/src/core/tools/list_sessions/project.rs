@@ -46,6 +46,30 @@ pub fn host_socket() -> Option<PathBuf> {
         .map(|p| p.with_file_name("project-models").join("mailbox.sock"))
 }
 
+/// The daemon's mailbox socket; `None` when no daemon with managed projects runs here.
+fn active_host_socket() -> Result<Option<PathBuf>, JsString> {
+    let Some(path) = host_socket() else {
+        return Ok(None);
+    };
+    let exists = path.try_exists().map_err(|e| JsString::from(e.to_string()))?;
+    Ok(exists.then_some(path))
+}
+
+/// Whether text for the main `id` goes through the daemon, also while that main is not running.
+pub async fn is_routed(rpc: Option<&WorkerRpc>, id: &JsString) -> Result<bool, JsString> {
+    if let Some(rpc) = rpc {
+        let known = rpc
+            .request("mailbox_target", pi_js_compat::js_json!({"sessionId": id}))
+            .await?;
+        return Ok(known.as_bool() == Some(true));
+    }
+    let Some(path) = active_host_socket()? else {
+        return Ok(false);
+    };
+    let reply = request(&path, &pi_js_compat::js_json!({"action":"target","sessionId":id}))?;
+    Ok(reply["managed"].as_bool() == Some(true))
+}
+
 pub async fn running(rpc: Option<&WorkerRpc>) -> Result<Vec<SessionDirectoryEntry>, JsString> {
     if let Some(rpc) = rpc {
         let rows = rpc.request("mailbox_list", pi_js_compat::js_json!({})).await?;
@@ -54,12 +78,9 @@ pub async fn running(rpc: Option<&WorkerRpc>) -> Result<Vec<SessionDirectoryEntr
     if crate::config::is_project_worker() {
         return Err("Project worker RPC is unavailable".into());
     }
-    let Some(path) = host_socket() else {
+    let Some(path) = active_host_socket()? else {
         return Ok(Vec::new());
     };
-    if !path.try_exists().map_err(|e| JsString::from(e.to_string()))? {
-        return Ok(Vec::new());
-    }
     let reply = request(&path, &pi_js_compat::js_json!({"action":"list"}))?;
     let entries = reply
         .get("sessions")

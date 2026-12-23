@@ -19,18 +19,7 @@ pub(super) async fn route(params: &SendAgentMessageParams, ctx: &ExtensionContex
     if params.to_host.is_some() {
         return Ok(rpc.is_some() && super::super::session_message_route::is_remote_session_message(params));
     }
-    let live = project::running(rpc.as_ref()).await.map_err(HandlerError::new)?;
-    if live.iter().any(|entry| entry.session_id == *id) {
-        return Ok(true);
-    }
-    if let Some(rpc) = rpc {
-        let known = rpc
-            .request("mailbox_target", json!({"sessionId": id}))
-            .await
-            .map_err(HandlerError::new)?;
-        return Ok(matches!(known.as_bool(), Some(true)));
-    }
-    Ok(false)
+    project::is_routed(rpc.as_ref(), id).await.map_err(HandlerError::new)
 }
 
 pub(super) async fn deliver(

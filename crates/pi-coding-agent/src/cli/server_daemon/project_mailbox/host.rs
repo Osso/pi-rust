@@ -19,6 +19,7 @@ pub(super) fn request(state: &ServerState, peer: UCred, value: JsValue) -> io::R
         .as_deref()
     {
         Some("list") => Ok(pi_js_compat::js_json!({"ok":true,"sessions":directory(state, false)?})),
+        Some("target") => Ok(pi_js_compat::js_json!({"ok":true,"managed":is_managed(state, &fields)?})),
         Some("send") => {
             let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
             authenticate_sender(state, peer, &mail.sender_session_id)?;
@@ -27,6 +28,16 @@ pub(super) fn request(state: &ServerState, peer: UCred, value: JsValue) -> io::R
         }
         _ => Err(io::Error::other("Unknown project mailbox request")),
     }
+}
+
+/// Whether the daemon owns this project main, in any state. The host's own row can be an archived pre-move copy.
+fn is_managed(state: &ServerState, fields: &js_json::JsObject) -> io::Result<bool> {
+    let id = fields
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+    let saved = crate::cli::server_worker::saved_project(id).map_err(io::Error::other)?;
+    Ok(saved.is_some() || live_project_main(state, id))
 }
 
 pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<Vec<SessionDirectoryEntry>> {

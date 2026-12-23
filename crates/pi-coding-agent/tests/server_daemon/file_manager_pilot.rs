@@ -1496,6 +1496,34 @@ async fn an_archived_session_ends_the_attempts_after_a_failed_crash_restart() {
     fixture.stop(&mut server).await;
 }
 
+/// wow-ui-sim, 2026-12-23: the archived host copy from before the project move decided the answer.
+#[tokio::test]
+async fn host_mail_to_a_moved_project_main_that_is_down_does_not_call_it_archived() {
+    let fixture = RealDaemonFixture::new();
+    let before_move = fixture.seed_ended_session("pilot");
+    pi_coding_agent::core::session_control_db::archive_session(fixture.db(), before_move.to_str().unwrap()).unwrap();
+    let (mut server, mut client) = start(&fixture).await;
+    let host = start_daemon_session(&fixture, &mut client).await;
+    daemon_data(daemon_request(&mut client, json!({"id":"fresh","type":"start_session","cwd":ROOT})).await);
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":host["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    let project = listed(&mut client)
+        .await
+        .into_iter()
+        .find(|s| s["sessionId"] == "pilot")
+        .unwrap();
+    stop(&mut client, &project).await;
+    let send = json!({"type":"call_tool","toolName":"send_agent_message",
+        "params":{"toAgentId":"main","toSessionId":"pilot","body":"hello"}});
+    let reply = daemon_rpc(&mut client, &host, send).await["response"]["data"]["result"].clone();
+    assert_eq!(reply["isError"], true, "{reply}");
+    assert_eq!(
+        reply["content"][0]["text"],
+        "Project mailbox: Recipient main is not running"
+    );
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped() {
     let fixture = RealDaemonFixture::new();

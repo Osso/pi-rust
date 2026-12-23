@@ -22,6 +22,7 @@ impl WorkerTransport for Daemon {
                         })
                         .collect(),
                 )),
+                "mailbox_target" => Ok(JsValue::Bool(true)),
                 "mailbox_send" => Ok(JsValue::Null),
                 _ => Err(JsString::from("unexpected worker request ") + method),
             }
