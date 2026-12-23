@@ -4,6 +4,7 @@ use pi_ai::request::{ProviderRequestOptions, SimpleStreamOptions, StreamOptions}
 use pi_ai::types::{
     AssistantMessage, Context, Model, ProviderEnv, ProviderHeaders, UserContent, UserMessage, UserRole,
 };
+use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
@@ -21,6 +22,25 @@ pub(super) fn required_trimmed_param(params: &Value, name: &str, missing: &str) 
         return Err(HandlerError::new(missing));
     }
     Ok(value)
+}
+
+/// Runs a request that only reads, and drops it when the caller aborts the tool call.
+pub(super) async fn until_aborted(
+    tool_name: &str,
+    signal: Option<AbortSignal>,
+    request: impl Future<Output = Result<JsString, HandlerError>>,
+) -> Result<JsString, HandlerError> {
+    let Some(signal) = signal else {
+        return request.await;
+    };
+    tokio::select! {
+        biased;
+        reason = signal.wait() => Err(match reason.as_error() {
+            Some(error) => HandlerError::new(error.message),
+            None => HandlerError::new(format!("{tool_name} aborted")),
+        }),
+        found = request => found,
+    }
 }
 
 pub(super) struct HostedRequestAuth {

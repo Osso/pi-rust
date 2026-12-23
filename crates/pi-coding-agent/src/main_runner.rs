@@ -166,6 +166,7 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "codex-image-generation",
     "codex-usage",
     "web-search",
+    "subscription-quota",
     "mcp-servers",
     "debug",
     "agents-core",

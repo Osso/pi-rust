@@ -41,6 +41,7 @@ pub mod session_autoname;
 pub mod session_grants;
 pub mod session_id;
 pub mod spec_validation;
+pub mod subscription_quota;
 pub mod supervisor_session;
 pub mod t3_code;
 pub mod web_search;
@@ -145,6 +146,10 @@ fn register_codex_usage_and_search_extensions(registry: &mut ExtensionRegistry, 
         installer_factory(|pi| {
             web_search::web_search_extension(pi, Arc::new(crate::core::exa_search::ExaSearch::for_current_user()))
         }),
+    );
+    registry.register(
+        "<first-party:subscription-quota>",
+        installer_factory(subscription_quota::subscription_quota_extension),
     );
     registry.register("<first-party:mcp-servers>", {
         let fetch = options.fetch.clone();

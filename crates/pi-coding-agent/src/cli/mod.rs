@@ -68,6 +68,7 @@ mod server_session_flag_commands;
 #[cfg(target_os = "linux")]
 mod server_session_grants;
 pub mod server_spoke_link;
+mod server_subscription_quota;
 pub mod server_worker;
 pub mod session_picker;
 pub mod sessions_command;

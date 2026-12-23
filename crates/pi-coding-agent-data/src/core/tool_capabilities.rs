@@ -17,8 +17,9 @@ pub const SUPERVISOR_ONLY_TOOL_NAMES: [&str; 2] = ["ask_supervisor", "manage_goa
 
 /// Tools a `networkAccess: "disabled"` session cannot have: they reach the network or run
 /// processes from the Pi host process, where bwrap cannot contain them.
-pub const NETWORK_DISABLED_TOOL_NAMES: [&str; 7] = [
+pub const NETWORK_DISABLED_TOOL_NAMES: [&str; 8] = [
     "web_search",
+    "subscription_quota",
     "image_gen",
     "browser-cli",
     "ask_secret",

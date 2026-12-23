@@ -409,7 +409,12 @@ impl LinkRequestHandler {
             return false;
         };
         // `hello` carries the spoke's tool-owner liveness probes; it reads and changes nothing else.
-        if command == "move_session_receive" || command == "check_mailbox_session" || command == "hello" {
+        // The quotas are read-only and carry no key.
+        if command == "move_session_receive"
+            || command == "check_mailbox_session"
+            || command == "hello"
+            || command == super::server_subscription_quota::COMMAND
+        {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);

@@ -166,6 +166,9 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     if method == "web_search" {
         return search_web(&sender, &frame["payload"]).await;
     }
+    if method == "subscription_quota" {
+        return read_subscription_quota(state, &sender, &frame["payload"]).await;
+    }
     if method.starts_with("hub_") {
         hub_sender(&sender)?;
         let payload = &frame["payload"];
@@ -197,6 +200,16 @@ async fn search_web(sender: &WorkerSender, payload: &JsValue) -> io::Result<JsVa
     found
         .map(JsValue::String)
         .map_err(|error| io::Error::other(error.to_string()))
+}
+
+/// Any registered worker may read the quotas; the reply has no key.
+async fn read_subscription_quota(state: &ServerState, sender: &WorkerSender, payload: &JsValue) -> io::Result<JsValue> {
+    if !sender.registered {
+        return Err(io::Error::other("Unregistered worker sender"));
+    }
+    crate::cli::server_subscription_quota::request(state, payload)
+        .await
+        .map_err(|error| io::Error::other(error.to_utf8_lossy()))
 }
 
 fn schedule_request(

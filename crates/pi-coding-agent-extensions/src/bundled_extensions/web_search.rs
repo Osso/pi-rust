@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
-use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::JsString;
 use serde_json::json as schema_json;
 
-use super::hosted_request::required_trimmed_param;
+use super::hosted_request::{required_trimmed_param, until_aborted};
 use crate::core::exa_search::ExaSearch;
 use crate::core::extensions::types::{
     ExtensionApi, ExtensionContext, HandlerError, ToolDefinition, ToolExecute, require_extension_context,
@@ -30,30 +29,13 @@ async fn search(ctx: &ExtensionContext, query: JsString, exa: &ExaSearch) -> Res
         .ok_or_else(|| HandlerError::new("Invalid web_search response"))
 }
 
-async fn until_aborted(
-    signal: Option<AbortSignal>,
-    search: impl Future<Output = Result<JsString, HandlerError>>,
-) -> Result<JsString, HandlerError> {
-    let Some(signal) = signal else {
-        return search.await;
-    };
-    tokio::select! {
-        biased;
-        reason = signal.wait() => Err(match reason.as_error() {
-            Some(error) => HandlerError::new(error.message),
-            None => HandlerError::new("web_search aborted"),
-        }),
-        found = search => found,
-    }
-}
-
 fn web_search_execute(exa: Arc<ExaSearch>) -> ToolExecute {
     Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
         let exa = Arc::clone(&exa);
         Box::pin(async move {
             let ctx = require_extension_context(ctx)?;
             let query = required_trimmed_param(&params, "query", "web_search query is required")?;
-            let text = until_aborted(signal, search(&ctx, query, &exa)).await?;
+            let text = until_aborted("web_search", signal, search(&ctx, query, &exa)).await?;
             Ok(AgentToolResult::text_without_details(text))
         })
     })
