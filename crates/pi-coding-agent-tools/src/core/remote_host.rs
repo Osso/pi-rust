@@ -502,6 +502,18 @@ async fn call_remote_tool_reattaching(
     }
 }
 
+/// The remote daemon moves a running Bash or Pyrun call to the background when it loses its caller.
+fn explain_lost_call(error: JsString, tool_name: &str, host: &JsString) -> JsString {
+    if !is_hub_unavailable(&error) || !matches!(tool_name, "bash" | "pyrun_eval") {
+        return error;
+    }
+    js_format!(
+        "{}. If the call had started, it continues on {} as a background job, and its result arrives as a message. Do not run it again before you know its result.",
+        error,
+        host
+    )
+}
+
 async fn call_remote_tool_on_session(
     cached: &CachedRemoteToolSession,
     tool_name: &str,
@@ -517,7 +529,8 @@ async fn call_remote_tool_on_session(
                 "command":{"type":"call_tool","toolName":tool_name,"params":params}
             }),
         )
-        .await?;
+        .await
+        .map_err(|error| explain_lost_call(error, tool_name, &cached.host))?;
     let rpc_response = response.get("response");
     if rpc_response
         .and_then(|response| response.get("success"))
@@ -738,5 +751,27 @@ async fn call_or_abort(
     match signal {
         Some(signal) => tokio::select! { result = call => result, _ = signal.wait() => Err(CALL_ABORTED.into()) },
         None => call.await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_lost_with_the_link_names_its_background_job() {
+        let explain = |error: &str, tool: &str| explain_lost_call(error.into(), tool, &"aso".into()).to_utf8_lossy();
+        let offline = "session_rpc failed: machine_offline: Machine aso is offline";
+        for (error, tool) in [(offline, "pyrun_eval"), (HUB_CLOSED, "bash")] {
+            let explained = explain(error, tool);
+            assert!(explained.starts_with(error), "{explained}");
+            assert!(
+                explained.contains("continues on aso as a background job"),
+                "{explained}"
+            );
+        }
+        for (error, tool) in [(offline, "read"), ("session_rpc failed: not_found: gone", "bash")] {
+            assert_eq!(explain(error, tool), error);
+        }
     }
 }

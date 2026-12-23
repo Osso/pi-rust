@@ -278,6 +278,16 @@ fn slow_pyrun_code(started: &Path) -> String {
     format!("import time\nopen({started}, 'w').write('started')\ntime.sleep(3)\nprint('remote-pyrun-done')")
 }
 
+async fn wait_for_start(started: &Path) {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the Pyrun code started");
+}
+
 fn worker_frame(session: &serde_json::Value, id: &str, command: serde_json::Value) -> serde_json::Value {
     json!({
         "id":id,"type":"session_rpc","sessionId":session["sessionId"],
@@ -293,8 +303,8 @@ fn background_output_path(result: &serde_json::Value) -> String {
     path.trim_end_matches('.').to_owned()
 }
 
-/// Waits for the remote-job notice queued for the caller host, then checks the job's output file.
-async fn assert_caller_notice_and_output(fixture: &RealDaemonFixture, output_path: &str) {
+/// Waits for the remote-job notice queued for the caller host.
+async fn caller_notice(fixture: &RealDaemonFixture) -> String {
     use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
     let relayed = tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -306,7 +316,12 @@ async fn assert_caller_notice_and_output(fixture: &RealDaemonFixture, output_pat
     })
     .await
     .expect("the finished job mails the caller host");
-    let body = relayed.data.get("body").unwrap().as_string().unwrap().to_utf8_lossy();
+    relayed.data.get("body").unwrap().as_string().unwrap().to_utf8_lossy()
+}
+
+/// Waits for the caller's notice, then checks the job's output file.
+async fn assert_caller_notice_and_output(fixture: &RealDaemonFixture, output_path: &str) {
+    let body = caller_notice(fixture).await;
     assert!(body.contains("finished (completed)"), "{body}");
     assert!(body.contains(&format!("Output: {output_path} on ")), "{body}");
     let output = std::fs::read_to_string(output_path).unwrap();
@@ -389,13 +404,7 @@ async fn a_running_remote_pyrun_call_moves_to_the_background_on_request() {
         .write_all(format!("{frame}\n").as_bytes())
         .await
         .unwrap();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !started.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the Pyrun code started");
+    wait_for_start(&started).await;
     let detach = worker_frame(&tool, "detach", json!({"type":"detach_running_tool"}));
     client
         .get_mut()
@@ -408,6 +417,32 @@ async fn a_running_remote_pyrun_call_moves_to_the_background_on_request() {
     let output_path = background_output_path(&result["response"]["data"]);
     assert_caller_notice_and_output(&fixture, &output_path).await;
     drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// The caller's connection ends during a call (its host sleeps, or the hub link drops). The reply has
+/// no receiver then, so the call becomes a background job that mails its result to the caller.
+#[tokio::test]
+async fn a_running_remote_pyrun_call_moves_to_the_background_when_its_client_disconnects() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let started = fixture.path("work/started");
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":slow_pyrun_code(&started)}});
+    let frame = worker_frame(&tool, "call", call);
+    client
+        .get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+    wait_for_start(&started).await;
+    drop(client);
+    let body = caller_notice(&fixture).await;
+    assert!(body.contains("finished (completed)"), "{body}");
+    let (_, output) = body.split_once("Output: ").unwrap();
+    let (output_path, _) = output.split_once(" on ").unwrap();
+    let output = std::fs::read_to_string(output_path).unwrap();
+    assert!(output.contains("remote-pyrun-done"), "{output}");
     fixture.stop(&mut server).await;
 }
 

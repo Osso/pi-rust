@@ -242,9 +242,36 @@ pub fn release_client(
     for session_id in client_attachment_ids(client) {
         if let Some(worker) = find_worker_in_map(workers, &session_id) {
             remove_client_from_worker(&worker, client);
+            if is_abandoned_tool_session(&worker) {
+                tokio::spawn(move_running_calls_to_background(worker));
+            }
         }
     }
     clear_client_attachments(client);
+}
+
+fn is_abandoned_tool_session(worker: &SharedWorker) -> bool {
+    let worker = worker.lock().expect("worker state lock");
+    worker.tool_session && worker.clients.is_empty()
+}
+
+/// The replies of these calls have no receiver any more. As background jobs, they mail their results
+/// to the caller, also when its host is offline now.
+async fn move_running_calls_to_background(worker: SharedWorker) {
+    let detach = JsObject::from([("type".into(), JsValue::String("detach_running_tool".into()))]);
+    loop {
+        match crate::cli::server_worker::rpc_command(&worker, detach.clone()).await {
+            Ok(reply) if reply["data"]["detached"] == JsValue::Bool(true) => {}
+            Ok(_) => return,
+            Err(error) => {
+                eprintln!(
+                    "pi server: could not move an abandoned remote call to the background: {}",
+                    error.to_utf8_lossy()
+                );
+                return;
+            }
+        }
+    }
 }
 
 pub(super) fn client_attachment_ids(client: &Arc<std::sync::Mutex<Client>>) -> Vec<JsString> {
