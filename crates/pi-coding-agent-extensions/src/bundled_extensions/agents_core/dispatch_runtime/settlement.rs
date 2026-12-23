@@ -29,7 +29,9 @@ pub(super) fn finalize_reserved_runtime(input: FinalizeReservedRuntimeInput) -> 
     }
 }
 
-pub(super) fn acknowledge_cancelled_runtime(
+/// Settles a cancelling agent as aborted once its descendants ended: the control DB refuses a
+/// terminal agent with an active descendant. `None` when the agent is not cancelling.
+pub(super) async fn acknowledge_cancelled_runtime(
     store: &Arc<MultiAgentStore>,
     agent_id: &JsString,
     reserved_runtime: Option<&Arc<OwnedAgentRuntime>>,
@@ -38,17 +40,19 @@ pub(super) fn acknowledge_cancelled_runtime(
     let Some(reserved_runtime) = reserved_runtime else {
         return Ok(None);
     };
-    if let Some(expected) = expected_restore_generation
-        && store.get_restore_generation() != expected
-    {
+    let read_cancelling_agent = || {
+        let is_current = expected_restore_generation.is_none_or(|expected| store.get_restore_generation() == expected);
+        store
+            .get_agent(agent_id)
+            .filter(|agent| is_current && agent.lifecycle == AgentLifecycle::Cancelling)
+    };
+    if read_cancelling_agent().is_none() {
         return Ok(None);
     }
-    let Some(current) = store.get_agent(agent_id) else {
+    settle_descendants_before_terminalization(store, agent_id, None).await?;
+    let Some(current) = read_cancelling_agent() else {
         return Ok(None);
     };
-    if current.lifecycle != AgentLifecycle::Cancelling {
-        return Ok(None);
-    }
     let acknowledged = reserved_runtime
         .coordinator
         .acknowledge_cancellation(&OwnedLifecycleCommandInput {
@@ -61,7 +65,14 @@ pub(super) fn acknowledge_cancelled_runtime(
             publish_coordinator_snapshot(store, &agent).map_err(|error| error.message)?;
             Ok(Some(*agent))
         }
-        LifecycleCommandResult::Err { .. } => Ok(Some(current)),
+        LifecycleCommandResult::Err { error } => {
+            eprintln!(
+                "Agent {} stays cancelling: its cancellation was not recorded ({}).",
+                pi_js_compat::js_json::encode_node_utf8(agent_id),
+                error.as_str()
+            );
+            Ok(Some(current))
+        }
     }
 }
 

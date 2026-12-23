@@ -123,7 +123,7 @@ fn dispatch_reserved_attached_child_session(
     let input = input.clone();
     Box::pin(async move {
         let Some(prompt) = resolve_attached_prompt(&input, &reserved_runtime).await? else {
-            return settle_unanswered_runtime(&input.store, &reserved_runtime);
+            return settle_unanswered_runtime(&input.store, &reserved_runtime).await;
         };
         run_attached_child_session(&input, create_attached_session, reserved_runtime, prompt).await
     })
@@ -148,12 +148,12 @@ async fn resolve_attached_prompt(
 
 /// A runtime aborted while its child waited for an answer: a cancellation settles the child;
 /// otherwise, as on shutdown, the child stays as it is for the next recovery.
-fn settle_unanswered_runtime(
+async fn settle_unanswered_runtime(
     store: &Arc<MultiAgentStore>,
     reserved_runtime: &Arc<OwnedAgentRuntime>,
 ) -> Result<AgentSnapshot, JsString> {
     let agent = &reserved_runtime.lifecycle.agent;
-    let cancelled = acknowledge_cancelled_runtime(store, &agent.id, Some(reserved_runtime), None)?;
+    let cancelled = acknowledge_cancelled_runtime(store, &agent.id, Some(reserved_runtime), None).await?;
     Ok(cancelled.unwrap_or_else(|| store.get_agent(&agent.id).unwrap_or_else(|| agent.clone())))
 }
 

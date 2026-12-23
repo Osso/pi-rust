@@ -420,7 +420,9 @@ async fn complete_prompted_child_session(
         &input.running_agent.id,
         Some(&input.reserved_runtime),
         Some(restore_generation),
-    )? {
+    )
+    .await?
+    {
         return Ok(cancelled);
     }
     if input.running_agent.agent_type == "foreman" {
@@ -502,7 +504,9 @@ async fn fail_child_session(
         &input.running_agent.id,
         Some(&input.reserved_runtime),
         Some(restore_generation),
-    )? {
+    )
+    .await?
+    {
         return Ok(cancelled);
     }
     finalize_latest_child_snapshot(input, restore_generation, "failed", None, Some(error))

@@ -1,5 +1,6 @@
 use super::*;
 use pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles;
+use pi_coding_agent::core::lifecycle_coordinator::OwnedLifecycleCommandInput;
 
 fn append_success(session: &FakeSession, tool: &str, arguments: Value, details: Value) {
     let mut call = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
@@ -109,6 +110,70 @@ async fn assert_close_completes_with_report(after_turn: fn(&FakeSession)) {
         }),
         "normal completed notice with last report expected: {notifications:?}"
     );
+}
+
+/// Live 2026-12-23: the stop of a detached job only settles after its process ended. A foreman
+/// closed meanwhile stayed in `cancelling` until the next restart.
+#[tokio::test]
+async fn foreman_closed_while_its_detached_job_still_stops_is_aborted_after_the_job() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let detached = Arc::new(Mutex::new(None));
+    let factory = detached_child_parent_factory(
+        store.clone(),
+        detached.clone(),
+        pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap(),
+        test.session_id.clone(),
+    );
+    let params = json!({"agentType":"foreman", "prompt":"Run the job."});
+    let spawned = spawn_agent(spawn_runtime_input(store.clone(), ctx, &handles, factory, params))
+        .await
+        .unwrap();
+    let id = spawned.details.unwrap()["agent"]["id"].as_string().unwrap().clone();
+    wait_until(|| detached.lock().unwrap().is_some()).await;
+    let (coordinator, job, ownership) = detached.lock().unwrap().take().unwrap();
+    let read_job = || {
+        read_multi_agent_agent(&test.control_db_path, &test.session_path, &job.id)
+            .unwrap()
+            .unwrap()
+    };
+
+    let params = CancelAgentParams {
+        agent_id: id.clone(),
+        reason: None,
+    };
+    let stop_job_late = async {
+        wait_until(|| store.get_agent(&id).unwrap().lifecycle == AgentLifecycle::Cancelling).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Cancelling);
+        let stopping = read_job();
+        assert_eq!(stopping.lifecycle, AgentLifecycle::Cancelling);
+        coordinator
+            .acknowledge_cancellation(&OwnedLifecycleCommandInput {
+                agent: stopping,
+                ownership,
+            })
+            .unwrap();
+    };
+    let (closed, ()) = tokio::join!(cancel_agent(&store, &handles, &params, &test.session_id), stop_job_late);
+
+    assert_eq!(read_job().lifecycle, AgentLifecycle::Aborted);
+    assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Aborted);
+    assert!(text(&closed.unwrap()).starts_with("Cancelled "));
+    let persisted = read_multi_agent_agent(&test.control_db_path, &test.session_path, &id).unwrap();
+    assert_eq!(persisted.unwrap().lifecycle, AgentLifecycle::Aborted);
+}
+
+async fn wait_until(condition: impl Fn() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !condition() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("condition within 2 s");
 }
 
 #[tokio::test]
