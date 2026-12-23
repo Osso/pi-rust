@@ -108,7 +108,7 @@ fn start_pyrun_session_proxy(
     wait_for_pyrun_session_proxy(proxy_pid, socket_path, &log_path)?;
     let root = crate::config::get_user_state_root().map_err(|error| error.message().clone())?;
     let db = crate::core::session_control_db::get_control_db_path(&root);
-    crate::core::session_control_db::record_tool_pyrun_proxy(
+    crate::core::session_control_db::record_pyrun_proxy(
         &db,
         &target.session_path,
         &socket_path.to_string_lossy(),

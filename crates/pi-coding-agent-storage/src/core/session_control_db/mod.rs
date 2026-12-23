@@ -39,8 +39,8 @@ mod stop_reason;
 #[cfg(test)]
 mod unused_table_tests;
 pub use session_roots::{
-    RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_server_runner_identities,
-    read_session_identity, read_session_root_ref, read_tool_pyrun_proxies, record_tool_pyrun_proxy,
+    RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_pyrun_proxies,
+    read_server_runner_identities, read_session_identity, read_session_root_ref, record_pyrun_proxy,
     register_server_session, tool_session_caller,
 };
 pub use stop_reason::{

@@ -202,7 +202,7 @@ pub fn read_foreign_root_state(db_path: &JsString, root_ref: &str) -> Result<&'s
 }
 
 /// Only the launcher records a detached proxy, never a client reconnecting to a socket.
-pub fn record_tool_pyrun_proxy(
+pub fn record_pyrun_proxy(
     db_path: &JsString,
     session_path: &JsString,
     socket_path: &str,
@@ -212,7 +212,7 @@ pub fn record_tool_pyrun_proxy(
         db.execute(
             "INSERT OR REPLACE INTO tool_pyrun_proxies(socket_path,session_path,process_identity)
              SELECT ?,session_path,? FROM session_metadata
-             WHERE session_path=? AND server_managed=1 AND tool_session=1",
+             WHERE session_path=? AND server_managed=1",
             params![
                 socket_path,
                 super::serialize_process_identity(identity),
@@ -223,14 +223,14 @@ pub fn record_tool_pyrun_proxy(
     })
 }
 
-pub fn read_tool_pyrun_proxies(
+pub fn read_pyrun_proxies(
     db_path: &JsString,
     live_worker: impl Fn(&JsString) -> bool,
 ) -> Result<Vec<(crate::core::runtime_process::ProcessIdentity, JsString)>, ControlDbError> {
     with_control_db(db_path, |db| {
         let mut statement = db.prepare(
             "SELECT s.id,p.process_identity FROM tool_pyrun_proxies p JOIN session_metadata s USING(session_path)
-             WHERE s.server_managed=1 AND s.tool_session=1 AND s.archived_at IS NULL",
+             WHERE s.server_managed=1 AND s.archived_at IS NULL",
         )?;
         let mut rows = statement.query([])?;
         let mut proxies = Vec::new();

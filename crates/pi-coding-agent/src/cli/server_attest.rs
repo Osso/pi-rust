@@ -18,8 +18,8 @@ use crate::cli::server_command::ServerState;
 use crate::cli::server_hub_requests::HubRequest;
 use crate::core::runtime_process::{ProcessIdentity, read_live_process_parent};
 use crate::core::session_control_db::{
-    SessionCapability, list_session_capability, read_foreign_root_state, read_server_runner_identities,
-    read_session_capability, read_session_identity, read_tool_pyrun_proxies,
+    SessionCapability, list_session_capability, read_foreign_root_state, read_pyrun_proxies,
+    read_server_runner_identities, read_session_capability, read_session_identity,
 };
 
 const LIMIT: usize = 4096;
@@ -352,7 +352,7 @@ fn read_registered_processes(
         .iter()
         .map(|(identity, id)| (id, identity))
         .collect::<HashMap<_, _>>();
-    let proxies = read_tool_pyrun_proxies(db, |id| {
+    let proxies = read_pyrun_proxies(db, |id| {
         worker_ids
             .get(id)
             .is_some_and(|worker| crate::core::runtime_process::is_process_identity_alive(worker))
@@ -793,21 +793,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tool_proxy_requires_its_own_live_worker() {
+    async fn pyrun_proxy_requires_its_own_live_worker() {
+        for tool_session in [true, false] {
+            assert_pyrun_proxy_follows_its_worker(tool_session).await;
+        }
+    }
+
+    async fn assert_pyrun_proxy_follows_its_worker(tool_session: bool) {
         let (_dir, db) = temporary_db();
-        seed_session(&db, "tool");
-        let path = JsString::from("/tool.jsonl");
-        register_server_session(&db, &path, None, true, None).unwrap();
+        seed_session(&db, "owner");
+        let path = JsString::from("/owner.jsonl");
+        register_server_session(&db, &path, None, tool_session, None).unwrap();
         let proxy = read_process_identity(std::process::id()).unwrap();
-        crate::core::session_control_db::record_tool_pyrun_proxy(&db, &path, "work.sock", &proxy).unwrap();
+        crate::core::session_control_db::record_pyrun_proxy(&db, &path, "work.sock", &proxy).unwrap();
         let mut worker = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
         let identity = read_process_identity(worker.id().unwrap()).unwrap();
         let request = || ProcessRequest {
             pid: proxy.pid,
             start_time: proxy.start_time_ticks,
         };
-        let live: WorkerSnapshot = Arc::new(move || vec![(identity.clone(), "tool".into())]);
-        assert_eq!(resolve_process(request(), &db, "test-host", &live)["sessionId"], "tool");
+        let live: WorkerSnapshot = Arc::new(move || vec![(identity.clone(), "owner".into())]);
+        assert_eq!(
+            resolve_process(request(), &db, "test-host", &live)["sessionId"],
+            "owner",
+            "tool session: {tool_session}"
+        );
         worker.kill().await.unwrap();
         assert_eq!(resolve_process(request(), &db, "test-host", &live)["status"], "unknown");
     }
