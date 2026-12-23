@@ -268,14 +268,16 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
     }
     if root_host != host {
         return match read_foreign_root_state(db, root_ref) {
-            Ok(state) => root_reply(state, 0, |_| false),
+            // Only a main session of this host can sign a deployment.
+            Ok(state) => root_reply(state, 0, false, |_| false),
             Err(error) => database_error(error),
         };
     }
     match read_session_identity(db, &id.into()) {
         Ok(Some(identity)) => {
             // The root's own flags only: its path is its metadata row, sub-agents do not inherit here.
-            root_reply(identity.state, identity.authsudo_generation, |flag| {
+            let deployments = root_allows_deployments(db, &identity);
+            root_reply(identity.state, identity.authsudo_generation, deployments, |flag| {
                 root_flag(db, &identity, flag)
             })
         }
@@ -305,10 +307,28 @@ fn root_flag(
     }
 }
 
-fn root_reply(state: &str, generation: u64, flag_on: impl Fn(SessionCapability) -> bool) -> Value {
+/// Whether the root session may sign a deployment, so that appfw lets it reach the Release Manager.
+fn root_allows_deployments(db: &JsString, identity: &crate::core::session_control_db::SessionIdentity) -> bool {
+    let (id, path) = (
+        identity.session_id.as_str().into(),
+        identity.session_path.as_str().into(),
+    );
+    super::server_deployments::allows_deployments(db, &id, &path).unwrap_or_else(|error| {
+        eprintln!("pi server: attestation control DB: {}", error.to_utf8_lossy());
+        false
+    })
+}
+
+fn root_reply(
+    state: &str,
+    generation: u64,
+    allow_deployments: bool,
+    flag_on: impl Fn(SessionCapability) -> bool,
+) -> Value {
     let mut reply = json!({"state":state});
     if state == "active" {
         reply["authsudoGeneration"] = json!(generation);
+        reply["allowDeployments"] = json!(allow_deployments);
         for flag in ATTESTED_FLAGS {
             reply[flag.field()] = json!(flag_on(flag));
         }
@@ -559,7 +579,7 @@ mod tests {
         let workers = Arc::new(move || vec![(identity.clone(), JsString::from("child"))]);
         let (name, task) = fixture_listener(&db, workers);
         let root = b"{\"rootRef\":\"test-host/root\"}\n";
-        let active = |generation: u64| json!({"state":"active","authsudoGeneration":generation,"localNetwork":false,"warpAccess":false});
+        let active = |generation: u64| json!({"state":"active","authsudoGeneration":generation,"allowDeployments":false,"localNetwork":false,"warpAccess":false});
         assert_eq!(call(&name, root).await, active(0));
         archive_session(&db, "/child.jsonl").unwrap();
         unarchive_session(&db, "/child.jsonl").unwrap();
@@ -595,11 +615,54 @@ mod tests {
         })
         .unwrap();
         unarchive_session(&db, "/root.jsonl").unwrap();
-        let active = json!({"state":"active","authsudoGeneration":1,"localNetwork":false,"warpAccess":false});
+        let active = json!({"state":"active","authsudoGeneration":1,"allowDeployments":false,"localNetwork":false,"warpAccess":false});
         assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
         remove_session_metadata(&db, "/root.jsonl").unwrap();
         seed_session(&db, "root");
         assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
+    }
+
+    #[tokio::test]
+    async fn root_reply_reports_allow_deployments_only_for_a_listed_session_with_the_choice_on() {
+        use crate::core::session_control_db::{ReleasePermission, write_session_capability};
+        if !crate::cli::server_capability::tests::run_with_project_mapping() {
+            return;
+        }
+        let listed = std::env::var_os("PI_PROJECT_SESSIONS").unwrap();
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        let (name, task) = fixture_listener(&db, Arc::new(Vec::new));
+        let reply = |root: &str| {
+            let request = format!("{}\n", json!({ "rootRef": root }));
+            let name = name.clone();
+            async move { call(&name, request.as_bytes()).await }
+        };
+        let choose = |permission: ReleasePermission, enabled| {
+            permission
+                .write(&db, &"/root.jsonl".into(), &"root".into(), "enpass-gui", enabled)
+                .unwrap();
+        };
+        let network = SessionCapability::LocalNetwork;
+        std::fs::write(&listed, "enpass-gui root\n").unwrap();
+        write_session_capability(&db, network, "/root.jsonl", "root", true).unwrap();
+        choose(ReleasePermission::Journal, true);
+        let other_choices = reply("test-host/root").await;
+        assert_eq!(other_choices["allowDeployments"], false, "{other_choices}");
+
+        write_session_capability(&db, network, "/root.jsonl", "root", false).unwrap();
+        choose(ReleasePermission::Deployments, true);
+        let allowed = reply("test-host/root").await;
+        assert_eq!(allowed["allowDeployments"], true, "{allowed}");
+        assert_eq!(allowed["localNetwork"], false, "{allowed}");
+
+        std::fs::write(&listed, "enpass-gui another-session\n").unwrap();
+        let unlisted = reply("test-host/root").await;
+        assert_eq!(unlisted["allowDeployments"], false, "{unlisted}");
+        std::fs::write(&listed, "enpass-gui root\n").unwrap();
+        archive_session(&db, "/root.jsonl").unwrap();
+        let archived = reply("test-host/root").await;
+        assert_eq!(archived, json!({"state":"archived"}));
+        task.abort();
     }
 
     #[tokio::test]
@@ -640,7 +703,7 @@ mod tests {
             );
             // The rootRef form carries the root's own flag: the child's own row does not count.
             let root = || call(&name, b"{\"rootRef\":\"test-host/root\"}\n");
-            let mut expected = json!({"state":"active","authsudoGeneration":0,"localNetwork":false,"warpAccess":false});
+            let mut expected = json!({"state":"active","authsudoGeneration":0,"allowDeployments":false,"localNetwork":false,"warpAccess":false});
             assert_eq!(root().await, expected);
             set("/root.jsonl", "root", true);
             expected[field] = json!(true);
@@ -702,7 +765,7 @@ mod tests {
                 "process attestation, origin {enabled}"
             );
             assert_eq!(process["warpAccess"], false);
-            let expected = json!({"state":"active","authsudoGeneration":0,"localNetwork":enabled,"warpAccess":false});
+            let expected = json!({"state":"active","authsudoGeneration":0,"allowDeployments":false,"localNetwork":enabled,"warpAccess":false});
             assert_eq!(root().await, expected, "rootRef attestation, origin {enabled}");
             origin_on.store(!enabled, Ordering::SeqCst);
             assert_eq!(

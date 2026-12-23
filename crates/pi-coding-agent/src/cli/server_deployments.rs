@@ -190,6 +190,24 @@ impl Target {
     }
 }
 
+/// Whether a session of this host has Allow deployments on and is still eligible for it.
+pub(super) fn allows_deployments(db: &JsString, id: &JsString, path: &JsString) -> Result<bool, JsString> {
+    let (project, managed) = match read_host_session_project(id) {
+        Some(project) => (project, false),
+        None => match project_location(path) {
+            Some((project, _)) => (project, true),
+            None => return Ok(false),
+        },
+    };
+    let target = Target {
+        id: id.clone(),
+        path: path.clone(),
+        project,
+        managed,
+    };
+    Ok(target.eligible() && target.read_choice(db, ReleasePermission::Deployments)?)
+}
+
 pub(super) fn can_sign(
     state: &ServerState,
     db: &JsString,

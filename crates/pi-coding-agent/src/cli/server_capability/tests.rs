@@ -194,7 +194,7 @@ async fn capability_cli_reaches_the_shared_filesystem_socket() {
     assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["status"], "ok");
 }
 
-fn run_with_project_mapping() -> bool {
+pub(in crate::cli) fn run_with_project_mapping() -> bool {
     const CHILD: &str = "PI_TEST_PROJECT_SIGN";
     if std::env::var_os(CHILD).is_none() {
         let dir = tempfile::tempdir().unwrap();
