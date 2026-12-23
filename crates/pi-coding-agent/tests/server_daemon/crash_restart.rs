@@ -8,7 +8,6 @@ async fn managed_crash_reopens_across_keeper_pid_namespaces() {
     use serde_json::{Value, json};
     const ROOT: &str = "/home/osso/file-manager";
     let fixture = RealDaemonFixture::new();
-    fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let project = fixture.path("project");
     std::fs::create_dir(&project).unwrap();
     let transcript = fixture.seed_session_in("pilot", Path::new(ROOT));
@@ -16,6 +15,33 @@ async fn managed_crash_reopens_across_keeper_pid_namespaces() {
     let manifest = fixture.path("agent/server-sessions.json");
     let owned = json!([{"sessionId":"pilot","cwd":ROOT,"projectFile":format!("{ROOT}/pilot.jsonl")}]);
     std::fs::write(&manifest, owned.to_string()).unwrap();
+    let (mut server, mut client) = start_with_real_project_workers(&fixture).await;
+    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
+    let original = daemon_data(daemon_request(&mut client, attach.clone()).await);
+    // Pin the old namespace inode across SIGKILL. Linux can otherwise reuse it immediately.
+    let launcher = worker_child_pid(&server);
+    let children = std::fs::read_to_string(format!("/proc/{launcher}/task/{launcher}/children")).unwrap();
+    let init = children.trim();
+    let _old_namespace = std::fs::File::open(format!("/proc/{init}/ns/pid")).unwrap();
+    let worker = rustix::process::Pid::from_raw(launcher).unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    let log = wait_for_daemon_log(&fixture, "crashed session pilot", 1).await;
+    assert!(log.contains("restarted crashed session pilot"), "{log}");
+    let restored = daemon_data(daemon_request(&mut client, attach).await);
+    assert_ne!(original["runtimeInstanceId"], restored["runtimeInstanceId"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(manifest).unwrap()).unwrap(),
+        owned
+    );
+    fixture.stop(&mut server).await;
+}
+
+/// Starts a daemon whose managed workers are real ones, with `project` as the File Manager directory.
+#[cfg(target_os = "linux")]
+async fn start_with_real_project_workers(
+    fixture: &RealDaemonFixture,
+) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+    fixture.set_server_settings(serde_json::json!({"fileManagerPilot":true}));
     // Each launch runs the real worker with a new keeper PID namespace and the same project DB.
     let launcher = fixture.path("sudo");
     std::fs::write(
@@ -36,28 +62,29 @@ os.execlp('bwrap', 'bwrap', '--bind', '/', '/', '--unshare-pid', '--die-with-par
         .server_command()
         .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
         .env("WORKER", &fixture.executable)
-        .env("PROJECT", project)
+        .env("PROJECT", fixture.path("project"))
         .spawn()
         .unwrap();
     let stream = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
-    let mut client = tokio::io::BufReader::new(stream);
-    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
-    let original = daemon_data(daemon_request(&mut client, attach.clone()).await);
-    // Pin the old namespace inode across SIGKILL. Linux can otherwise reuse it immediately.
-    let launcher = worker_child_pid(&server);
-    let children = std::fs::read_to_string(format!("/proc/{launcher}/task/{launcher}/children")).unwrap();
-    let init = children.trim();
-    let _old_namespace = std::fs::File::open(format!("/proc/{init}/ns/pid")).unwrap();
-    let worker = rustix::process::Pid::from_raw(launcher).unwrap();
-    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
-    let log = wait_for_daemon_log(&fixture, "crashed session pilot", 1).await;
-    assert!(log.contains("restarted crashed session pilot"), "{log}");
-    let restored = daemon_data(daemon_request(&mut client, attach).await);
-    assert_ne!(original["runtimeInstanceId"], restored["runtimeInstanceId"]);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&std::fs::read(manifest).unwrap()).unwrap(),
-        owned
-    );
+    (server, tokio::io::BufReader::new(stream))
+}
+
+/// osso-kernel, 2026-12-23: a session without messages has no file, and its worker reported a new ID.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_managed_session_without_messages_reopens_with_its_id() {
+    use serde_json::json;
+    const ROOT: &str = "/home/osso/file-manager";
+    let id = "01a2a2d5-adef-7be3-863a-322e7e190104";
+    let fixture = RealDaemonFixture::new();
+    std::fs::create_dir(fixture.path("project")).unwrap();
+    let file = format!("{ROOT}/2026-12-23T12-17-00-000Z_{id}.jsonl");
+    let owned = json!([{"sessionId":id,"cwd":ROOT,"projectFile":file}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, mut client) = start_with_real_project_workers(&fixture).await;
+    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":id});
+    let session = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
+    assert_eq!(session["sessionPath"], file, "{session}");
     fixture.stop(&mut server).await;
 }
 

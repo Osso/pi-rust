@@ -162,10 +162,34 @@ impl SessionManager {
         if exists_sync(&source) {
             self.load_existing_session_file(&source)?;
         } else {
-            self.new_session(None)?;
+            let id = self.unwritten_session_id(&source)?;
+            self.new_session(Some(NewSessionOptions {
+                id,
+                ..Default::default()
+            }))?;
             self.session_file = Some(source);
         }
         Ok(())
+    }
+
+    /// The ID in the name of an absent `<timestamp>_<id>.jsonl`: a session without messages has no file.
+    /// `None` when its metadata counts messages, because then the transcript is lost and the ID must not name an empty one.
+    fn unwritten_session_id(&self, path: &JsString) -> Result<Option<JsString>, SessionManagerError> {
+        let db = self.metadata_control_db_path.as_ref().filter(|db| !db.is_empty());
+        let metadata = db
+            .map(|db| read_session_metadata(db, path).map_err(control_db_error))
+            .transpose()?
+            .flatten();
+        if metadata.is_some_and(|metadata| metadata.message_count > 0) {
+            return Ok(None);
+        }
+        let name = encode_node_utf8(path);
+        let id = std::path::Path::new(&name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.split_once('_'))
+            .map(|(_, id)| JsString::from(id));
+        Ok(id.filter(|id| assert_valid_session_id(id).is_ok()))
     }
 
     pub(super) fn load_existing_session_file(&mut self, path: &JsString) -> Result<(), SessionManagerError> {

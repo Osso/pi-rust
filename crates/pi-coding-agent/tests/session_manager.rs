@@ -327,3 +327,22 @@ mod part_3;
 
 #[path = "session_manager/part_4.rs"]
 mod part_4;
+
+/// A session without messages has no file; its path still names it, unless the transcript was lost.
+#[test]
+fn opening_an_absent_file_keeps_the_id_of_a_session_without_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| JsString::from(dir.path().join(name).to_str().unwrap());
+    let db = path("control.sqlite");
+    let open = |file: &JsString| SessionManager::open_with_control_db(file, None, None, Some(&db)).unwrap();
+    let empty = path("2026-12-23T12-17-00-000Z_empty-session.jsonl");
+    let opened = open(&empty);
+    assert_eq!(opened.get_session_id(), "empty-session");
+    assert_eq!(opened.get_session_file(), Some(&empty));
+
+    let lost = path("2026-12-23T12-17-00-000Z_lost-session.jsonl");
+    let mut metadata = metadata_row(&lost.to_utf8_lossy(), "lost-session", "/tmp", None);
+    metadata.message_count = 2;
+    write_session_metadata(&db, &metadata).unwrap();
+    assert_ne!(open(&lost).get_session_id(), "lost-session");
+}
