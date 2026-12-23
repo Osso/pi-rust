@@ -432,6 +432,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         matches!(setup, WorkerSetup::ManagedRunning).then(|| JsString::from("/tmp/server-managed-session.jsonl"));
 
     Worker {
+        waits_for_schedule: false,
         child: None,
         stdin: None,
         session_id: "s1".into(),
