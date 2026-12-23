@@ -115,6 +115,76 @@ async fn a_task_attached_just_before_a_restart_reaches_the_child_once() {
     );
 }
 
+/// Maintenance, 2026-12-23: a finished child that got a new task ran on at the user's default effort.
+/// The provider then wrote its whole prompt cache again.
+#[tokio::test]
+async fn an_attached_child_keeps_the_effort_it_was_spawned_with() {
+    use pi_coding_agent::bundled_extensions::agents_core::session_factories::AgentSessionChildSession;
+    let create_session: TestCreateSession = Arc::new(|options| {
+        Box::pin(async move {
+            let created = create_agent_session(options).await.map_err(|error| error.message)?;
+            Ok(Arc::new(AgentSessionChildSession::new(created.session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let (env, faux) = test_env_with_faux(faux(), Some(json!({"defaultThinkingLevel": "low"}))).await;
+    let effort_of_next_request = || {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        faux.set_responses(vec![faux_text_response(Arc::clone(&observed), "done")]);
+        move || observed.lock().unwrap()[0].1.clone()
+    };
+
+    let mut options = child_options(&env, Arc::default(), None, None);
+    options.create_session = Arc::clone(&create_session);
+    let control_db = JsString::from(&env.control_db);
+    options.create_session_manager = Arc::new(move |cwd, session_dir, new_session| {
+        let mut manager =
+            SessionManager::create(cwd, session_dir, Some(new_session)).map_err(|error| error.message().clone())?;
+        manager
+            .set_metadata_control_db_path(Some(&control_db), Default::default())
+            .map_err(|error| error.message().clone())?;
+        Ok(manager)
+    });
+    let spawned = create_production_child_agent_session_factory(options)
+        .call(child_input(
+            &env,
+            child_agent(&env, "spawned", "Reader"),
+            SpawnContext::Fresh,
+            "Old task.",
+        ))
+        .await
+        .unwrap();
+    let first_effort = effort_of_next_request();
+    spawned.prompt("Old task.".into(), true).await.unwrap();
+    assert_eq!(first_effort().as_deref(), Some("high"));
+    let session_path = spawned.transcript().unwrap().path.unwrap();
+    spawned.dispose().await.unwrap();
+
+    let agent = attach_until_restart(&env, session_path.clone(), "New task.").await;
+    let attached = create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
+        browser_agent_config_root: None,
+        agent_dir: Some(env.agent_dir.clone().into()),
+        create_session,
+        extension_factories: None,
+        multi_agent_store: None,
+        session_dir: None,
+    })
+    .call(AttachedSessionDispatchInput {
+        recover_foreground: false,
+        active_tool_call_id: None,
+        agent,
+        ctx: env.session.extension_runner().create_context(),
+        prompt: "New task.".into(),
+        signal: None,
+        session_path,
+    })
+    .await
+    .unwrap();
+    let resumed_effort = effort_of_next_request();
+    attached.prompt("New task.".into(), true).await.unwrap();
+    assert_eq!(resumed_effort().as_deref(), Some("high"));
+    attached.dispose().await.unwrap();
+}
+
 async fn reopen(env: &TestEnv, agent: AgentSnapshot) -> Result<Vec<JsString>, JsString> {
     let captured = Arc::new(Captured::default());
     let factory = create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {

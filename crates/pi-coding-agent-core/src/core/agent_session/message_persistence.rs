@@ -83,13 +83,23 @@ impl AgentSession {
         self.inner.retry_attempt.store(0, Ordering::SeqCst);
     }
 
+    /// Records what a later process needs to continue this session with the same model. A sub-agent
+    /// also records its effort: it comes from its spawn, and a later attach would otherwise use the
+    /// user's default, which makes the provider write its whole prompt cache again.
     pub(super) fn persist_current_session_model(&self) {
         if !self.has_model() {
             return;
         }
         let model = self.model();
-        let result = lock(&self.inner.session_manager)
-            .set_session_model(&JsString::from(model.provider), &JsString::from(model.id));
+        let sub_agent_effort = self.is_sub_agent().then(|| self.thinking_level());
+        let mut manager = lock(&self.inner.session_manager);
+        let result = manager
+            .set_session_model(&JsString::from(model.provider), &JsString::from(model.id))
+            .and_then(|()| match sub_agent_effort {
+                Some(effort) => manager.set_session_thinking_level(&effort.as_str().into()),
+                None => Ok(()),
+            });
+        drop(manager);
         if let Err(error) = result {
             crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
         }
