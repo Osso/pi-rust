@@ -343,6 +343,23 @@ pub struct UserMessage {
     pub timestamp: f64,
 }
 
+/// Short hashes of the parts of a provider request, in provider cache order. They name the part that
+/// changed since the previous request of the session when the prompt cache misses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestHashes {
+    /// Model, thinking and the other request settings.
+    pub settings: String,
+    pub tools: String,
+    pub system: String,
+    /// All messages of the request.
+    pub messages: String,
+    /// Set when the messages of the previous request are not a prefix of this request's messages:
+    /// the number of leading messages that are known to be unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchanged_messages: Option<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantMessage {
@@ -367,6 +384,9 @@ pub struct AssistantMessage {
     /// [`Context::prefix_hash`] of the request that produced this message. Local metadata, never sent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_prefix_hash: Option<String>,
+    /// Hashes of the request that produced this message. Local metadata, never sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_hashes: Option<RequestHashes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_generation_result: Option<ImageContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -399,6 +419,7 @@ impl AssistantMessage {
             response_id: None,
             upstream_provider: None,
             request_prefix_hash: None,
+            request_hashes: None,
             image_generation_result: None,
             diagnostics: None,
             usage: Usage::default(),

@@ -50,6 +50,7 @@ fn assistant(content: Vec<AssistantContent>, provider: &str, api: &str, id: &str
         response_id: None,
         upstream_provider: None,
         request_prefix_hash: None,
+        request_hashes: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Default::default(),

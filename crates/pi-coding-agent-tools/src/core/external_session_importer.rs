@@ -396,6 +396,7 @@ fn assistant_message(content: Vec<TextContent>, timestamp: f64, provider: &str) 
         response_id: None,
         upstream_provider: None,
         request_prefix_hash: None,
+        request_hashes: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Usage::default(),

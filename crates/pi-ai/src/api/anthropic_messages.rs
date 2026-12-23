@@ -50,6 +50,7 @@ use pi_js_compat::number::js_number_value;
 mod events;
 mod messages;
 mod params;
+mod request_hashes;
 use events::{
     apply_content_block_delta, apply_content_block_start, apply_content_block_stop, apply_message_delta,
     apply_message_start, done_reason,
@@ -410,12 +411,19 @@ fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, Opti
     Some((model.to_owned(), provider.to_owned(), duration.map(str::to_owned)))
 }
 
+struct PreparedRequest {
+    request: SdkRequest,
+    retry_header_overridden: bool,
+    is_oauth: bool,
+    hashes: crate::types::RequestHashes,
+}
+
 async fn prepare_anthropic_request(
     model: &Model,
     context: &Context,
     options: &StreamOptions,
     anthropic: &AnthropicOptions,
-) -> Result<(SdkRequest, bool, bool), JsString> {
+) -> Result<PreparedRequest, JsString> {
     let api_key = options.request.api_key.as_ref().filter(|key| !key.is_empty());
     assert_request_auth(&model.provider, api_key, options.request.headers.as_ref())?;
     let is_oauth = api_key.is_some_and(is_oauth_token);
@@ -437,7 +445,12 @@ async fn prepare_anthropic_request(
         .headers
         .keys()
         .any(|name| name.eq_ignore_ascii_case("x-stainless-retry-count"));
-    Ok((request, retry_header_overridden, is_oauth))
+    Ok(PreparedRequest {
+        request,
+        retry_header_overridden,
+        is_oauth,
+        hashes: request_hashes::hash_request(&params, &context.messages),
+    })
 }
 
 async fn drive_stream(
@@ -448,8 +461,13 @@ async fn drive_stream(
     anthropic: &AnthropicOptions,
     output: &mut AssistantMessage,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
-    let (request, retry_header_overridden, is_oauth) =
-        prepare_anthropic_request(model, context, options, anthropic).await?;
+    let PreparedRequest {
+        request,
+        retry_header_overridden,
+        is_oauth,
+        hashes,
+    } = prepare_anthropic_request(model, context, options, anthropic).await?;
+    output.request_hashes = Some(hashes);
     let response = match send_with_retries(&request, options, retry_header_overridden).await {
         Ok(response) => response,
         Err(error) => {

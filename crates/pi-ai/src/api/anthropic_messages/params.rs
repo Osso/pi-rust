@@ -66,7 +66,7 @@ fn insert_system_param(params: &mut JsObject, context: &Context, is_oauth: bool,
     }
 }
 
-fn text_block(text: &str, cache_control: Option<&JsValue>) -> JsValue {
+pub(super) fn text_block(text: &str, cache_control: Option<&JsValue>) -> JsValue {
     let mut block = JsObject::new();
     block.insert("type".into(), JsValue::String("text".into()));
     block.insert("text".into(), JsValue::String(text.into()));
