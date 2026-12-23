@@ -191,7 +191,7 @@ fn summarize_entries(
             .collect::<HashSet<_>>();
         flags.push((flag.field(), paths));
     }
-    Ok(entries
+    let mut summaries = entries
         .into_iter()
         .map(|entry| {
             let mut summary = make_session_summary(entry, owned, resumable, supervisor_id);
@@ -219,7 +219,10 @@ fn summarize_entries(
             }
             summary
         })
-        .collect())
+        .collect::<Vec<_>>();
+    #[cfg(target_os = "linux")]
+    crate::cli::server_deployments::mark_permissions(&mut summaries)?;
+    Ok(summaries)
 }
 
 /// The RFC3339 due time of each waiting `schedule_resume`, by session path.

@@ -1,4 +1,4 @@
-//! A saved preference is not a signing grant. Only a live worker with a current API lease can sign.
+//! A saved preference is not a signing grant. Only a live worker can sign, and a managed one needs a current API lease.
 use super::server_command::{ClientPeer, CommandContext, ServerState, SharedWorker};
 use super::server_worker::{control_db_path, project_location, read_projects_mapping, valid_project_id};
 use crate::core::session_control_db::{
@@ -8,7 +8,7 @@ use crate::core::session_control_db::{
 use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,16 +51,50 @@ fn read_registered_projects() -> Option<HashSet<String>> {
     Some(registered)
 }
 
+/// The administrator's `<project> <session id>` rows for ordinary sessions of this host, by session ID.
+/// A session can change its directory but not its attested ID. `PI_PROJECT_SESSIONS` replaces the path for tests.
+fn read_host_sessions() -> HashMap<JsString, String> {
+    let path = std::env::var_os("PI_PROJECT_SESSIONS").unwrap_or_else(|| "/etc/pi-projects/sessions".into());
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|rows| parse_host_sessions(&rows))
+        .unwrap_or_default()
+}
+
+/// One invalid or repeated row makes every ordinary session ineligible.
+fn parse_host_sessions(rows: &str) -> Option<HashMap<JsString, String>> {
+    let mut sessions = HashMap::new();
+    for row in rows
+        .lines()
+        .filter(|row| !row.trim().is_empty() && !row.trim_start().starts_with('#'))
+    {
+        let [project, session] = row.split_whitespace().collect::<Vec<_>>().try_into().ok()?;
+        if !valid_project_id(project) || sessions.insert(session.into(), project.to_owned()).is_some() {
+            return None;
+        }
+    }
+    Some(sessions)
+}
+
+pub(super) fn read_host_session_project(id: &JsString) -> Option<String> {
+    read_host_sessions().remove(id)
+}
+
 pub(super) fn mark_permissions(summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
+    let host_sessions = read_host_sessions();
+    let targets = summaries
+        .iter_mut()
+        .filter_map(|summary| Target::from_summary(summary, &host_sessions).map(|target| (summary, target)))
+        .collect::<Vec<_>>();
+    if targets.is_empty() {
+        return Ok(());
+    }
     let registered = read_registered_projects().unwrap_or_default();
     let db = control_db_path()?;
     let deployments = ReleasePermission::Deployments.list(&db)?;
     let journal = ReleasePermission::Journal.list(&db)?;
-    for summary in summaries {
-        let Some(target) = Target::from_summary(summary) else {
-            continue;
-        };
-        if registered.contains(&target.project) {
+    for (summary, target) in targets {
+        if !target.managed || registered.contains(&target.project) {
             summary.insert("deployEligible".into(), JsValue::Bool(true));
         }
         for (field, rows) in [("allowDeployments", &deployments), ("journalAccess", &journal)] {
@@ -80,32 +114,56 @@ struct Target {
     id: JsString,
     path: JsString,
     project: String,
+    /// False for an ordinary session that the administrator listed. It has no sandbox, so no lease.
+    managed: bool,
 }
 
 impl Target {
-    fn from_summary(summary: &JsObject) -> Option<Self> {
+    fn from_summary(summary: &JsObject, host_sessions: &HashMap<JsString, String>) -> Option<Self> {
         let id = summary.get("sessionId")?.as_string()?.clone();
         let path = summary.get("sessionPath")?.as_string()?.clone();
-        let project = summary.get("projectId")?.as_string()?.to_utf8().ok()?;
-        (project_location(&path)?.0 == project).then_some(Self { id, path, project })
+        let Some(project) = summary.get("projectId") else {
+            let project = host_sessions.get(&id)?.clone();
+            return Some(Self {
+                id,
+                path,
+                project,
+                managed: false,
+            });
+        };
+        let project = project.as_string()?.to_utf8().ok()?;
+        (project_location(&path)?.0 == project).then_some(Self {
+            id,
+            path,
+            project,
+            managed: true,
+        })
     }
 
     fn from_worker(worker: &super::server_command::Worker) -> Option<Self> {
-        if !worker.project_worker || worker.tool_session || worker.tool_owner.is_some() || worker.session_id.is_empty()
-        {
+        if worker.tool_session || worker.tool_owner.is_some() || worker.session_id.is_empty() {
             return None;
         }
         let path = worker.session_path.clone()?;
+        if !worker.project_worker {
+            return Some(Self {
+                id: worker.session_id.clone(),
+                path,
+                project: read_host_session_project(&worker.session_id)?,
+                managed: false,
+            });
+        }
         let project = project_location(&worker.cwd)?.0;
         (project_location(&path)?.0 == project).then(|| Self {
             id: worker.session_id.clone(),
             path,
             project,
+            managed: true,
         })
     }
 
     fn eligible(&self) -> bool {
-        read_registered_projects().is_some_and(|projects| projects.contains(&self.project))
+        !self.managed || read_registered_projects().is_some_and(|projects| projects.contains(&self.project))
     }
 
     fn read_choice(&self, db: &JsString, permission: ReleasePermission) -> Result<bool, JsString> {
@@ -152,7 +210,7 @@ pub(super) fn can_sign(
     {
         return false;
     }
-    has_live_lease(&worker)
+    !target.managed || has_live_lease(&worker)
 }
 
 fn has_live_lease(worker: &SharedWorker) -> bool {
@@ -249,10 +307,12 @@ async fn set_permission(
         return Ok(());
     };
     let user_revocation = !enabled && matches!(peer, ClientPeer::User);
-    let Some(target) = Target::from_summary(&summary).filter(|t| user_revocation || t.eligible()) else {
+    let Some(target) =
+        Target::from_summary(&summary, &read_host_sessions()).filter(|t| user_revocation || t.eligible())
+    else {
         context.fail(
             "not_allowed",
-            "Release Manager access requires a registered managed project main",
+            "Release Manager access requires a registered managed project main or a main listed in /etc/pi-projects/sessions",
         );
         return Ok(());
     };

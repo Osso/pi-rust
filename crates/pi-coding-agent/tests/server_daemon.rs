@@ -25,6 +25,9 @@ mod device_push;
 #[cfg(target_os = "linux")]
 #[path = "server_daemon/file_manager_pilot.rs"]
 mod file_manager_pilot;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/host_deployments.rs"]
+mod host_deployments;
 #[path = "server_daemon/hub_links.rs"]
 mod hub_links;
 #[path = "server_daemon/idle_unload.rs"]

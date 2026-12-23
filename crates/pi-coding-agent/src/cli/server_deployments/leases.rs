@@ -21,6 +21,9 @@ pub(super) async fn change(
     {
         return Err("Deployment target changed during lookup".into());
     }
+    if !target.managed {
+        return target.save(&db, permission, enabled);
+    }
     if !enabled {
         target.save(&db, permission, false)?;
         if target.eligible() && target.read_endpoint_required(&db)? {

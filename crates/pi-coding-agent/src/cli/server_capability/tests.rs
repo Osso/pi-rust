@@ -202,6 +202,7 @@ fn run_with_project_mapping() -> bool {
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
             .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
+            .env("PI_PROJECT_SESSIONS", dir.path().join("sessions"))
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -342,6 +343,57 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     );
     root_worker.lock().unwrap().deployment = None;
     assert_deploy_denied(request_logs().await, "journal needs a live endpoint lease");
+}
+
+#[tokio::test]
+async fn deploy_signs_for_a_listed_host_session_with_the_listed_project() {
+    if !run_with_project_mapping() {
+        return;
+    }
+    let listed = std::env::var_os("PI_PROJECT_SESSIONS").unwrap();
+    let op = json!({"action":"app.activate","hostId":"aso","appId":"enpass-gui",
+        "releaseDigest":format!("sha256:{ARGUMENT_SHA256}")});
+    let host = fixture(true);
+    let deploy = || sign(&host, "deploy", op.clone());
+    let (path, root): (JsString, JsString) = ("/root.jsonl".into(), "root".into());
+    let allow = |project: &str, enabled| {
+        ReleasePermission::Deployments
+            .write(&host.db, &path, &root, project, enabled)
+            .unwrap();
+    };
+    allow("enpass-gui", true);
+    assert_deploy_denied(deploy().await, "a saved choice does not replace the missing list");
+    std::fs::write(&listed, "enpass-gui another-session\n").unwrap();
+    assert_deploy_denied(deploy().await, "another session is listed");
+
+    std::fs::write(&listed, "# aso apps\nenpass-gui root\n").unwrap();
+    let key = key_fingerprint(&host.name).await.unwrap();
+    let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
+    let reply = deploy().await;
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public);
+    assert_eq!(payload["projectId"], "enpass-gui");
+    assert_eq!(payload["sessionId"], "root");
+    assert_eq!(payload["op"], op);
+    let logs = json!({"action":"app.logs","hostId":"aso","appId":"enpass-gui"});
+    assert_deploy_denied(sign(&host, "deploy", logs).await, "journal access is a separate choice");
+    let browser = sign(&host, "browser", browser_op()).await;
+    let payload = verified_payload(browser["token"].as_str().unwrap(), public);
+    assert!(payload.get("projectId").is_none());
+
+    for invalid in ["other root", "Bad-Name third", "lonely", "one two three"] {
+        std::fs::write(&listed, format!("enpass-gui root\n{invalid}\n")).unwrap();
+        assert_deploy_denied(deploy().await, invalid);
+    }
+    std::fs::write(&listed, "other root\n").unwrap();
+    assert_deploy_denied(deploy().await, "the choice belongs to the project it was made for");
+    std::fs::write(&listed, "enpass-gui root\n").unwrap();
+    let worker = host.state.workers.lock().unwrap()[&root].clone();
+    worker.lock().unwrap().tool_session = true;
+    assert_deploy_denied(deploy().await, "a tool worker has no grant");
+    worker.lock().unwrap().tool_session = false;
+    allow("enpass-gui", false);
+    assert_deploy_denied(deploy().await, "the choice is off");
 }
 
 fn assert_deploy_denied(reply: Value, reason: &str) {

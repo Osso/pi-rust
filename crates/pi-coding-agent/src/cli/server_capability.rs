@@ -238,7 +238,10 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
 
 fn sign_deploy(signer: &Signer, capability: &'static str, session: AttestedSession, op: Map<String, Value>) -> Value {
     let Some(project) = session.deploy_project.as_deref() else {
-        return error("not_allowed", "Deploy requires a managed project session");
+        return error(
+            "not_allowed",
+            "Deploy requires a managed project session or a session listed in /etc/pi-projects/sessions",
+        );
     };
     let (permission, label) = if op["action"] == "app.logs" {
         (ReleasePermission::Journal, "Journal access")
@@ -303,11 +306,17 @@ async fn attest(
         return Err("Session attestation failed".to_owned());
     }
     let active = reply["status"] == "known" && reply["state"] == "active";
-    Ok(active.then(|| AttestedSession {
-        id: reply["sessionId"].as_str().unwrap_or_default().into(),
+    if !active {
+        return Ok(None);
+    }
+    let id = reply["sessionId"].as_str().unwrap_or_default().into();
+    Ok(Some(AttestedSession {
+        deploy_project: deploy
+            .then(|| server_deployments::read_host_session_project(&id))
+            .flatten(),
+        id,
         name: reply["label"].clone(),
         root_ref: reply["rootRef"].clone(),
-        deploy_project: None,
     }))
 }
 
