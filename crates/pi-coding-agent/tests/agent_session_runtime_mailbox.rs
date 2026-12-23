@@ -15,6 +15,8 @@ mod finalize;
 #[path = "support/peak_memory.rs"]
 mod peak_memory;
 
+#[path = "agent_session_runtime_mailbox_order.rs"]
+mod order;
 #[path = "agent_session_runtime_mailbox_prompt.rs"]
 mod prompt_boundary;
 #[path = "agent_session_runtime_mailbox_user_steering.rs"]

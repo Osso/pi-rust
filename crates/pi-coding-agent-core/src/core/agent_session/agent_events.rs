@@ -68,6 +68,16 @@ impl AgentSession {
 
     pub(super) fn steer_agent(&self, message: AgentMessage) {
         self.inner.agent.steer(message);
+        self.start_deadline_for_steering();
+    }
+
+    /// [`Self::steer_agent`] for accepted mail, which the transcript stores at once.
+    pub(super) fn steer_agent_with_mail(&self, message: AgentMessage) {
+        self.inner.agent.steer_recorded(message);
+        self.start_deadline_for_steering();
+    }
+
+    fn start_deadline_for_steering(&self) {
         if lock(&self.inner.multi_agent_active_tools).is_empty() {
             self.start_thinking_phase_deadline();
         }

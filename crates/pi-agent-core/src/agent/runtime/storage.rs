@@ -5,6 +5,8 @@ use super::*;
 struct PendingMessageBatch {
     identity: Arc<()>,
     messages: Vec<AgentMessage>,
+    /// The caller already stored these messages in the transcript.
+    recorded: bool,
 }
 
 pub(super) struct PendingMessageQueue {
@@ -24,7 +26,23 @@ impl PendingMessageQueue {
         self.batches.push(PendingMessageBatch {
             identity: Arc::new(()),
             messages: vec![message],
+            recorded: false,
         });
+    }
+
+    /// Queues a message that the transcript already holds. It goes ahead of the messages that the
+    /// transcript does not hold yet, so the model reads all of them in transcript order.
+    pub(super) fn enqueue_recorded(&mut self, message: AgentMessage) {
+        let batch = PendingMessageBatch {
+            identity: Arc::new(()),
+            messages: vec![message],
+            recorded: true,
+        };
+        self.batches.insert(self.recorded_count(), batch);
+    }
+
+    fn recorded_count(&self) -> usize {
+        self.batches.iter().take_while(|batch| batch.recorded).count()
     }
 
     pub(super) fn enqueue_batch(&mut self, messages: Vec<AgentMessage>) -> Option<Arc<()>> {
@@ -35,6 +53,7 @@ impl PendingMessageQueue {
         self.batches.push(PendingMessageBatch {
             identity: Arc::clone(&identity),
             messages,
+            recorded: false,
         });
         Some(identity)
     }
@@ -43,17 +62,14 @@ impl PendingMessageQueue {
         !self.batches.is_empty()
     }
 
+    /// `OneAtATime` limits the messages that are not recorded. Recorded ones all go at once: a reply
+    /// between them would not be in transcript order.
     pub(super) fn drain(&mut self) -> Vec<AgentMessage> {
-        match self.mode {
-            QueueMode::All => self.clear(),
-            QueueMode::OneAtATime => {
-                if self.batches.is_empty() {
-                    Vec::new()
-                } else {
-                    self.batches.remove(0).messages
-                }
-            }
-        }
+        let count = match self.mode {
+            QueueMode::All => self.batches.len(),
+            QueueMode::OneAtATime => self.batches.len().min(self.recorded_count() + 1),
+        };
+        self.batches.drain(..count).flat_map(|batch| batch.messages).collect()
     }
 
     pub(super) fn remove_batch(&mut self, identity: &Arc<()>) {

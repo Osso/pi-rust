@@ -15,6 +15,12 @@ pub(super) struct MailboxPrompt {
     pub(super) following: Vec<MailboxPrompt>,
 }
 
+impl MailboxPrompt {
+    pub(super) fn user_message(&self) -> AgentMessage {
+        create_user_message(&self.text, &mailbox_images(&self.messages), Some(self.source))
+    }
+}
+
 /// Each message the user typed stays a separate interactive prompt with exactly that text; other
 /// mail that arrived in a row shares one extension prompt.
 fn group_mailbox_prompts(
@@ -278,9 +284,8 @@ impl AgentSession {
 
     pub(super) fn steer_mailbox_prompts(&self, prompts: &[MailboxPrompt]) -> Result<(), AgentSessionError> {
         for prompt in prompts {
-            let images = mailbox_images(&prompt.messages);
-            let message = create_user_message(&prompt.text, &images, Some(prompt.source));
-            self.steer_agent(message.clone());
+            let message = prompt.user_message();
+            self.steer_agent_with_mail(message.clone());
             self.accept_runtime_mailbox_messages(&prompt.messages, Some(&message))?;
         }
         Ok(())

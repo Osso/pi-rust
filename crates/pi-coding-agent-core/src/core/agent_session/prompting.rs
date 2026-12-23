@@ -52,10 +52,9 @@ impl AgentSession {
             .prompt_turn_inner(text, &options, mailbox.map(|prompt| prompt.messages.as_slice()))
             .await;
         match result {
-            Ok(Some(prompt)) => {
+            Ok(Some(mut prompt)) => {
                 if let Some(mailbox) = mailbox {
-                    self.accept_runtime_mailbox_messages(&mailbox.messages, prompt.messages.first())?;
-                    self.steer_mailbox_prompts(&mailbox.following)?;
+                    self.accept_prompt_mail(mailbox, &mut prompt.messages)?;
                 }
                 if let Some(preflight) = &preflight {
                     preflight(true);
@@ -78,6 +77,21 @@ impl AgentSession {
                 Err(error)
             }
         }
+    }
+
+    /// Stores the mail that starts this run and adds the mail that follows it, in the same order.
+    fn accept_prompt_mail(
+        &self,
+        mailbox: &MailboxPrompt,
+        prompt_messages: &mut Vec<AgentMessage>,
+    ) -> Result<(), AgentSessionError> {
+        self.accept_runtime_mailbox_messages(&mailbox.messages, prompt_messages.first())?;
+        for (index, following) in mailbox.following.iter().enumerate() {
+            let message = following.user_message();
+            self.accept_runtime_mailbox_messages(&following.messages, Some(&message))?;
+            prompt_messages.insert(index + 1, message);
+        }
+        Ok(())
     }
 
     pub(super) async fn prompt_turn_inner(
@@ -177,7 +191,7 @@ impl AgentSession {
         let images = images.unwrap_or_default();
         if let Some(batch) = mailbox_messages {
             let message = create_user_message(text, images, options.source.or(Some(InputSource::Extension)));
-            self.steer_agent(message.clone());
+            self.steer_agent_with_mail(message.clone());
             self.accept_runtime_mailbox_messages(batch, Some(&message))?;
             return Ok(true);
         }

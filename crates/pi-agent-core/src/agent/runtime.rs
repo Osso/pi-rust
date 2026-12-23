@@ -567,6 +567,16 @@ impl Agent {
     /// Queues a steering message and ends an interruptible content block before stopping the request.
     pub fn steer(&self, message: AgentMessage) {
         Self::queue_lock(&self.inner.steering_queue).enqueue(message);
+        self.interrupt_request_for_steering();
+    }
+
+    /// [`Self::steer`] for a message that the caller stores in the transcript at once.
+    pub fn steer_recorded(&self, message: AgentMessage) {
+        Self::queue_lock(&self.inner.steering_queue).enqueue_recorded(message);
+        self.interrupt_request_for_steering();
+    }
+
+    fn interrupt_request_for_steering(&self) {
         let should_abort_request = {
             let mut storage = self.state_lock();
             if !storage.is_model_request_active || storage.response_ended {
