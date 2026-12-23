@@ -18,6 +18,13 @@ pub(super) use leases::{launch, register, release, shutdown};
 // Registration, refresh and toggles all span an asynchronous helper call.
 static CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Registrations and renewals wait here before they take `CHANGES`, so a signature or a toggle
+/// waits for at most one of them.
+static BACKGROUND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The longest time that a signature waits for a missing lease.
+pub(super) const LEASE_WAIT: Duration = Duration::from_secs(20);
+
 pub struct Lease {
     scope: String,
     expires: Instant,
@@ -208,27 +215,40 @@ pub(super) fn allows_deployments(db: &JsString, id: &JsString, path: &JsString) 
     Ok(target.eligible() && target.read_choice(db, ReleasePermission::Deployments)?)
 }
 
-pub(super) fn can_sign(
+/// Why a session cannot sign a Release Manager request now.
+pub(super) enum SignRefusal {
+    /// The saved choice is off.
+    Off,
+    Ineligible,
+    Unavailable(JsString),
+}
+
+/// Checks the saved choice and gets the lease of a managed worker that has none yet, as after a restart.
+pub(super) async fn check_signing(
     state: &ServerState,
     db: &JsString,
     id: &JsString,
     project: &str,
     permission: ReleasePermission,
-) -> bool {
-    let Some(worker) = super::server_command_handlers::find_worker(state, id) else {
-        return false;
+) -> Result<(), SignRefusal> {
+    let worker = super::server_command_handlers::find_worker(state, id).ok_or(SignRefusal::Ineligible)?;
+    let target = Target::from_worker(&worker.lock().expect("worker lock"))
+        .filter(|target| target.id == *id && target.project == project && target.eligible())
+        .ok_or(SignRefusal::Ineligible)?;
+    let require_choice = || match target.read_choice(db, permission) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(SignRefusal::Off),
+        Err(error) => Err(SignRefusal::Unavailable(error)),
     };
-    let Some(target) = Target::from_worker(&worker.lock().expect("worker lock")) else {
-        return false;
-    };
-    if target.id != *id
-        || target.project != project
-        || !target.eligible()
-        || target.read_choice(db, permission) != Ok(true)
-    {
-        return false;
+    require_choice()?;
+    if !target.managed || has_live_lease(&worker) {
+        return Ok(());
     }
-    !target.managed || has_live_lease(&worker)
+    leases::obtain(&worker, &target, db)
+        .await
+        .map_err(|error| SignRefusal::Unavailable(JsString::from("no network lease: ") + &error))?;
+    // The user can turn the choice off during the wait.
+    require_choice()
 }
 
 fn has_live_lease(worker: &SharedWorker) -> bool {

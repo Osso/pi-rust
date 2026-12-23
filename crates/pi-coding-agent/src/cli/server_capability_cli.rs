@@ -10,6 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
 use super::server_capability::SOCKET;
+use super::server_deployments::LEASE_WAIT;
 
 fn socket_path() -> Result<PathBuf, JsString> {
     if crate::config::is_project_worker() {
@@ -57,7 +58,7 @@ pub(super) async fn call(path: &Path, frame: &Value) -> io::Result<Value> {
         BufReader::new(&mut stream).read_line(&mut line).await?;
         serde_json::from_str(&line).map_err(io::Error::other)
     };
-    tokio::time::timeout(Duration::from_secs(5), exchange)
+    tokio::time::timeout(LEASE_WAIT + Duration::from_secs(5), exchange)
         .await
         .map_err(|_| io::Error::other("pi server did not answer"))?
 }

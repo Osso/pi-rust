@@ -22,7 +22,7 @@ use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation
 use super::server_command::ServerState;
 use super::server_daemon::project_models::{Relay, bind_relay};
 use super::server_daemon::project_supervisor::{authenticate, registered_project};
-use super::server_deployments;
+use super::server_deployments::{self, LEASE_WAIT, SignRefusal};
 use super::server_worker::read_projects_mapping;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::{ReleasePermission, SessionCapability};
@@ -153,11 +153,12 @@ async fn serve(listener: UnixListener, host_uid: u32, signer: Arc<Result<Signer,
 }
 
 async fn serve_client(mut stream: UnixStream, host_uid: u32, signer: Arc<Result<Signer, String>>) {
-    let result = tokio::time::timeout(DEADLINE, async {
+    let result = tokio::time::timeout(DEADLINE + LEASE_WAIT, async {
         let peer = rustix::net::sockopt::socket_peercred(&stream)?;
         let project_uid = (peer.uid.as_raw() != host_uid).then_some(peer.uid.as_raw());
         let pid = peer.pid.as_raw_nonzero().get() as u32;
-        let reply = match (read_request(&mut stream).await?, signer.as_ref()) {
+        let request = tokio::time::timeout(DEADLINE, read_request(&mut stream)).await??;
+        let reply = match (request, signer.as_ref()) {
             (None, _) => error("invalid_request", "Expected a public_key or sign request"),
             (_, Err(message)) => error("unavailable", message),
             (Some(Request::PublicKey), Ok(signer)) if project_uid.is_none() => public_key(signer),
@@ -176,7 +177,10 @@ async fn serve_client(mut stream: UnixStream, host_uid: u32, signer: Arc<Result<
     })
     .await;
     if let Ok(Err(error)) = result
-        && !matches!(error.kind(), io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset)
+        && !matches!(
+            error.kind(),
+            io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::TimedOut
+        )
     {
         eprintln!("pi server: capability client: {error}");
     }
@@ -218,7 +222,7 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
     // attested active session: Secrets Broker asks the human before it grants.
     let (flag, label) = match verifier {
         "browser" => (SessionCapability::BrowserUse, "Browser use"),
-        "deploy" => return sign_deploy(signer, capability, session, op),
+        "deploy" => return sign_deploy(signer, capability, session, op).await,
         "enpass" => return signed(signer, verifier, capability, session, op),
         _ => (SessionCapability::ComputerUse, "Computer use"),
     };
@@ -236,7 +240,12 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
     signed(signer, verifier, capability, session, op)
 }
 
-fn sign_deploy(signer: &Signer, capability: &'static str, session: AttestedSession, op: Map<String, Value>) -> Value {
+async fn sign_deploy(
+    signer: &Signer,
+    capability: &'static str,
+    session: AttestedSession,
+    op: Map<String, Value>,
+) -> Value {
     let Some(project) = session.deploy_project.as_deref() else {
         return error(
             "not_allowed",
@@ -248,11 +257,20 @@ fn sign_deploy(signer: &Signer, capability: &'static str, session: AttestedSessi
     } else {
         (ReleasePermission::Deployments, "Deploy")
     };
-    if !server_deployments::can_sign(&signer.state, &signer.db, &session.id, project, permission) {
-        return error(
-            "not_allowed",
-            format!("{label} is off for session {}", session.id.to_utf8_lossy()),
-        );
+    let checked = server_deployments::check_signing(&signer.state, &signer.db, &session.id, project, permission).await;
+    if let Err(refusal) = checked {
+        let id = session.id.to_utf8_lossy();
+        return match refusal {
+            SignRefusal::Off => error("not_allowed", format!("{label} is off for session {id}")),
+            SignRefusal::Ineligible => error(
+                "not_allowed",
+                format!("Session {id} is not a live main session of a registered project"),
+            ),
+            SignRefusal::Unavailable(reason) => error(
+                "unavailable",
+                format!("{label} cannot sign for session {id}: {}", reason.to_utf8_lossy()),
+            ),
+        };
     }
     signed(signer, "deploy", capability, session, op)
 }

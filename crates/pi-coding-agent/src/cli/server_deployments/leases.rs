@@ -64,6 +64,21 @@ async fn lease_worker_scope(worker: &SharedWorker, target: &Target, scope: &str)
     save_release_scope(&control_db()?, scope, &target.path, &target.id).map_err(|error| error.message().clone())
 }
 
+/// Gets the lease that `worker` still needs for a saved choice.
+pub(super) async fn obtain(worker: &SharedWorker, target: &Target, db: &JsString) -> Result<(), JsString> {
+    let lease = async {
+        let _guard = CHANGES.lock().await;
+        if has_live_lease(worker) || !target.read_endpoint_required(db)? {
+            return Ok(());
+        }
+        let scope = worker_scope(worker).ok_or_else(|| JsString::from("No live deployment scope"))?;
+        lease_worker_scope(worker, target, &scope).await
+    };
+    tokio::time::timeout(LEASE_WAIT, lease)
+        .await
+        .unwrap_or_else(|_| Err(format!("not ready within {} seconds", LEASE_WAIT.as_secs()).into()))
+}
+
 /// Renews the session's scopes from before a daemon restart, whose jobs still run, and forgets empty ones.
 async fn renew_surviving_scopes(target: &Target, current: &str) -> Result<(), JsString> {
     let db = control_db()?;
@@ -138,6 +153,7 @@ async fn reconcile(state: &ServerState, id: &JsString, worker: &SharedWorker) ->
 }
 
 pub(in crate::cli) async fn register(state: &ServerState, id: &JsString, worker: &SharedWorker) {
+    let _turn = BACKGROUND.lock().await;
     let _guard = CHANGES.lock().await;
     if let Err(error) = reconcile(state, id, worker).await {
         eprintln!(
@@ -151,8 +167,13 @@ pub(in crate::cli) async fn register(state: &ServerState, id: &JsString, worker:
 pub(in crate::cli) fn launch(state: &Arc<ServerState>) -> tokio::task::JoinHandle<()> {
     let state = Arc::clone(state);
     tokio::spawn(async move {
+        // A cycle takes one helper call per scope. That time counts toward the period, so a lease does
+        // not expire while the other scopes are renewed.
+        let period = Duration::from_secs(30);
+        let mut cycles = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        cycles.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tokio::time::sleep(Duration::from_secs(30)).await;
+            cycles.tick().await;
             let workers = state.workers.lock().expect("worker map").clone();
             for (id, worker) in workers {
                 if worker.lock().expect("worker lock").project_worker {

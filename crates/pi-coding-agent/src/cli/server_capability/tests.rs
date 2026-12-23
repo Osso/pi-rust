@@ -203,6 +203,7 @@ pub(in crate::cli) fn run_with_project_mapping() -> bool {
             .env(CHILD, "1")
             .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
             .env("PI_PROJECT_SESSIONS", dir.path().join("sessions"))
+            .env("PI_PROJECT_NETWORK_COMMAND", "false")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -264,13 +265,6 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
             .write(&peer.db, &sibling_path, &sibling_id, "alpha", true)
             .unwrap();
     }
-    assert!(server_deployments::can_sign(
-        &peer.state,
-        &peer.db,
-        &sibling_id,
-        "alpha",
-        ReleasePermission::Deployments
-    ));
     assert_deploy_denied(request_deploy().await, "a session cannot use a sibling's grant");
 
     peer.allowed.store(false, Ordering::SeqCst);
@@ -278,7 +272,11 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     let deployments = ReleasePermission::Deployments;
     deployments.write(&peer.db, &root_path, &root, "alpha", true).unwrap();
     let lease = root_worker.lock().unwrap().deployment.take();
-    assert_deploy_denied(request_deploy().await, "a saved choice needs a live lease");
+    let missing = request_deploy().await;
+    assert_eq!(
+        missing["code"], "unavailable",
+        "a saved choice needs a live lease: {missing}"
+    );
     root_worker.lock().unwrap().deployment = lease;
 
     let key = key_fingerprint(&peer.name).await.unwrap();
@@ -342,7 +340,170 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         "journal cannot grant status",
     );
     root_worker.lock().unwrap().deployment = None;
-    assert_deploy_denied(request_logs().await, "journal needs a live endpoint lease");
+    let missing = request_logs().await;
+    assert_eq!(
+        missing["code"], "unavailable",
+        "journal needs a live endpoint lease: {missing}"
+    );
+}
+
+/// Runs the calling test in a child process whose fixture helper and scopes are in the returned directory.
+fn run_with_network_helper() -> Option<std::path::PathBuf> {
+    if let Some(root) = std::env::var_os("PI_PROJECT_SCOPE_CGROUP_ROOT") {
+        return Some(root.into());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let helper = dir.path().join("helper");
+    // Records the call, then waits while `hold` exists and fails while `refuse` exists.
+    let script = "#!/bin/sh\ncd \"$(dirname \"$0\")\"\necho \"$1 $2\" >> calls\n\
+        while [ -e hold ]; do sleep 0.05; done\n\
+        if [ -e refuse ]; then echo refused by test >&2; exit 65; fi\n";
+    std::fs::write(&helper, script).unwrap();
+    std::fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let uid = rustix::process::getuid().as_raw();
+    std::fs::write(dir.path().join("projects"), format!("alpha {uid} /alpha\n")).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env("PI_PROJECT_SCOPE_CGROUP_ROOT", dir.path())
+        .env("PI_PROJECT_NETWORK_COMMAND", &helper)
+        .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed; 0 failed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    None
+}
+
+/// The managed session `root` as a server restart leaves it: choice on, new worker scope, no lease.
+fn restarted_session(
+    helper: &std::path::Path,
+    permission: ReleasePermission,
+) -> (Fixture, crate::cli::server_command::SharedWorker) {
+    let fixture = fixture_for(true, true);
+    let root: JsString = "root".into();
+    let worker = fixture.state.workers.lock().unwrap()[&root].clone();
+    let pid = std::process::id();
+    std::fs::write(helper.join(pid.to_string()), "0::/pi-project-root.scope").unwrap();
+    let path = {
+        let mut worker = worker.lock().unwrap();
+        worker.pid = Some(pid);
+        worker.deployment = None;
+        worker.session_path.clone().unwrap()
+    };
+    permission.write(&fixture.db, &path, &root, "alpha", true).unwrap();
+    (fixture, worker)
+}
+
+fn deploy_status_op() -> Value {
+    json!({"action":"app.status","hostId":"sakuin","appId":"sakuin.org"})
+}
+
+fn helper_calls(helper: &std::path::Path) -> String {
+    std::fs::read_to_string(helper.join("calls")).unwrap_or_default()
+}
+
+/// agent-server, 2026-12-23: signing before the first lease after a restart said "Deploy is off".
+#[tokio::test]
+async fn signing_after_a_restart_gets_the_missing_lease_first() {
+    let Some(helper) = run_with_network_helper() else {
+        return;
+    };
+    let (fixture, worker) = restarted_session(&helper, ReleasePermission::Deployments);
+    let reply = sign(&fixture, "deploy", deploy_status_op()).await;
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_eq!(helper_calls(&helper), "pi-project-root.scope deploy-on\n");
+    assert_eq!(sign(&fixture, "deploy", deploy_status_op()).await["status"], "ok");
+    assert_eq!(helper_calls(&helper).lines().count(), 1, "the lease is kept");
+    let logs = json!({"action":"app.logs","hostId":"sakuin","appId":"sakuin.org"});
+    let denied = sign(&fixture, "deploy", logs.clone()).await;
+    assert_eq!(denied["message"], "Journal access is off for session root");
+
+    let path = worker.lock().unwrap().session_path.clone().unwrap();
+    worker.lock().unwrap().deployment = None;
+    let journal = ReleasePermission::Journal;
+    journal
+        .write(&fixture.db, &path, &"root".into(), "alpha", true)
+        .unwrap();
+    assert_eq!(
+        sign(&fixture, "deploy", logs).await["status"],
+        "ok",
+        "journal access gets the lease too"
+    );
+}
+
+/// Each registration holds the helper for seconds, so a signature must not wait for all of them.
+#[tokio::test]
+async fn signing_goes_ahead_of_queued_registrations() {
+    let Some(helper) = run_with_network_helper() else {
+        return;
+    };
+    let (fixture, _) = restarted_session(&helper, ReleasePermission::Deployments);
+    let mut processes = Vec::new();
+    let mut registrations = JoinSet::new();
+    std::fs::write(helper.join("hold"), "").unwrap();
+    for name in ["one", "two", "three"] {
+        let process = tokio::process::Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = process.id().unwrap();
+        processes.push(process);
+        std::fs::write(helper.join(pid.to_string()), format!("0::/pi-project-{name}.scope")).unwrap();
+        let path = register_fixture_worker(&fixture.state, name, pid, true);
+        let id: JsString = name.into();
+        ReleasePermission::Deployments
+            .write(&fixture.db, &path, &id, "alpha", true)
+            .unwrap();
+        let worker = fixture.state.workers.lock().unwrap()[&id].clone();
+        worker.lock().unwrap().pid = Some(pid);
+        let state = Arc::clone(&fixture.state);
+        registrations.spawn(async move { server_deployments::register(&state, &id, &worker).await });
+    }
+    while helper_calls(&helper).is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        std::fs::remove_file(helper.join("hold")).unwrap();
+    };
+    let (reply, ()) = tokio::join!(sign(&fixture, "deploy", deploy_status_op()), release);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    while registrations.join_next().await.is_some() {}
+    let calls = helper_calls(&helper);
+    assert_eq!(calls.lines().nth(1), Some("pi-project-root.scope deploy-on"), "{calls}");
+    assert_eq!(calls.lines().count(), 4, "{calls}");
+}
+
+#[tokio::test]
+async fn signing_without_a_lease_or_a_readable_choice_never_says_off() {
+    let Some(helper) = run_with_network_helper() else {
+        return;
+    };
+    let (fixture, _) = restarted_session(&helper, ReleasePermission::Deployments);
+    std::fs::write(helper.join("refuse"), "").unwrap();
+    let refused = sign(&fixture, "deploy", deploy_status_op()).await;
+    assert_eq!(refused["code"], "unavailable", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(
+        message.contains("no network lease") && message.contains("refused by test"),
+        "{message}"
+    );
+
+    with_control_db(&fixture.db, |db| {
+        Ok(db.execute_batch("ALTER TABLE session_deployment_permissions RENAME COLUMN project_id TO unknown")?)
+    })
+    .unwrap();
+    let unreadable = sign(&fixture, "deploy", deploy_status_op()).await;
+    assert_eq!(unreadable["code"], "unavailable", "{unreadable}");
+    assert!(
+        !unreadable["message"].as_str().unwrap().contains(" is off"),
+        "{unreadable}"
+    );
 }
 
 #[tokio::test]
