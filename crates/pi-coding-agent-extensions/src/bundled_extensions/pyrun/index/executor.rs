@@ -162,7 +162,7 @@ pub(super) async fn evaluate_in_foreground(
         return result;
     };
     if let Some(session_path) = session_path {
-        let client = connect_session_proxy(&config, session_path, call.ctx.cwd()?).await?;
+        let client = connect_session_proxy(&config, session_path, &call.ctx).await?;
         return run_foreground_call(Arc::new(client), &config, dispatch_pi_request, call).await;
     }
     let session = unpersisted_session(slot, &config, &session_id);
@@ -178,7 +178,7 @@ pub(super) async fn evaluate_in_foreground(
 async fn connect_session_proxy(
     config: &RunnerConfig,
     session_path: JsString,
-    cwd: JsString,
+    ctx: &ExtensionContext,
 ) -> Result<super::super::session_proxy::PyrunSessionClient, HandlerError> {
     let socket_path =
         super::super::session_proxy::ensure_pyrun_session_proxy(super::super::session_proxy::PyrunSessionProxyTarget {
@@ -192,8 +192,35 @@ async fn connect_session_proxy(
     Ok(super::super::session_proxy::PyrunSessionClient::new(
         socket_path,
         owner,
-        cwd,
+        ctx.cwd()?,
+        ctx.session_manager()?.get_session_id(),
     ))
+}
+
+/// Ends the named contexts of a sub-agent that reached a terminal state. Its Pi process lives on
+/// in the parent, so the proxy would otherwise keep them until the idle limit.
+pub(super) async fn release_ended_sub_agent(
+    store: Option<Arc<crate::core::multi_agent_store::MultiAgentStore>>,
+    ctx: &ExtensionContext,
+    bwrap_command: &JsString,
+) -> Result<(), HandlerError> {
+    let (Some(store), Some(agent_id)) = (store, ctx.multi_agent_agent_id()?) else {
+        return Ok(());
+    };
+    // A sub-agent that a restart interrupted stays active and continues with its contexts.
+    let ended = store
+        .get_agent(&agent_id)
+        .is_some_and(|agent| !crate::core::multi_agent_store::is_active_lifecycle(agent.lifecycle));
+    let (true, Some(persistence)) = (ended, store.get_persistence_target()) else {
+        return Ok(());
+    };
+    let target = super::super::session_proxy::PyrunSessionProxyTarget {
+        runner_options: runner_config(ctx, bwrap_command).await?.runner_options,
+        session_path: persistence.session_path,
+    };
+    super::super::session_proxy::release_pyrun_session(&target, &ctx.session_manager()?.get_session_id())
+        .await
+        .map_err(HandlerError::new)
 }
 
 /// Marks an unpersisted named session busy until the evaluation finishes or is dropped.

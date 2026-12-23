@@ -22,11 +22,11 @@ fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
 
 /// Only the first child request starts an evaluation. The detach test holds the next reply
 /// until job completion because a child ending its turn cancels unfinished background work.
-fn child_provider(release: &Path, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
+fn child_provider(first_call: String, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sender, requests) = channel();
-    let mut first = Some(pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display())));
+    let mut first = Some(first_call);
     std::thread::spawn(move || {
         for (mut stream, request) in listener.incoming().flatten().filter_map(read_model_request) {
             let messages = &request["messages"];
@@ -160,7 +160,19 @@ fn reopen_after(
 ) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
-    let (port, requests) = child_provider(&release, finish);
+    let first_call = pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display()));
+    let (port, requests) = child_provider(first_call, finish);
+    write_child_fixture(fixture, port);
+    let session = interrupt_child(fixture, &started, stop);
+    let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
+    reopened.send(json!({"id":"agents","type":"get_agents"}));
+    let agents = reopened.response("agents");
+    assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
+    let child = agents["data"]["agents"][0].clone();
+    (reopened, child, requests)
+}
+
+fn write_child_fixture(fixture: &Fixture, port: u16) {
     part_4::write_models_with_api_key(fixture, port);
     crate::shared_executable_script::write_executable_script(
         &fixture.work.join("counting-pyrun"),
@@ -172,13 +184,99 @@ fn reopen_after(
         "disabledExtensions":["claude-memory-enrich", "claude-memory-session-end"]
     });
     std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
-    let session = interrupt_child(fixture, &started, stop);
-    let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
-    reopened.send(json!({"id":"agents","type":"get_agents"}));
-    let agents = reopened.response("agents");
-    assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
-    let child = agents["data"]["agents"][0].clone();
-    (reopened, child, requests)
+}
+
+/// A parent and its child after each evaluated once under the name `work` in the same directory.
+#[cfg(target_os = "linux")]
+struct NamedContexts {
+    fixture: Fixture,
+    parent: RpcProcess,
+    child_id: Value,
+}
+
+#[cfg(target_os = "linux")]
+impl NamedContexts {
+    /// `finish` holds the child's last model reply, so the child stays active until it is sent.
+    fn start(finish: Option<Receiver<()>>) -> Self {
+        let fixture = fixture();
+        // The runner writes its PID for a `wait:` evaluation; the release file already exists.
+        let named_wait = |name: &str| {
+            let release = fixture.work.join(name);
+            std::fs::write(&release, "").unwrap();
+            json!({"code":format!("wait:{}", release.display()),"session_id":"work"})
+        };
+        let (port, requests) = child_provider(pyrun_params_call_sse("jobprobe", &named_wait("child")), finish);
+        write_child_fixture(&fixture, port);
+        let mut parent = spawn_counting_pyrun_rpc(&fixture, &["--model", "demo/demo-model"]);
+        parent.send(json!({"id":"prompt","type":"prompt","message":"persist parent"}));
+        assert_eq!(parent.response("prompt")["success"], true);
+        parent.wait_for_frame("parent turn", |frame| frame["type"] == "agent_settled");
+        let first = rpc_pyrun(&mut parent, "parent-1", named_wait("parent"));
+        assert!(rpc_pyrun_text(&first).contains("calls=1"), "{first}");
+
+        parent.send(json!({"id":"spawn","type":"call_tool","toolName":"spawn_agent",
+            "params":{"agentType":"probe","context":"fresh","prompt":CHILD_PROMPT}}));
+        let spawn = parent.response("spawn");
+        let child_id = spawn["data"]["result"]["details"]["agent"]["id"].clone();
+        let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
+        assert!(
+            messages.to_string().contains("calls=1"),
+            "shared the parent's context: {messages}"
+        );
+        Self {
+            fixture,
+            parent,
+            child_id,
+        }
+    }
+
+    fn process_of(&self, name: &str) -> PathBuf {
+        let pid = std::fs::read_to_string(self.fixture.work.join(format!("{name}.started"))).unwrap();
+        PathBuf::from(format!("/proc/{}", pid.trim()))
+    }
+
+    fn assert_only_the_child_context_ends(mut self) {
+        let child = self.process_of("child");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while child.exists() {
+            assert!(Instant::now() < deadline, "the ended child's Python still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(self.process_of("parent").exists());
+        let second = rpc_pyrun(
+            &mut self.parent,
+            "parent-2",
+            json!({"code":"count","session_id":"work"}),
+        );
+        assert!(rpc_pyrun_text(&second).contains("calls=2"), "{second}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_completed_child_loses_its_named_pyrun_context_and_the_parent_keeps_its_own() {
+    let contexts = NamedContexts::start(None);
+    contexts.parent.wait_for_frame("child completion", |frame| {
+        frame["type"] == "agent_updated"
+            && frame["agent"]["agentType"] == "probe"
+            && frame["agent"]["lifecycle"] == "completed"
+    });
+    contexts.assert_only_the_child_context_ends();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closed_child_loses_its_named_pyrun_context_and_the_parent_keeps_its_own() {
+    let (_finish, hold) = channel();
+    let mut contexts = NamedContexts::start(Some(hold));
+    assert!(contexts.process_of("child").exists());
+    contexts
+        .parent
+        .send(json!({"id":"close","type":"call_tool","toolName":"close_agent",
+        "params":{"agentId":contexts.child_id}}));
+    let close = contexts.parent.response("close");
+    assert_eq!(close["success"], true, "{close}");
+    contexts.assert_only_the_child_context_ends();
 }
 
 #[test]

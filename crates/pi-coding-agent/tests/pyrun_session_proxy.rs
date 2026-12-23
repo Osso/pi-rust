@@ -2,7 +2,7 @@ use pi_coding_agent::bundled_extensions::pyrun::runner::{
     CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, PiRequest, PyrunProgressCallback, PyrunRunnerOptions,
 };
 use pi_coding_agent::bundled_extensions::pyrun::session_proxy::{
-    PyrunSessionClient, PyrunSessionProxyTarget, ensure_pyrun_session_proxy_with_executable,
+    PyrunSessionClient, PyrunSessionProxyTarget, ensure_pyrun_session_proxy_with_executable, release_pyrun_session,
 };
 use pi_coding_agent::core::extensions::types::BoxFuture;
 use pi_coding_agent::core::runtime_process::read_process_identity;
@@ -99,6 +99,7 @@ fn session_client(socket: std::path::PathBuf, directory: &TempDir) -> PyrunSessi
         socket,
         owner(),
         directory.path().to_str().expect("utf-8 test path").into(),
+        "pi-session".into(),
     )
 }
 
@@ -316,6 +317,71 @@ for line in sys.stdin:
     assert_ne!(first.value.as_ref().unwrap()[1], second.value.as_ref().unwrap()[1]);
 }
 
+/// A busy Python finishes its evaluation before the release stops it, and the same name in
+/// another Pi session keeps its context.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_released_pi_session_loses_only_its_own_contexts() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = write_runner(
+        directory.path(),
+        r#"
+import json, os, sys, time
+from pathlib import Path
+calls = 0
+for line in sys.stdin:
+    calls += 1
+    if json.loads(line)["code"] == "hold":
+        Path("started").touch()
+        while not Path("finish").exists():
+            if not Path.cwd().is_dir():
+                sys.exit("fixture removed")
+            time.sleep(0.02)
+    print(json.dumps({"type":"completed","value":[calls,os.getpid()]}), flush=True)
+"#,
+    );
+    let target = target(&directory, &runner);
+    let socket = ensure_proxy(target.clone(), None).await;
+    let client_of = |pi_session: &str| {
+        PyrunSessionClient::new(
+            socket.clone(),
+            owner(),
+            directory.path().to_str().unwrap().into(),
+            pi_session.into(),
+        )
+    };
+    let (parent, child) = (client_of("parent"), client_of("child"));
+    let kept = evaluate(&parent, "count", Some("work")).await.unwrap().value.unwrap();
+    let idle = evaluate(&child, "count", Some("work")).await.unwrap().value.unwrap();
+    assert_eq!(
+        (&kept[0], &idle[0]),
+        (&json!(1), &json!(1)),
+        "the sessions share a context"
+    );
+    let busy = client_of("child");
+    let held = tokio::spawn(async move { evaluate(&busy, "hold", Some("busy")).await });
+    let started = directory.path().join("started");
+    wait_for(|| started.exists(), "busy interpreter").await;
+
+    release_pyrun_session(&target, &"child".into()).await.unwrap();
+    let process = |value: &Value| std::path::PathBuf::from(format!("/proc/{}", value[1].as_u64().unwrap()));
+    wait_for(|| !process(&idle).exists(), "idle interpreter of the released session").await;
+    assert!(!held.is_finished());
+    std::fs::write(directory.path().join("finish"), "").unwrap();
+    let finished = held.await.unwrap().unwrap().value.unwrap();
+    wait_for(
+        || !process(&finished).exists(),
+        "busy interpreter of the released session",
+    )
+    .await;
+
+    let resumed = evaluate(&child, "count", Some("work")).await.unwrap().value.unwrap();
+    assert_eq!(resumed[0], json!(1));
+    let parent_again = evaluate(&parent, "count", Some("work")).await.unwrap().value.unwrap();
+    assert_eq!(parent_again[0], json!(2));
+    assert_eq!(parent_again[1], kept[1]);
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_idle_interpreter_is_reaped_while_another_name_is_busy() {
@@ -382,6 +448,7 @@ for line in sys.stdin:
         socket.clone(),
         owner_identity,
         directory.path().to_str().expect("utf-8 test path").into(),
+        "pi-session".into(),
     );
     evaluate(&client, "finish", Some("work")).await.unwrap();
     wait_for(|| !socket.exists(), "proxy exit after owner shutdown").await;
@@ -492,7 +559,12 @@ async fn owner_service_child() {
     let runner = directory.join("fake-pyrun").to_str().unwrap().to_owned();
     // A short idle limit lets the proxy exit soon after the proof's last evaluation.
     let socket = ensure_proxy(target_at(&directory, &runner), Some(5_000)).await;
-    let client = PyrunSessionClient::new(socket.clone(), owner(), directory.to_str().unwrap().into());
+    let client = PyrunSessionClient::new(
+        socket.clone(),
+        owner(),
+        directory.to_str().unwrap().into(),
+        "pi-session".into(),
+    );
     assert_eq!(
         evaluate(&client, "set", Some("proof")).await.unwrap().value,
         Some(json!(41))
@@ -527,7 +599,12 @@ async fn named_context_and_running_evaluation_survive_owner_service_stop() {
     let published = directory.path().join("socket");
     wait_for(|| published.exists(), "the service to start the proxy").await;
     let socket = std::path::PathBuf::from(std::fs::read_to_string(&published).unwrap());
-    let client = PyrunSessionClient::new(socket, owner(), directory.path().to_str().unwrap().into());
+    let client = PyrunSessionClient::new(
+        socket,
+        owner(),
+        directory.path().to_str().unwrap().into(),
+        "pi-session".into(),
+    );
     let running = tokio::spawn(async move { evaluate(&client, "add one", Some("proof")).await });
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stopped = Command::new("systemctl")

@@ -392,11 +392,18 @@ struct DurableOwner {
     agent_id: JsString,
 }
 
+fn jobs_store(
+    options: &PyrunExtensionOptions,
+    ctx: &ExtensionContext,
+) -> Result<Option<Arc<crate::core::multi_agent_store::MultiAgentStore>>, HandlerError> {
+    match options.background_jobs_store.clone() {
+        Some(store) => Ok(Some(store)),
+        None => ctx.multi_agent_store(),
+    }
+}
+
 fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> Result<EvaluationOwner, HandlerError> {
-    let store = match options.background_jobs_store.clone() {
-        Some(store) => Some(store),
-        None => ctx.multi_agent_store()?,
-    };
+    let store = jobs_store(options, ctx)?;
     let detach_registry = resolve_detach_registry(options, ctx)?;
     let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
     let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
@@ -427,11 +434,12 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     let resume = child_observer(Arc::clone(&dispatch_pi_request), options.clone());
     let dispatch_for_evaluate = dispatch_pi_request;
     let options_for_evaluate = options.clone();
+    let bwrap_for_evaluate = bwrap_command.clone();
     let evaluate: PyrunEvaluate = Arc::new(move |params, ctx, on_update, signal, tool_call_id| {
         let slot = Arc::clone(&slot_for_evaluate);
         let dispatch = Arc::clone(&dispatch_for_evaluate);
         let options = options_for_evaluate.clone();
-        let bwrap_command = bwrap_command.clone();
+        let bwrap_command = bwrap_for_evaluate.clone();
         let call = ForegroundCall {
             params,
             ctx,
@@ -443,7 +451,7 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
     pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, Default::default()), Some(resume))?;
-    register_pyrun_shutdown(pi, &slot, &options)?;
+    register_pyrun_shutdown(pi, &slot, &options, bwrap_command)?;
     Ok(())
 }
 
@@ -542,13 +550,15 @@ fn register_pyrun_shutdown(
     pi: &ExtensionApi,
     slot: &Arc<ExecutorSlot>,
     options: &PyrunExtensionOptions,
+    bwrap_command: JsString,
 ) -> Result<(), HandlerError> {
     let slot_for_shutdown = Arc::clone(slot);
-    let handlers_for_shutdown = options.pi_request_handlers.clone();
+    let options = options.clone();
     pi.on_session_shutdown(
-        move |event: crate::core::extensions::types::SessionShutdownEvent, _ctx| {
+        move |event: crate::core::extensions::types::SessionShutdownEvent, ctx| {
             let slot = Arc::clone(&slot_for_shutdown);
-            let handlers = handlers_for_shutdown.clone();
+            let options = options.clone();
+            let bwrap_command = bwrap_command.clone();
             Box::pin(async move {
                 let answered = if event.reason == crate::core::extensions::types::SessionShutdownReason::Restart {
                     super::detached_evaluation::answer_pending_restart_requests()
@@ -556,12 +566,16 @@ fn register_pyrun_shutdown(
                     Ok(())
                 };
                 dispose_executor(&slot);
-                for handler in handlers {
+                let released = match jobs_store(&options, &ctx) {
+                    Ok(store) => executor::release_ended_sub_agent(store, &ctx, &bwrap_command).await,
+                    Err(error) => Err(error),
+                };
+                for handler in options.pi_request_handlers {
                     if let Some(dispose) = handler.dispose {
                         dispose()?;
                     }
                 }
-                answered.map(|()| None)
+                answered.and(released).map(|()| None)
             }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
         },
     )?;

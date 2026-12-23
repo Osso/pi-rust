@@ -31,7 +31,7 @@ pub struct PyrunSessionProxyTarget {
 pub struct PyrunSessionClient;
 
 impl PyrunSessionClient {
-    pub fn new(_socket_path: PathBuf, _owner: ProcessIdentity, _cwd: JsString) -> Self {
+    pub fn new(_socket_path: PathBuf, _owner: ProcessIdentity, _cwd: JsString, _pi_session_id: JsString) -> Self {
         Self
     }
 
@@ -70,6 +70,14 @@ pub fn run_pyrun_session_proxy() -> Result<(), JsString> {
 
 pub async fn run_pyrun_session_proxy_async() -> Result<(), JsString> {
     Err(UNSUPPORTED.into())
+}
+
+/// Without a proxy there is no Python to stop.
+pub async fn release_pyrun_session(
+    _target: &PyrunSessionProxyTarget,
+    _pi_session_id: &JsString,
+) -> Result<(), JsString> {
+    Ok(())
 }
 
 pub async fn ensure_pyrun_session_proxy(_target: PyrunSessionProxyTarget) -> Result<PathBuf, JsString> {

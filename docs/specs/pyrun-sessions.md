@@ -1,6 +1,6 @@
 # Pyrun named sessions
 
-A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and working directory. Named interpreters share a proxy for the persisted session and runner command/arguments; an unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
+A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and working directory. A sub-agent is its own Pi session. Named interpreters share a proxy for the persisted session and runner command/arguments; an unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
 
 ## What it must do
 
@@ -11,7 +11,8 @@ A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and
 ### Session identity and lifetime
 
 - [x] Key the shared proxy by persisted session path, runner command and arguments; exclude environment, session name and cwd from the proxy key.
-- [x] Key each Python interpreter by `session_id` and request cwd; reuse `ctx` for the same key and isolate different names or working directories.
+- [x] Key each Python interpreter by the evaluating Pi session, `session_id` and request cwd; reuse `ctx` for the same key and isolate the rest. A sub-agent uses its parent's proxy, but the same name and cwd give it its own `ctx`. (Bug fix 2026-12-23: the key had no Pi session, so a parent and its sub-agents shared `ctx`.)
+- [x] When a sub-agent completes, fails or is cancelled, stop its idle named interpreters within the proxy's two-second check; a busy one stops after its evaluation. A resumed sub-agent starts with an empty `ctx`. The contexts of its parent and siblings stay, and so do those of a sub-agent that a Pi restart interrupts while it is active (`child_pyrun_recovery::a_completed_child_loses_its_named_pyrun_context_and_the_parent_keeps_its_own`, `child_pyrun_recovery::a_closed_child_loses_its_named_pyrun_context_and_the_parent_keeps_its_own`, `pyrun_session_proxy::a_released_pi_session_loses_only_its_own_contexts`).
 - [x] Give unnamed calls fresh Python interpreters and separate runner processes.
 - [x] Run Python in the evaluation context's cwd, including bwrap-wrapped runners.
 - [x] New runner processes set `PI_SESSION_ID` to the current Pi session ID (not the Python context name) and `PI_TOOL` to `pyrun`, including inside bwrap. These values override inherited values. They are for display only, not a security boundary (`pyrun_exports_current_session_context`).

@@ -311,7 +311,11 @@ pub(super) fn assert_direct_rpc_pyrun_session_id_rules(fixture: &Fixture, rpc: &
 }
 
 pub(super) fn pyrun_tool_call_sse(tool_call_id: &str, code: &str) -> String {
-    let arguments = serde_json::json!({"code": code}).to_string();
+    pyrun_params_call_sse(tool_call_id, &serde_json::json!({"code": code}))
+}
+
+pub(super) fn pyrun_params_call_sse(tool_call_id: &str, params: &Value) -> String {
+    let arguments = params.to_string();
     let tool_call = serde_json::json!({
         "index": 0, "id": tool_call_id, "type": "function",
         "function": {"name": "pyrun_eval", "arguments": arguments}

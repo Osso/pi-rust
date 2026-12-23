@@ -3,10 +3,12 @@
 use super::*;
 
 impl PyrunSessionClient {
-    pub fn new(socket_path: PathBuf, owner: ProcessIdentity, cwd: JsString) -> Self {
+    /// `pi_session_id` is the session that evaluates: a sub-agent's own ID, not its parent's.
+    pub fn new(socket_path: PathBuf, owner: ProcessIdentity, cwd: JsString, pi_session_id: JsString) -> Self {
         Self {
             cwd,
             owner,
+            pi_session_id,
             socket_path,
         }
     }
@@ -26,19 +28,29 @@ impl PyrunSessionClient {
             .await
             .map_err(|error| pi_js_compat::node_fs::node_unix_connect_error(&error, &socket_path))?;
         let (reader, mut writer) = socket.into_split();
-        write_pyrun_session_request(&mut writer, &self.cwd, &self.owner, &params).await?;
+        let request = json!({
+            "cwd": self.cwd, "owner": self.owner, "piSessionId": self.pi_session_id, "params": params
+        });
+        write_pyrun_session_request(&mut writer, &request).await?;
         read_pyrun_session_replies(reader, writer, on_progress, signal, on_pi_request).await
     }
 }
 
-async fn write_pyrun_session_request(
-    writer: &mut OwnedWriteHalf,
-    cwd: &JsString,
-    owner: &ProcessIdentity,
-    params: &CanonicalPyrunEvalParams,
-) -> Result<(), JsString> {
-    let request = js_json::to_value(&json!({"cwd": cwd, "owner": owner, "params": params}))
-        .map_err(|error| JsString::from(error.to_string()))?;
+/// Tells the proxy that a Pi session ended: its idle Pythons stop, a busy one stops after its evaluation.
+pub async fn release_pyrun_session(target: &PyrunSessionProxyTarget, pi_session_id: &JsString) -> Result<(), JsString> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    let socket = match tokio::net::UnixStream::connect(session_socket_path(target)?).await {
+        Ok(socket) => socket,
+        // No proxy runs, so there is no Python to stop.
+        Err(error) if matches!(error.kind(), NotFound | ConnectionRefused) => return Ok(()),
+        Err(error) => return Err(error.to_string().into()),
+    };
+    let (_reader, mut writer) = socket.into_split();
+    write_pyrun_session_request(&mut writer, &json!({RELEASE_FIELD: pi_session_id})).await
+}
+
+async fn write_pyrun_session_request(writer: &mut OwnedWriteHalf, request: &serde_json::Value) -> Result<(), JsString> {
+    let request = js_json::to_value(request).map_err(|error| JsString::from(error.to_string()))?;
     writer
         .write_all(format!("{}\n", js_json::stringify_lossless(&request)).as_bytes())
         .await

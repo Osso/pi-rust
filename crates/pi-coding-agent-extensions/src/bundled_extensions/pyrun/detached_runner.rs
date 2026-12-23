@@ -199,6 +199,7 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
             std::path::PathBuf::from(encode_node_utf8(socket_path)),
             manifest.data.supervisor_process_identity.clone(),
             session_cwd(&manifest.data)?,
+            manifest.data.runner_address.session_id.clone(),
         );
         run_detached_pyrun_settlement(&manifest, &client).await
     } else {
