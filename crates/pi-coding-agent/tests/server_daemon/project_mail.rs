@@ -110,6 +110,7 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     assert_eq!(notice["kind"], "system");
     assert!(notice["body"].to_string().contains("Not delivered yet"), "{notice}");
     check_inbound(&hub, &mut remote, &peer).await;
+    check_inbound_sub_agent_mail(&hub, &target, &peer).await;
     let payload = json!({"toHost":"target","senderSessionId":"forged","recipientSessionId":peer["sessionId"],"body":"hello-remote"});
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
     let sent = daemon_rpc(&mut client, &project, send).await;
@@ -131,6 +132,39 @@ async fn check_inbound(hub: &RealDaemonFixture, remote: &mut Client, peer: &Valu
     assert_eq!(message["threadId"], "managed-test");
     assert_eq!(message["body"], "hello-managed");
     assert_eq!(message["id"], sent["id"]);
+}
+
+/// 2026-12-23: mail that a remote sub-agent sent to a project main stayed in the host inbox.
+async fn check_inbound_sub_agent_mail(hub: &RealDaemonFixture, target: &RealDaemonFixture, peer: &Value) {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    };
+    let input = EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: Some("origin".into()),
+        recipient: RuntimeMailboxAddress {
+            agent_id: None,
+            session_id: "pilot".into(),
+        },
+        sender: RuntimeMailboxAddress {
+            agent_id: Some("agent_1".into()),
+            session_id: peer["sessionId"].as_str().unwrap().into(),
+        },
+        kind: RuntimeMailboxMessageKind::Message,
+        store_ref: RuntimeMailboxStoreRef {
+            session_path: "/child.jsonl".into(),
+            message_id: "message_1".into(),
+        },
+        message: pi_js_compat::js_json!({
+            "id":"message_1","kind":"message","status":"pending","fromAgentId":"agent_1","toAgentId":"main",
+            "body":"hello-from-child","fileRefs":[{"path":"/tmp/report.md"}],
+        }),
+        updated_at: None,
+    };
+    enqueue_stored_runtime_mailbox_message(target.db(), &input).unwrap();
+    let message = take_project_mail(hub).await;
+    assert_eq!(message["body"], "hello-from-child");
+    assert_eq!(message["senderAgentId"], "agent_1");
 }
 
 async fn take_project_mail(hub: &RealDaemonFixture) -> Value {

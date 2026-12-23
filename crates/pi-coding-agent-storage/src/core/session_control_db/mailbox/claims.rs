@@ -416,6 +416,7 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
     current.same_process(&persisted)
 }
 
+/// Mail of a remote main or sub-agent for a main session here.
 pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
     let delivery_notice = data["kind"].as_string().is_some_and(|kind| kind == "system")
         && data["id"]
@@ -425,11 +426,9 @@ pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
         && data["senderHost"]
             .as_string()
             .is_some_and(|host| !host.units().contains(&u16::from(b'@')))
-        && data["senderAgentId"].is_null()
         && data["recipientAgentId"].is_null()
         && data["fromUser"].is_null()
         && data["images"].as_array().is_none_or(|a| a.is_empty())
-        && data["fileRefs"].as_array().is_none_or(|a| a.is_empty())
 }
 
 /// The owning daemon transfers these rows (main text and remote children's parent requests) to a
