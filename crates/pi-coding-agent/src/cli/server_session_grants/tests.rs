@@ -216,7 +216,7 @@ async fn authsudo_requires_a_local_main_root_and_a_live_worker_for_grant() {
     })
     .unwrap();
     for id in ["child", "foreign", "tool", "subagent", "archived"] {
-        for action in ["list", "grant", "revoke"] {
+        for action in ["list", "grant", "revoke", "list_config_access", "revoke_config_access"] {
             let rejected = call(&db, &daemons, authsudo_frame(id, action)).await;
             assert_eq!(rejected["error"]["code"], "not_allowed", "{rejected}");
         }
@@ -225,7 +225,7 @@ async fn authsudo_requires_a_local_main_root_and_a_live_worker_for_grant() {
 
 #[tokio::test]
 async fn authsudo_refuses_remote_routes_before_forwarding_or_looking_up_the_session() {
-    for action in ["list", "grant", "revoke"] {
+    for action in ["list", "grant", "revoke", "list_config_access", "revoke_config_access"] {
         for via_hub in [true, false] {
             let (client, mut replies) = capture_client(via_hub);
             let mut frame = authsudo_frame("no-such-session", action);
@@ -311,6 +311,69 @@ async fn authsudo_list_and_revoke_use_raw_messagepack_without_a_worker() {
     assert_eq!(list().await["error"]["code"], "grant_failed");
     server.join().unwrap();
     assert_eq!(list().await["data"], json!({"status":"unavailable"}));
+}
+
+#[tokio::test]
+async fn config_access_lists_and_revokes_and_is_unavailable_with_an_older_authd() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = JsString::from(temp.path().join("control.sqlite").to_str().unwrap());
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let root = format!("{host}/root");
+    seed(&db, "root", &root, "/root.jsonl");
+    let daemons = GrantDaemons {
+        authd: temp.path().join("authd.sock"),
+        ..Default::default()
+    };
+    let unavailable = json!({"status":"unavailable"});
+    // An authd without these actions answers with an Error whose text is a list.
+    let older = json!({"Error":["invalid request"]});
+    let cases = [
+        (
+            "list_config_access",
+            "ListConfigAccess",
+            json!({"State":true}),
+            json!({"status":"ok","granted":true}),
+        ),
+        (
+            "revoke_config_access",
+            "RevokeConfigAccess",
+            json!({"State":false}),
+            json!({"status":"ok","granted":false}),
+        ),
+        (
+            "list_config_access",
+            "ListConfigAccess",
+            json!("Unavailable"),
+            unavailable.clone(),
+        ),
+        (
+            "list_config_access",
+            "ListConfigAccess",
+            older.clone(),
+            unavailable.clone(),
+        ),
+        ("revoke_config_access", "RevokeConfigAccess", older, unavailable),
+    ];
+    let listener = UnixListener::bind(&daemons.authd).unwrap();
+    let exchange = |operation: &'static str, response: Value| {
+        let (listener, root) = (listener.try_clone().unwrap(), root.clone());
+        thread::spawn(move || {
+            let mut stream = accept(&listener);
+            let request: Value = rmp_serde::from_read(&mut stream).unwrap();
+            assert_eq!(request, json!({"PiGrant":[root,operation]}));
+            stream.write_all(&rmp_serde::to_vec(&response).unwrap()).unwrap();
+        })
+    };
+    for (action, operation, response, expected) in cases {
+        let server = exchange(operation, response);
+        let reply = call(&db, &daemons, authsudo_frame("root", action)).await;
+        assert_eq!(reply["data"], expected, "{action}: {reply}");
+        server.join().unwrap();
+    }
+    let server = exchange("RevokeConfigAccess", json!({"Error":"store is read-only"}));
+    let failed = call(&db, &daemons, authsudo_frame("root", "revoke_config_access")).await;
+    assert_eq!(failed["error"]["code"], "grant_failed", "{failed}");
+    server.join().unwrap();
 }
 
 fn broker_list(root: &str) -> Value {

@@ -41,7 +41,10 @@ async fn pinned_authsudo_requires_a_fresh_signature_before_session_lookup() {
             "not_allowed"
         );
     }
-    for (i, action) in ["list", "grant", "revoke"].into_iter().enumerate() {
+    for (i, action) in ["list", "grant", "revoke", "list_config_access", "revoke_config_access"]
+        .into_iter()
+        .enumerate()
+    {
         let request = signed(&key, &hello, action, i as u8);
         let mut unsigned = request.clone();
         unsigned.as_object_mut().unwrap().remove("authsudoProof");

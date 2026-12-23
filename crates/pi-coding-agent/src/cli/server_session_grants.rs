@@ -300,6 +300,8 @@ fn authsudo_action(
     match frame["action"].as_str() {
         Some("list") => Ok(authsudo::Action::List),
         Some("revoke") => Ok(authsudo::Action::Revoke),
+        Some("list_config_access") => Ok(authsudo::Action::ListConfigAccess),
+        Some("revoke_config_access") => Ok(authsudo::Action::RevokeConfigAccess),
         Some("grant") => {
             let worker = read_registered_worker(context, id)
                 .filter(is_process_identity_alive)

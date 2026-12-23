@@ -17,6 +17,14 @@ pub(super) enum Action {
     List,
     Grant(u32, u64),
     Revoke,
+    ListConfigAccess,
+    RevokeConfigAccess,
+}
+
+impl Action {
+    fn is_config_access(self) -> bool {
+        matches!(self, Self::ListConfigAccess | Self::RevokeConfigAccess)
+    }
 }
 
 #[derive(Serialize)]
@@ -29,23 +37,34 @@ enum Reply {
     State(bool),
     Unavailable,
     Error(String),
+    /// Not a reply of this protocol; the text is the decode error.
+    #[serde(skip)]
+    Undecodable(String),
 }
 
 pub(super) async fn request(socket: &Path, root: &str, action: Action) -> Result<Value, String> {
     let deadline = match action {
         Action::Grant(..) => GRANT_DEADLINE,
-        Action::List | Action::Revoke => super::SHORT_DEADLINE,
+        Action::List | Action::Revoke | Action::ListConfigAccess | Action::RevokeConfigAccess => super::SHORT_DEADLINE,
     };
     let request = rmp_serde::to_vec(&Request::PiGrant(root, action)).map_err(|error| format!("authsudo: {error}"))?;
-    tokio::time::timeout(deadline, exchange(socket, &request))
+    let reply = tokio::time::timeout(deadline, exchange(socket, &request))
         .await
-        .map_err(|_| "authsudo: request timed out".to_string())?
+        .map_err(|_| "authsudo: request timed out".to_string())??;
+    match reply {
+        Reply::State(granted) => Ok(json!({"status":"ok","granted":granted})),
+        Reply::Unavailable => Ok(json!({"status":"unavailable"})),
+        // An authd without the config access actions answers them outside this protocol.
+        Reply::Undecodable(_) if action.is_config_access() => Ok(json!({"status":"unavailable"})),
+        Reply::Undecodable(error) => Err(format!("authsudo: invalid reply: {error}")),
+        Reply::Error(message) => Err(format!("authsudo: {message}")),
+    }
 }
 
-async fn exchange(socket: &Path, request: &[u8]) -> Result<Value, String> {
+async fn exchange(socket: &Path, request: &[u8]) -> Result<Reply, String> {
     let mut stream = match UnixStream::connect(socket).await {
         Ok(stream) => stream,
-        Err(error) if super::unavailable(&error) => return Ok(json!({"status":"unavailable"})),
+        Err(error) if super::unavailable(&error) => return Ok(Reply::Unavailable),
         Err(error) => return Err(format!("authsudo: {error}")),
     };
     // The write side stays open: authd replies without waiting for EOF.
@@ -53,11 +72,7 @@ async fn exchange(socket: &Path, request: &[u8]) -> Result<Value, String> {
         .write_all(request)
         .await
         .map_err(|error| format!("authsudo: {error}"))?;
-    match read_reply(&mut stream).await? {
-        Reply::State(granted) => Ok(json!({"status":"ok","granted":granted})),
-        Reply::Unavailable => Ok(json!({"status":"unavailable"})),
-        Reply::Error(message) => Err(format!("authsudo: {message}")),
-    }
+    read_reply(&mut stream).await
 }
 
 async fn read_reply(stream: &mut UnixStream) -> Result<Reply, String> {
@@ -88,7 +103,7 @@ fn decode_reply(response: &[u8]) -> Result<Option<Reply>, String> {
         Ok(_) if decoder.position() != response.len() as u64 => Err("authsudo: unexpected bytes after reply".into()),
         Ok(reply) => Ok(Some(reply)),
         Err(error) if incomplete(&error) => Ok(None),
-        Err(error) => Err(format!("authsudo: invalid reply: {error}")),
+        Err(error) => Ok(Some(Reply::Undecodable(error.to_string()))),
     }
 }
 
