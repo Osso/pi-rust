@@ -91,6 +91,7 @@ fn write_metadata(
 
 fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
     Worker {
+        waits_for_schedule: false,
         child: None,
         stdin: None,
         session_id: session_id.into(),
