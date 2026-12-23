@@ -35,6 +35,7 @@ pub fn commit_multi_agent_steering_mutation(
                 SteeringMutationPreflight::Plan(plan) => plan,
             };
             if let Some(result) = persist_multi_agent_steering_mutation(db, input, &plan)? {
+                super::super::mailbox::notify_runtime_mailbox_listener(Some(&plan.recipient_listener));
                 return Ok(result);
             }
         }

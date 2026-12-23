@@ -48,7 +48,7 @@ impl AgentSession {
                         let session = AgentSession { inner };
                         session.adopt_stored_session_name();
                         session.recover_dead_job_runners();
-                        session.drain_runtime_mailbox_on_wake().await;
+                        session.wake_runtime_mailbox();
                     }
                 }
             }
@@ -114,6 +114,8 @@ impl AgentSession {
     /// Wakes the session for mail queued while no listener could receive its wake signal, such as
     /// a detached job that finished while this session was closed. Call it once the session is
     /// bound and its mode observes events; delivery runs as an idle-triggered turn.
+    /// Delivery gets its own task because it lasts as long as the turn it starts: later wakes and
+    /// polls must still reach that turn, for example to detach its running tools.
     pub fn wake_runtime_mailbox(&self) {
         let weak = Arc::downgrade(&self.inner);
         tokio::spawn(async move {
@@ -280,7 +282,7 @@ impl AgentSession {
                                 break;
                             }
                             let Some(inner) = weak.upgrade() else { break };
-                            AgentSession { inner }.drain_runtime_mailbox_on_wake().await;
+                            AgentSession { inner }.wake_runtime_mailbox();
                         }
                     }
                 }

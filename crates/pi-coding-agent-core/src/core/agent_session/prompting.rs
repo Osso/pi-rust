@@ -1,4 +1,12 @@
+use super::runtime_mailbox::MailboxPrompt;
 use super::*;
+
+/// The user message of a prompt and the input its start hooks receive.
+pub(super) struct PreparedPrompt {
+    pub(super) messages: Vec<AgentMessage>,
+    pub(super) text: JsString,
+    pub(super) images: Option<Vec<ImageContent>>,
+}
 
 impl AgentSession {
     /// Sends a prompt to the agent.
@@ -37,23 +45,23 @@ impl AgentSession {
         text: &JsString,
         options: PromptOptions,
         guard: tokio::sync::MutexGuard<'_, ()>,
-        mailbox_messages: Option<&[RuntimeMailboxMessage]>,
+        mailbox: Option<&MailboxPrompt>,
     ) -> Result<(), AgentSessionError> {
         let preflight = options.preflight_result.clone();
-        let result = self.prompt_turn_inner(text, &options, mailbox_messages).await;
+        let result = self
+            .prompt_turn_inner(text, &options, mailbox.map(|prompt| prompt.messages.as_slice()))
+            .await;
         match result {
-            Ok(Some(messages)) => {
-                if let Some(batch) = mailbox_messages {
-                    self.accept_runtime_mailbox_messages(
-                        batch,
-                        messages.iter().find(|message| matches!(message, AgentMessage::User(_))),
-                    )?;
+            Ok(Some(prompt)) => {
+                if let Some(mailbox) = mailbox {
+                    self.accept_runtime_mailbox_messages(&mailbox.messages, prompt.messages.first())?;
+                    self.steer_mailbox_prompts(&mailbox.following)?;
                 }
                 if let Some(preflight) = &preflight {
                     preflight(true);
                 }
                 drop(guard);
-                let result = self.run_agent_prompt(messages).await;
+                let result = self.run_prepared_prompt(prompt).await;
                 self.complete_runtime_mailbox_steering_turn()?;
                 result
             }
@@ -77,7 +85,7 @@ impl AgentSession {
         text: &JsString,
         options: &PromptOptions,
         mailbox_messages: Option<&[RuntimeMailboxMessage]>,
-    ) -> Result<Option<Vec<AgentMessage>>, AgentSessionError> {
+    ) -> Result<Option<PreparedPrompt>, AgentSessionError> {
         if lock(&self.inner.compaction_abort_controller).is_some() {
             return Err(error(
                 "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.",
@@ -97,8 +105,9 @@ impl AgentSession {
         if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
             return Ok(None);
         }
-        let messages = self.build_prompt_messages(&text, images.as_deref(), options).await?;
-        Ok(Some(messages))
+        self.record_system_prompt_basis()?;
+        let messages = self.build_prompt_messages(&text, images.as_deref(), options);
+        Ok(Some(PreparedPrompt { messages, text, images }))
     }
 
     pub(super) async fn prepare_prompt_input(
@@ -197,20 +206,19 @@ impl AgentSession {
         Ok(())
     }
 
-    pub(super) async fn build_prompt_messages(
+    pub(super) fn build_prompt_messages(
         &self,
         text: &JsString,
         images: Option<&[ImageContent]>,
         options: &PromptOptions,
-    ) -> Result<Vec<AgentMessage>, AgentSessionError> {
+    ) -> Vec<AgentMessage> {
         let user_message = create_user_message(text, images.unwrap_or_default(), options.source);
         if let Some(callback) = &options.on_user_message_prepared {
             callback(&user_message);
         }
         let mut messages = vec![user_message];
         messages.extend(lock(&self.inner.pending_next_turn_messages).drain(..));
-        messages.extend(self.apply_before_agent_start(text, images).await?);
-        Ok(messages)
+        messages
     }
 
     pub(super) async fn apply_before_agent_start(

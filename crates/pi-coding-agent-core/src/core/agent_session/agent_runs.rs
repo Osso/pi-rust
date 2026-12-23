@@ -1,3 +1,4 @@
+use super::prompting::PreparedPrompt;
 use super::*;
 
 impl AgentSession {
@@ -120,6 +121,18 @@ impl AgentSession {
 
     pub(super) async fn run_agent_prompt(&self, messages: Vec<AgentMessage>) -> Result<(), AgentSessionError> {
         self.run_thinking_timeout_dispatch(self.inner.agent.prompt(messages))
+            .await
+    }
+
+    /// Runs `prompt`: its messages are emitted and stored first, then the start hooks run.
+    pub(super) async fn run_prepared_prompt(&self, prompt: PreparedPrompt) -> Result<(), AgentSessionError> {
+        let PreparedPrompt { messages, text, images } = prompt;
+        let start_messages = Box::pin(async move {
+            self.apply_before_agent_start(&text, images.as_deref())
+                .await
+                .map_err(|error| AgentError::new(error.message()))
+        });
+        self.run_thinking_timeout_dispatch(self.inner.agent.prompt_with_start_messages(messages, start_messages))
             .await
     }
 

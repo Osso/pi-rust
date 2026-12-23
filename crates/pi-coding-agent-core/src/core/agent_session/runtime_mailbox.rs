@@ -7,6 +7,46 @@ fn mailbox_images(messages: &[RuntimeMailboxMessage]) -> Vec<pi_ai::types::Image
         .collect()
 }
 
+/// Claimed mail that becomes one user message, and the mail that follows it in the same run.
+pub(super) struct MailboxPrompt {
+    pub(super) text: JsString,
+    pub(super) source: InputSource,
+    pub(super) messages: Vec<RuntimeMailboxMessage>,
+    pub(super) following: Vec<MailboxPrompt>,
+}
+
+/// Each message the user typed stays a separate interactive prompt with exactly that text; other
+/// mail that arrived in a row shares one extension prompt.
+fn group_mailbox_prompts(
+    messages: Vec<RuntimeMailboxMessage>,
+    recipient_session_id: &JsString,
+) -> Result<Vec<MailboxPrompt>, AgentSessionError> {
+    let mut prompts: Vec<MailboxPrompt> = Vec::new();
+    for message in messages {
+        let text =
+            crate::core::runtime_coordination_format::format_runtime_mailbox_prompt(&message, recipient_session_id)
+                .map_err(error)?;
+        let source = if message.from_user == Some(true) {
+            InputSource::Interactive
+        } else {
+            InputSource::Extension
+        };
+        match prompts.last_mut() {
+            Some(previous) if source == InputSource::Extension && previous.source == source => {
+                previous.text = JsString::join([previous.text.clone(), text], "\n\n");
+                previous.messages.push(message);
+            }
+            _ => prompts.push(MailboxPrompt {
+                text,
+                source,
+                messages: vec![message],
+                following: Vec::new(),
+            }),
+        }
+    }
+    Ok(prompts)
+}
+
 impl AgentSession {
     /// Delivers terminal-outbox projections to the multi-agent store.
     pub fn drain_terminal_outbox_projections(&self) -> Result<(), pi_js_compat::callback_error::CallbackError> {
@@ -226,28 +266,24 @@ impl AgentSession {
             return Ok(false);
         }
         crate::core::extensions::types::cancel_worker_resume_schedule(recipient_session_id).await?;
-        let formatted = prompt_messages
-            .iter()
-            .map(|message| {
-                crate::core::runtime_coordination_format::format_runtime_mailbox_prompt(message, recipient_session_id)
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(error)?;
-        let prompt = JsString::join(formatted, "\n\n");
-        let source = if prompt_messages.iter().all(|message| message.from_user == Some(true)) {
-            InputSource::Interactive
-        } else {
-            InputSource::Extension
-        };
+        let mut prompts = group_mailbox_prompts(prompt_messages, recipient_session_id)?;
         if mode == MailboxDeliveryMode::Steer {
-            let images = mailbox_images(&prompt_messages);
-            let message = create_user_message(&prompt, &images, Some(source));
-            self.steer_agent(message.clone());
-            self.accept_runtime_mailbox_messages(&prompt_messages, Some(&message))?;
+            self.steer_mailbox_prompts(&prompts)?;
             return Ok(true);
         }
-        self.prompt_mailbox_messages(&prompt, &prompt_messages, source, guard, drain_guard)
-            .await
+        let mut prompt = prompts.remove(0);
+        prompt.following = prompts;
+        self.prompt_mailbox_messages(&prompt, guard, drain_guard).await
+    }
+
+    pub(super) fn steer_mailbox_prompts(&self, prompts: &[MailboxPrompt]) -> Result<(), AgentSessionError> {
+        for prompt in prompts {
+            let images = mailbox_images(&prompt.messages);
+            let message = create_user_message(&prompt.text, &images, Some(prompt.source));
+            self.steer_agent(message.clone());
+            self.accept_runtime_mailbox_messages(&prompt.messages, Some(&message))?;
+        }
+        Ok(())
     }
 
     pub(super) async fn accept_intercepted_mailbox_messages(
@@ -267,9 +303,7 @@ impl AgentSession {
 
     pub(super) async fn prompt_mailbox_messages(
         &self,
-        prompt: &JsString,
-        messages: &[RuntimeMailboxMessage],
-        source: InputSource,
+        prompt: &MailboxPrompt,
         guard: Option<tokio::sync::MutexGuard<'_, ()>>,
         drain_guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<bool, AgentSessionError> {
@@ -278,22 +312,29 @@ impl AgentSession {
         // checkpoint must be able to drain again while this prompt is running.
         drop(drain_guard);
         let result = Box::pin(self.prompt_turn(
-            &JsString::from(prompt),
+            &prompt.text,
             PromptOptions {
                 expand_prompt_templates: Some(false),
-                source: Some(source),
+                source: Some(prompt.source),
                 images: {
-                    let images = mailbox_images(messages);
+                    let images = mailbox_images(&prompt.messages);
                     (!images.is_empty()).then_some(images)
                 },
                 ..Default::default()
             },
             guard,
-            Some(messages),
+            Some(prompt),
         ))
         .await;
         self.complete_runtime_mailbox_steering_turn()?;
-        result.map(|_| false)
+        result?;
+        // Mail that arrived after the turn's last checkpoint must not wait for the next poll.
+        Box::pin(self.drain_runtime_mailbox_messages(DrainCoordinationOptions {
+            checkpoint: None,
+            include_next_model_call: false,
+            trigger_if_idle: true,
+        }))
+        .await
     }
 
     /// An accepted detached-job notice (`terminal:` store ref) reports the job's outcome, so the

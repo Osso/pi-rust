@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn no_start_messages() -> BoxFuture<'static, Result<Vec<AgentMessage>, AgentError>> {
+    Box::pin(async { Ok(Vec::new()) })
+}
+
 impl Agent {
     pub async fn prompt(&self, input: impl Into<PromptInput>) -> Result<(), AgentError> {
         self.prompt_with_images(input, Vec::new()).await
@@ -16,7 +20,20 @@ impl Agent {
             return Err(AgentError::already_processing_prompt());
         }
         let messages = normalize_prompt_input(input.into(), images);
-        self.run_prompt_messages(messages, false).await
+        self.run_prompt_messages(messages, false, no_start_messages()).await
+    }
+
+    /// Starts a run with `messages`, then awaits `start_messages` and adds them before the first
+    /// model request. The request uses the agent state as `start_messages` left it.
+    pub async fn prompt_with_start_messages(
+        &self,
+        messages: Vec<AgentMessage>,
+        start_messages: BoxFuture<'_, Result<Vec<AgentMessage>, AgentError>>,
+    ) -> Result<(), AgentError> {
+        if self.active_run_lock().is_some() {
+            return Err(AgentError::already_processing_prompt());
+        }
+        self.run_prompt_messages(messages, false, start_messages).await
     }
 
     pub async fn continue_run(&self, options: ContinueOptions) -> Result<(), AgentError> {
@@ -33,7 +50,9 @@ impl Agent {
             && process_queued_first
             && let Some((messages, skip_initial_steering_poll)) = self.take_queued_prompt(&mut start_messages)
         {
-            return self.run_prompt_messages(messages, skip_initial_steering_poll).await;
+            return self
+                .run_prompt_messages(messages, skip_initial_steering_poll, no_start_messages())
+                .await;
         }
         let start_batch = Self::queue_lock(&self.inner.steering_queue).enqueue_batch(start_messages);
         if !has_messages {
@@ -78,19 +97,24 @@ impl Agent {
         &self,
         messages: Vec<AgentMessage>,
         skip_initial_steering_poll: bool,
+        start_messages: BoxFuture<'_, Result<Vec<AgentMessage>, AgentError>>,
     ) -> Result<(), AgentError> {
         self.begin_run()?;
-        let config = self.create_loop_config(skip_initial_steering_poll);
-        let context = self.create_context_snapshot();
         let signal = self.current_signal();
-        let result = run_agent_loop_finalizing(
-            messages,
-            context,
-            config,
-            self.event_sink(),
-            Some(signal.clone()),
-            Some(self.stream_fn()),
-        )
+        let result = async {
+            let emit = self.event_sink();
+            let mut new_messages = emit_run_start(messages, &emit).await?;
+            new_messages.extend(emit_messages(start_messages.await?, &emit).await?);
+            run_started_agent_loop(
+                new_messages,
+                self.create_context_snapshot(),
+                self.create_loop_config(skip_initial_steering_poll),
+                emit,
+                Some(signal.clone()),
+                Some(self.stream_fn()),
+            )
+            .await
+        }
         .await;
         self.finish_run_with(result, &signal).await
     }

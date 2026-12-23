@@ -5,7 +5,7 @@ use pi_js_compat::callback_error::CallbackError;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::Notify;
 
-struct RecordingDetachHandle(Arc<AtomicUsize>);
+pub(super) struct RecordingDetachHandle(pub(super) Arc<AtomicUsize>);
 
 impl ToolDetachHandle for RecordingDetachHandle {
     fn detach(&self) -> Result<bool, CallbackError> {
@@ -14,13 +14,13 @@ impl ToolDetachHandle for RecordingDetachHandle {
     }
 }
 
-fn reserve_running_agent(env: &TestEnv) -> Arc<MultiAgentStore> {
+pub(super) fn reserve_running_agent(env: &TestEnv) -> Arc<MultiAgentStore> {
     let store = Arc::clone(env.store.as_ref().expect("multi-agent store"));
     reserve_agent(&store, env, "agent_1", None);
     store
 }
 
-fn register_mailbox_listener(env: &TestEnv, agent_id: Option<JsString>) {
+pub(super) fn register_mailbox_listener(env: &TestEnv, agent_id: Option<JsString>) {
     let recipient = RuntimeMailboxAddress {
         agent_id,
         session_id: session_id(env),
@@ -64,7 +64,7 @@ fn enqueue_pending_steer(
     enqueue_steering_transport(env, &message.id, "agent_1")
 }
 
-async fn bind_target_listener(env: &TestEnv) {
+pub(super) async fn bind_target_listener(env: &TestEnv) {
     env.session
         .bind_extensions(ExtensionBindings {
             control_db_path: Some(env.control_db.clone().into()),

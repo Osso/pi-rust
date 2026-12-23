@@ -14,8 +14,8 @@ use pi_js_compat::js_json::JsString;
 use tokio::sync::Notify;
 
 use crate::agent::agent_loop::{
-    FinalizingEventSink, build_llm_context, emit_message_end, has_restored_pending_tool_calls,
-    run_agent_loop_continue_finalizing, run_agent_loop_finalizing,
+    FinalizingEventSink, build_llm_context, emit_message_end, emit_messages, emit_run_start,
+    has_restored_pending_tool_calls, run_agent_loop_continue_finalizing, run_started_agent_loop,
 };
 use crate::agent::steering_interruption::{has_tool_call, update_block_open};
 use crate::agent::stream_fn::default_stream_fn;

@@ -125,7 +125,7 @@ pub async fn run_agent_loop(
     run_agent_loop_finalizing(prompts, context, config, observe_only(emit), signal, stream_fn).await
 }
 
-pub(super) async fn run_agent_loop_finalizing(
+async fn run_agent_loop_finalizing(
     prompts: Vec<AgentMessage>,
     mut context: AgentContext,
     config: AgentLoopConfig,
@@ -133,24 +133,58 @@ pub(super) async fn run_agent_loop_finalizing(
     signal: Option<AbortSignal>,
     stream_fn: Option<StreamFn>,
 ) -> Result<Vec<AgentMessage>, AgentError> {
-    let mut new_messages = Vec::with_capacity(prompts.len());
-    emit_agent_start(&emit).await?;
-    emit_event(&emit, AgentEvent::TurnStart).await?;
-    for prompt in prompts {
+    let new_messages = emit_run_start(prompts, &emit).await?;
+    context.messages.extend(new_messages.iter().cloned());
+    run_started_agent_loop(new_messages, context, config, emit, signal, stream_fn).await
+}
+
+/// Opens a run and its first turn with `prompts`; returns the finalized prompts.
+pub(super) async fn emit_run_start(
+    prompts: Vec<AgentMessage>,
+    emit: &FinalizingEventSink,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    emit_agent_start(emit).await?;
+    emit_event(emit, AgentEvent::TurnStart).await?;
+    emit_messages(prompts, emit).await
+}
+
+/// Emits complete messages and returns them as their `message_end` listeners finalized them.
+pub(super) async fn emit_messages(
+    messages: Vec<AgentMessage>,
+    emit: &FinalizingEventSink,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    let mut finalized = Vec::with_capacity(messages.len());
+    for message in messages {
         emit_event(
-            &emit,
+            emit,
             AgentEvent::MessageStart {
-                message: prompt.clone(),
+                message: message.clone(),
             },
         )
         .await?;
-        let prompt = emit_message_end(&emit, prompt).await?;
-        context.messages.push(prompt.clone());
-        new_messages.push(prompt);
+        finalized.push(emit_message_end(emit, message).await?);
     }
+    Ok(finalized)
+}
 
-    let stream_fn = resolve_stream_fn(stream_fn);
-    run_loop(context, new_messages, config, signal, &emit, stream_fn).await
+/// Runs the loop after [`emit_run_start`]; `context` already holds `new_messages`.
+pub(super) async fn run_started_agent_loop(
+    new_messages: Vec<AgentMessage>,
+    context: AgentContext,
+    config: AgentLoopConfig,
+    emit: FinalizingEventSink,
+    signal: Option<AbortSignal>,
+    stream_fn: Option<StreamFn>,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    run_loop(
+        context,
+        new_messages,
+        config,
+        signal,
+        &emit,
+        resolve_stream_fn(stream_fn),
+    )
+    .await
 }
 
 /// Continues from an existing context and returns only newly produced messages.
@@ -448,18 +482,9 @@ async fn inject_pending_messages(
     if !pending_messages.is_empty() {
         state.continuation_instruction_pending = false;
     }
-    for message in pending_messages.drain(..) {
-        emit_event(
-            emit,
-            AgentEvent::MessageStart {
-                message: message.clone(),
-            },
-        )
-        .await?;
-        let message = emit_message_end(emit, message).await?;
-        state.current_context.messages.push(message.clone());
-        state.new_messages.push(message);
-    }
+    let messages = emit_messages(std::mem::take(pending_messages), emit).await?;
+    state.current_context.messages.extend(messages.iter().cloned());
+    state.new_messages.extend(messages);
     Ok(())
 }
 

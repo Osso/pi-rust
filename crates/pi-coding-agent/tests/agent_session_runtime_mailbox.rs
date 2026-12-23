@@ -17,6 +17,8 @@ mod peak_memory;
 
 #[path = "agent_session_runtime_mailbox_prompt.rs"]
 mod prompt_boundary;
+#[path = "agent_session_runtime_mailbox_user_steering.rs"]
+mod user_steering;
 
 use std::sync::Arc;
 use std::time::Duration;
