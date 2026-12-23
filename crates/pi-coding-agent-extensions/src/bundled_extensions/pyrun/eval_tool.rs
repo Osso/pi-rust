@@ -199,12 +199,10 @@ pub fn bound_console_result(result: CanonicalPyrunEvalResult) -> CanonicalPyrunE
     result
 }
 
-/// `formatToolText`.
-pub fn format_tool_text(params: &PyrunEvalParams, result: &CanonicalPyrunEvalResult) -> JsString {
-    let mut lines = vec![params.code.clone(), JsString::default()];
-    for entry in result.console.as_deref().unwrap_or_default() {
-        lines.push(format_console_entry(entry));
-    }
+/// The text for the model. It leaves out the source, which the model already has in its tool call.
+pub fn format_tool_text(result: &CanonicalPyrunEvalResult) -> JsString {
+    let console = result.console.as_deref().unwrap_or_default();
+    let mut lines: Vec<JsString> = console.iter().map(format_console_entry).collect();
     if let Some(error) = &result.error {
         // Pyrun evaluation errors already carry the prefix; protocol and Pi-side errors do not.
         lines.push(if error.starts_with("Error:") {
@@ -214,6 +212,9 @@ pub fn format_tool_text(params: &PyrunEvalParams, result: &CanonicalPyrunEvalRes
         });
     } else if let Some(formatted) = format_result_value(result) {
         lines.push(formatted);
+    }
+    if lines.is_empty() {
+        return "(no output)".into();
     }
     JsString::join(lines, "\n")
 }
@@ -333,12 +334,9 @@ pub fn create_canonical_pyrun_eval_params(
 }
 
 /// `formatCanonicalPyrunEvalResult`.
-pub fn format_canonical_pyrun_eval_result(
-    params: &PyrunEvalParams,
-    result: CanonicalPyrunEvalResult,
-) -> AgentToolResult {
+pub fn format_canonical_pyrun_eval_result(result: CanonicalPyrunEvalResult) -> AgentToolResult {
     let bounded_result = bound_console_result(result);
-    let text = format_tool_text(params, &bounded_result);
+    let text = format_tool_text(&bounded_result);
     let is_error = bounded_result.error.is_some();
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
@@ -432,7 +430,6 @@ pub fn with_streamed_console(error: HandlerError, reporter: &PyrunProgressReport
 }
 
 pub fn format_streamed_pyrun_eval_result(
-    params: &PyrunEvalParams,
     result: CanonicalPyrunEvalResult,
     reporter: &PyrunProgressReporter,
 ) -> AgentToolResult {
@@ -454,7 +451,7 @@ pub fn format_streamed_pyrun_eval_result(
         );
         result
     };
-    format_canonical_pyrun_eval_result(params, result)
+    format_canonical_pyrun_eval_result(result)
 }
 
 #[derive(Default)]
@@ -509,7 +506,7 @@ pub fn create_pyrun_eval_executor(
                     return Err(with_streamed_console(HandlerError::new(error), &report_progress));
                 }
             };
-            Ok(format_streamed_pyrun_eval_result(&params, result, &report_progress))
+            Ok(format_streamed_pyrun_eval_result(result, &report_progress))
         })
     })
 }

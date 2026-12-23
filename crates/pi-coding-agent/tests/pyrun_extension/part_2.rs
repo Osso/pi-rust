@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn formats_the_canonical_tool_result() {
+fn the_model_text_has_the_output_without_the_source() {
     let result = CanonicalPyrunEvalResult {
         result_type: "completed".into(),
         executed: Some("print(1)".into()),
@@ -11,30 +11,29 @@ fn formats_the_canonical_tool_result() {
         approval: None,
         raw: None,
     };
-    let formatted = format_canonical_pyrun_eval_result(
-        &pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunEvalParams {
-            code: "print(1)".into(),
-            session_id: None,
-            ..Default::default()
-        },
-        result,
-    );
+    let silent = CanonicalPyrunEvalResult {
+        console: None,
+        value: None,
+        ..result.clone()
+    };
+    let formatted = format_canonical_pyrun_eval_result(result);
     assert_eq!(
         formatted.content,
-        vec![TextOrImageContent::Text(TextContent::new("print(1)\n\nout\ndone"))]
+        vec![TextOrImageContent::Text(TextContent::new("out\ndone"))]
     );
     assert_eq!(formatted.is_error, Some(false));
+    assert_eq!(formatted.details.unwrap()["executed"], json!("print(1)"));
+    assert_eq!(
+        format_canonical_pyrun_eval_result(silent).content,
+        vec![TextOrImageContent::Text(TextContent::new("(no output)"))]
+    );
 }
 
 #[test]
 fn error_results_keep_a_single_error_prefix() {
-    let params = pi_coding_agent::bundled_extensions::pyrun::eval_tool::PyrunEvalParams {
-        code: "boom()".into(),
-        ..Default::default()
-    };
     for (error, expected) in [
-        ("Error: boom", "boom()\n\nError: boom"),
-        ("socket closed", "boom()\n\nError: socket closed"),
+        ("Error: boom", "Error: boom"),
+        ("socket closed", "Error: socket closed"),
     ] {
         let result = CanonicalPyrunEvalResult {
             result_type: "error".into(),
@@ -46,7 +45,7 @@ fn error_results_keep_a_single_error_prefix() {
             raw: None,
         };
         assert_eq!(
-            pi_coding_agent::bundled_extensions::pyrun::eval_tool::format_tool_text(&params, &result),
+            pi_coding_agent::bundled_extensions::pyrun::eval_tool::format_tool_text(&result),
             expected
         );
     }

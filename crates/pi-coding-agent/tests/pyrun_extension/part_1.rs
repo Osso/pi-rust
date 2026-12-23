@@ -273,10 +273,7 @@ for line in sys.stdin:
         TextOrImageContent::Text(text) => text.text.clone(),
         TextOrImageContent::Image(_) => panic!("expected text result"),
     };
-    assert_eq!(
-        visible,
-        "a = []; a.append(a)\n\nCHECKPOINT\nError: maximum recursion depth exceeded"
-    );
+    assert_eq!(visible, "CHECKPOINT\nError: maximum recursion depth exceeded");
     assert_eq!(
         js_json::stringify_lossless(result.details.as_ref().unwrap()),
         r#"{"type":"error","executed":"a = []; a.append(a)","console":["CHECKPOINT"],"error":"maximum recursion depth exceeded"}"#

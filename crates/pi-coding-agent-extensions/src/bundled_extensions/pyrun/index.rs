@@ -108,26 +108,32 @@ fn read_string_arg(args: &Value, key: &str) -> Option<JsString> {
     args.get(key).and_then(Value::as_string).cloned()
 }
 
-fn format_pyrun_result(text: &JsString, executed: Option<&JsString>, is_error: bool, theme: &Theme) -> JsString {
-    let Some(executed) = executed.filter(|executed| !executed.is_empty()) else {
-        return theme.fg(ThemeColor::ToolOutput, text);
+fn format_pyrun_result(
+    text: &JsString,
+    executed: Option<&JsString>,
+    needs_error_prefix: bool,
+    theme: &Theme,
+) -> JsString {
+    let output = executed.map_or_else(|| text.clone(), |executed| strip_saved_source(text, executed));
+    let prefix = if needs_error_prefix && !output.starts_with("Error:") {
+        "Error: "
+    } else {
+        ""
     };
-    if !text.starts_with(executed) {
-        let prefix = if is_error && !text.starts_with("Error:") {
-            "Error: "
-        } else {
-            ""
-        };
-        return theme.fg(ThemeColor::ToolOutput, js_format!("{}{}", prefix, text));
+    theme.fg(ThemeColor::ToolOutput, js_format!("{}{}", prefix, output))
+}
+
+/// Results saved before 2026-12-23 start with the source and an empty line.
+fn strip_saved_source(text: &JsString, executed: &JsString) -> JsString {
+    let source = executed.clone() + "\n";
+    if executed.is_empty() || !(*text == source || text.starts_with(source.clone() + "\n")) {
+        return text.clone();
     }
     let newlines = text.units()[executed.len()..]
         .iter()
         .take_while(|unit| **unit == u16::from(b'\n'))
         .count();
-    theme.fg(
-        ThemeColor::ToolOutput,
-        text.slice(executed.len() + newlines, text.len()),
-    )
+    text.slice(executed.len() + newlines, text.len())
 }
 
 fn get_executed_code(details: Option<&Value>) -> Option<JsString> {
@@ -268,8 +274,10 @@ fn render_result(
         }),
         "\n",
     );
-    let executed = get_executed_code(result.details.as_ref()).or_else(|| read_string_arg(&context.args, "code"));
-    let text = format_pyrun_result(&output, executed.as_ref(), context.is_error, theme);
+    let executed = get_executed_code(result.details.as_ref());
+    // Only an error from outside the evaluation has no details; its text can lack the prefix.
+    let needs_error_prefix = context.is_error && executed.is_none();
+    let text = format_pyrun_result(&output, executed.as_ref(), needs_error_prefix, theme);
     if let Some(component) = update_existing_text(context, text.clone()) {
         return component;
     }
@@ -597,6 +605,11 @@ mod lossless_tests {
         let output = JsString::from("output-") + JsString::from_utf16(vec![0xdfff]);
         let rendered = format_pyrun_result(&(executed.clone() + "\n\n" + &output), Some(&executed), false, &theme);
         assert_eq!(crate::utils::ansi::strip_ansi(&rendered), output);
+
+        for (text, expected) in [("1", "1"), ("1\n", ""), ("1\n\n1", "1"), ("12\n", "12\n")] {
+            let rendered = format_pyrun_result(&text.into(), Some(&"1".into()), false, &theme);
+            assert_eq!(crate::utils::ansi::strip_ansi(&rendered), expected, "{text:?}");
+        }
     }
 
     #[test]

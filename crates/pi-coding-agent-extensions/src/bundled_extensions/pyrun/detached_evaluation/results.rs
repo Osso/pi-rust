@@ -4,14 +4,11 @@ use super::*;
 
 pub(super) fn detached_result(params: &PyrunEvalParams, job_id: &JsString, log_path: &JsString) -> AgentToolResult {
     AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(
-            params.code.clone()
-                + js_format!(
-                    "\n\nPyrun evaluation moved to background as job {}. Output will be written to {}.",
-                    job_id,
-                    log_path
-                ),
-        ))],
+        content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
+            "Pyrun evaluation moved to background as job {}. Output will be written to {}.",
+            job_id,
+            log_path
+        )))],
         details: Some(json!({
             "backgroundJobId": job_id,
             "executed": params.code,
@@ -31,7 +28,7 @@ pub(super) fn format_terminal_agent_error(params: &PyrunEvalParams, agent: &Agen
         .unwrap_or_else(|| js_format!("Pyrun evaluation {}", lifecycle_name(agent.lifecycle)));
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(
-            params.code.clone() + "\n\nError: " + &error,
+            JsString::from("Error: ") + &error,
         ))],
         details: Some(json!({"error": error, "executed": params.code, "type": "error"})),
         is_error: Some(true),
@@ -40,15 +37,14 @@ pub(super) fn format_terminal_agent_error(params: &PyrunEvalParams, agent: &Agen
 }
 
 pub(super) fn format_durable_pyrun_result(
-    params: &PyrunEvalParams,
     result: CanonicalPyrunEvalResult,
     reporter: &PyrunProgressReporter,
     has_truncated_progress: bool,
 ) -> AgentToolResult {
     if has_truncated_progress {
-        format_canonical_pyrun_eval_result(params, result)
+        format_canonical_pyrun_eval_result(result)
     } else {
-        format_streamed_pyrun_eval_result(params, result, reporter)
+        format_streamed_pyrun_eval_result(result, reporter)
     }
 }
 
@@ -67,7 +63,7 @@ pub(super) fn format_lost_pyrun_runtime(
         value: None,
         raw: None,
     };
-    let mut formatted = format_streamed_pyrun_eval_result(params, result, progress);
+    let mut formatted = format_streamed_pyrun_eval_result(result, progress);
     // The runner creates the file with its first output.
     let output_note = if exists_sync(output_path) {
         js_format!("\nPreserved output: {}", output_path)

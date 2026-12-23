@@ -94,7 +94,6 @@ impl<'a> ForegroundObserver<'a> {
         };
         let (records, has_unread_bytes) = (&artifact_read.values, artifact_read.has_unread_bytes);
         let settled = settle_foreground_evaluation(
-            input,
             runner,
             records,
             self.result.as_ref(),

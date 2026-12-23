@@ -377,7 +377,6 @@ struct ForegroundProgress<'a> {
 }
 
 fn settle_foreground_evaluation(
-    input: &DurablePyrunEvaluationInput,
     runner: &LaunchedRunner,
     records: &[Value],
     result: Option<&CanonicalPyrunEvalResult>,
@@ -406,7 +405,6 @@ fn settle_foreground_evaluation(
     };
     write_private(&runner.foreground_completion_path, b"completed\n").map_err(HandlerError::new)?;
     Ok(Some(format_durable_pyrun_result(
-        &input.params,
         result.clone(),
         progress.reporter,
         progress.has_truncated_progress,
@@ -620,12 +618,7 @@ async fn finish_restored_evaluation(
             truncated,
             result,
         } => {
-            return Ok(format_durable_pyrun_result(
-                &input.params,
-                *result,
-                &progress,
-                truncated,
-            ));
+            return Ok(format_durable_pyrun_result(*result, &progress, truncated));
         }
         RestoredRunner::Lost(progress, output_path) => {
             return Ok(format_lost_pyrun_runtime(&input.params, &progress, &output_path));
