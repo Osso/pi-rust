@@ -1459,6 +1459,43 @@ async fn failed_managed_crash_restart_keeps_the_session_resumable() {
     fixture.stop(&mut server).await;
 }
 
+/// Kills the `pilot` worker while its launcher fails, and waits until the crash restart failed.
+async fn crash_with_failing_restart(fixture: &RealDaemonFixture, server: &tokio::process::Child) {
+    let worker = rustix::process::Pid::from_raw(worker_child_pid(server)).unwrap();
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    wait_for_daemon_log(fixture, "restarting crashed session pilot failed:", 1).await;
+}
+
+/// wow-ui-sim, 2026-12-23: the restart met a full project disk, and the session stayed ended with an active goal.
+#[tokio::test]
+async fn a_failed_crash_restart_is_tried_again_until_it_works() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    daemon_data(daemon_request(&mut client, json!({"id":"fresh","type":"start_session","cwd":ROOT})).await);
+    crash_with_failing_restart(&fixture, &server).await;
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    wait_for_daemon_log(&fixture, "pi server: restarted crashed session pilot", 1).await;
+    assert_eq!(listed(&mut client).await[0]["status"], "running");
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn an_archived_session_ends_the_attempts_after_a_failed_crash_restart() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    daemon_data(daemon_request(&mut client, json!({"id":"fresh","type":"start_session","cwd":ROOT})).await);
+    crash_with_failing_restart(&fixture, &server).await;
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    let archive = json!({"id":"archive","type":"archive_session","sessionId":"pilot"});
+    daemon_data(daemon_request(&mut client, archive).await);
+    // The next attempt is due 5 s after the failure.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let log = wait_for_daemon_log(&fixture, "restarting crashed session pilot failed:", 1).await;
+    assert!(!log.contains("restarted crashed session pilot"), "{log}");
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped() {
     let fixture = RealDaemonFixture::new();

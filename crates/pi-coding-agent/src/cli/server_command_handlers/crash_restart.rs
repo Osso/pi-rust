@@ -8,6 +8,9 @@ pub(super) const OWNED_SESSION_RESTORE_CONCURRENCY: usize = 4;
 pub(super) const CRASH_RESTART_DELAYS: [std::time::Duration; 2] =
     [std::time::Duration::from_secs(1), std::time::Duration::from_secs(4)];
 pub(super) const CRASH_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+/// Waits between attempts after a crash restart failed, for example on a full disk; each wait doubles up to the limit.
+const FAILED_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+const FAILED_RESTART_DELAY_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// Bytes of a crashed worker's stderr written to the daemon log.
 pub(super) const WORKER_CRASH_STDERR_TAIL: usize = 4096;
 
@@ -134,15 +137,41 @@ pub async fn restart_crashed_sessions(
         let state = Arc::clone(&state);
         restarts.spawn(async move {
             tokio::time::sleep(delay).await;
-            restart_crashed_session(&state, &crashed).await;
+            restart_until_started(&state, &crashed).await;
         });
     }
 }
 
-pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &CrashedSession) {
-    if find_worker(state, &crashed.session_id).is_some() {
-        return;
+/// Tries to restart a crashed session until it runs or the server no longer owns it.
+async fn restart_until_started(state: &ServerState, crashed: &CrashedSession) {
+    let mut delay = FAILED_RESTART_DELAY;
+    while awaits_restart(state, &crashed.session_id) && !restart_crashed_session(state, crashed).await {
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(FAILED_RESTART_DELAY_LIMIT);
     }
+}
+
+/// Whether a session without a worker is still recorded as owned: not stopped, archived or forgotten.
+fn awaits_restart(state: &ServerState, session_id: &JsString) -> bool {
+    if find_worker(state, session_id).is_some() {
+        return false;
+    }
+    match owned_sessions_path().and_then(|path| read_owned_sessions(&path)) {
+        Ok(records) => records
+            .iter()
+            .any(|record| record.get("sessionId").and_then(JsValue::as_string) == Some(session_id)),
+        Err(error) => {
+            eprintln!(
+                "pi server: reading owned sessions before a restart failed: {}",
+                encode_node_utf8(&error)
+            );
+            true
+        }
+    }
+}
+
+/// Returns whether the session started.
+async fn restart_crashed_session(state: &ServerState, crashed: &CrashedSession) -> bool {
     let session_id = encode_node_utf8(&crashed.session_id);
     match restore_worker(
         state,
@@ -156,12 +185,14 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
         Ok(()) => {
             eprintln!("pi server: restarted crashed session {session_id}");
             (state.publish_updates)();
+            true
         }
         Err(error) => {
             eprintln!(
                 "pi server: restarting crashed session {session_id} failed: {}",
                 encode_node_utf8(&error)
             );
+            false
         }
     }
 }
