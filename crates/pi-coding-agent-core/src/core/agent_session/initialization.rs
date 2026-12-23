@@ -284,6 +284,9 @@ async fn refresh_next_turn(
         .as_ref()
         .and_then(|snapshot| snapshot.context.clone())
         .unwrap_or(turn.context);
+    session
+        .record_system_prompt_basis()
+        .map_err(|failure| AgentError::new(failure.message().clone()))?;
     Ok(Some(session.build_next_turn_update(previous_context.messages)))
 }
 

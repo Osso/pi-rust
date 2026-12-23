@@ -528,6 +528,103 @@ async fn relocated_run_keeps_the_provider_request_prefix() {
     );
 }
 
+fn per_run_prompt_block_factory(
+    temp: &std::path::Path,
+    loader: &Arc<StaticResourceLoader>,
+) -> (
+    CreateAgentSessionRuntimeFactory,
+    Arc<pi_ai::providers::faux::FauxProviderHandle>,
+) {
+    let (faux, model_registry) = create_runtime_harness_provider();
+    let control_db = Arc::new(temp.join("control.db").display().to_string());
+    let tools = ["change_working_directory".to_owned()];
+    let factory = create_runtime_harness_factory(loader, &faux, &model_registry, &control_db, None, &tools);
+    (factory, faux)
+}
+
+/// A compaction inside a run rewrites the provider prompt cache, so the rest of that run already
+/// uses the current inputs. The next run then sends the same prompt and keeps the new cache.
+#[tokio::test]
+async fn compaction_inside_a_run_gives_the_rest_of_the_run_the_current_prompt_inputs() {
+    use pi_coding_agent::core::resource_loader::LoadedAgentsFiles;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let cwd = JsString::from(temp.path().display().to_string());
+    let sessions = JsString::from(temp.path().join("sessions").display().to_string());
+    let loader_with_rule = async |rule: &str| {
+        let agents_files = project_resources(&cwd, rule, Vec::new())[&cwd].0.clone();
+        let agents_files = LoadedAgentsFiles { agents_files };
+        Arc::new(StaticResourceLoader {
+            agents_files,
+            ..per_run_prompt_block_loader(temp.path()).await
+        })
+    };
+    let (factory, faux) = per_run_prompt_block_factory(temp.path(), &loader_with_rule("Rule one").await);
+    let manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, manager, None, None)
+        .await
+        .expect("runtime");
+    prompt_and_capture_system_prompt(&faux, &runtime.session()).await;
+    let (factory, faux) = per_run_prompt_block_factory(temp.path(), &loader_with_rule("Rule two").await);
+    let restarted = restart_session(factory, &runtime.session(), &sessions, &cwd).await;
+    let session = restarted.session();
+    let settings =
+        pi_js_compat::js_json::parse_lossless(r#"{"compaction":{"keepRecentMessages":1,"thresholdTokens":20000}}"#)
+            .unwrap();
+    session
+        .settings_manager()
+        .apply_overrides(settings.as_object().expect("settings object"));
+
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let sent = Arc::clone(&prompts);
+    let reply = FauxResponseStep::Factory(Arc::new(move |context: Context, _, _, _| {
+        let prompt = encode_node_utf8(&context.system_prompt.unwrap_or_default());
+        let Some((inputs, _)) = prompt.split_once("RUN-BLOCK") else {
+            return Box::pin(async { Ok(faux_assistant_message("summary", Default::default())) });
+        };
+        let mut sent = sent.lock().unwrap();
+        sent.push(inputs.to_owned());
+        let first = sent.len() == 1;
+        Box::pin(async move {
+            Ok(if first {
+                let arguments = pi_js_compat::js_json::JsObject::from([(
+                    "text".into(),
+                    JsValue::String("long ".repeat(40_000).into()),
+                )]);
+                faux_assistant_message(
+                    faux_tool_call("missing_tool", arguments, None),
+                    FauxAssistantMessageOptions {
+                        stop_reason: Some(StopReason::ToolUse),
+                        ..Default::default()
+                    },
+                )
+            } else {
+                faux_assistant_message("done", Default::default())
+            })
+        })
+    }));
+    faux.set_responses(vec![reply; 8]);
+    session
+        .prompt("fill the context", PromptOptions::default())
+        .await
+        .expect("prompt");
+    session
+        .prompt("next run", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let prompts = prompts.lock().unwrap();
+    // The summary requests between `before` and `after` read the old cache, so they keep its prompt.
+    let [before, .., after, next_run] = prompts.as_slice() else {
+        panic!("expected three requests, got {}", prompts.len());
+    };
+    assert!(before.contains("Rule one"), "the prompt is stable until the compaction");
+    assert!(
+        after.contains("Rule two") && !after.contains("Rule one"),
+        "the same run has the current inputs"
+    );
+    assert_eq!(after, next_run, "the next run keeps the prompt");
+}
+
 type RecordedRequests = Arc<Mutex<Vec<Context>>>;
 
 /// A faux step that records the whole provider request context, then calls `tool`.
@@ -552,16 +649,12 @@ fn recorded_tool_call_step(
     }))
 }
 
-/// A runtime with change_working_directory active and an extension whose `before_agent_start`
-/// appends `RUN-BLOCK-<n>` for its n-th call.
-async fn runtime_with_a_per_run_prompt_block(
-    temp: &std::path::Path,
-) -> (AgentSessionRuntime, Arc<pi_ai::providers::faux::FauxProviderHandle>) {
+/// A resource loader with an extension whose `before_agent_start` appends `RUN-BLOCK-<n>` for its
+/// n-th call.
+async fn per_run_prompt_block_loader(temp: &std::path::Path) -> StaticResourceLoader {
     use pi_coding_agent::core::extensions::types::{
         BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError,
     };
-    let cwd = JsString::from(temp.display().to_string());
-    let (faux, model_registry) = create_runtime_harness_provider();
     let extension_runtime = create_extension_runtime();
     let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let extension = load_extension(
@@ -583,23 +676,23 @@ async fn runtime_with_a_per_run_prompt_block(
         },
     )
     .await;
-    let loader = Arc::new(StaticResourceLoader {
+    StaticResourceLoader {
         extensions: Some(LoadExtensionsResult {
             extensions: vec![extension],
             errors: Vec::new(),
             runtime: extension_runtime,
         }),
         ..StaticResourceLoader::default()
-    });
-    let control_db = Arc::new(temp.join("control.db").display().to_string());
-    let factory = create_runtime_harness_factory(
-        &loader,
-        &faux,
-        &model_registry,
-        &control_db,
-        None,
-        &["change_working_directory".to_owned()],
-    );
+    }
+}
+
+/// A runtime with change_working_directory active and a per-run prompt block.
+async fn runtime_with_a_per_run_prompt_block(
+    temp: &std::path::Path,
+) -> (AgentSessionRuntime, Arc<pi_ai::providers::faux::FauxProviderHandle>) {
+    let cwd = JsString::from(temp.display().to_string());
+    let loader = Arc::new(per_run_prompt_block_loader(temp).await);
+    let (factory, faux) = per_run_prompt_block_factory(temp, &loader);
     let sessions = JsString::from(temp.join("sessions").display().to_string());
     let session_manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
     let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)

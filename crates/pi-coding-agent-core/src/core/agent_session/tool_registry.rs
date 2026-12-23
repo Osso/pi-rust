@@ -422,13 +422,20 @@ impl AgentSession {
             .unwrap_or_default()
     }
 
-    /// Rebuilds the prompt inputs from the resource loader; the next request records them. Used
-    /// where the provider prompt cache is rewritten anyway (compaction) or on an explicit reload.
+    /// Takes up the inputs of the resource loader after a compaction, which rewrites the provider
+    /// prompt cache anyway. A running run keeps its `before_agent_start` addition on the new
+    /// prompt, so the next run sends the same prompt and does not rewrite the cache again.
     pub(super) fn refresh_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
         lock(&self.inner.base_system_prompt_options).kept = false;
         let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
-        *lock(&self.inner.base_system_prompt) = prompt.clone();
-        self.inner.agent.set_system_prompt(prompt);
+        let previous = std::mem::replace(&mut *lock(&self.inner.base_system_prompt), prompt.clone());
+        let mut run_prompt = lock(&self.inner.system_prompt_override);
+        if let Some(addition) = run_prompt.as_ref().and_then(|run| run.strip_prefix(&previous)) {
+            *run_prompt = Some(prompt.clone() + &addition);
+        }
+        let current = run_prompt.clone().unwrap_or(prompt);
+        drop(run_prompt);
+        self.inner.agent.set_system_prompt(current);
         Ok(())
     }
 
