@@ -139,20 +139,21 @@ pub struct ServerState {
     /// This spoke's link to the hub, which also carries its workers' hub channels.
     pub spoke_link: Arc<Mutex<Option<Arc<LinkRequester>>>>,
     pub devices: Option<DeviceRegistry>,
-    /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
-    pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
+    /// Receives owned sessions without a worker so the daemon can restart them; `None` disables restarts.
+    pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<RestartRequest>>,
     pub worker_requests: Option<tokio::sync::mpsc::UnboundedSender<WorkerRequest>>,
     /// Owned sessions not reopened yet after startup.
     pub restoring: super::server_restore::RestoringSessions,
     pub logins: super::server_logins::PendingLogins,
 }
 
-/// An owned session whose worker exited with a failure status while the server still owned it.
+/// An owned session whose worker crashed, or whose reopen failed after a server start.
 #[derive(Debug, Clone)]
-pub struct CrashedSession {
+pub struct RestartRequest {
     pub session_id: JsString,
     pub project_file: Option<JsString>,
     pub cwd: JsString,
+    pub reason: crate::cli::args::ServerRestart,
 }
 
 pub struct CommandContext<'a> {

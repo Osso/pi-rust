@@ -8,7 +8,7 @@ pub(super) const OWNED_SESSION_RESTORE_CONCURRENCY: usize = 4;
 pub(super) const CRASH_RESTART_DELAYS: [std::time::Duration; 2] =
     [std::time::Duration::from_secs(1), std::time::Duration::from_secs(4)];
 pub(super) const CRASH_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
-/// Waits between attempts after a crash restart failed, for example on a full disk; each wait doubles up to the limit.
+/// Waits between attempts after a restart failed, for example on a full disk; each wait doubles up to the limit.
 const FAILED_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 const FAILED_RESTART_DELAY_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 /// Bytes of a crashed worker's stderr written to the daemon log.
@@ -65,10 +65,11 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
         if owned && let Some(crashed_sessions) = crashed_sessions.filter(|sender| !sender.is_closed()) {
             let (cwd, tool_session) = report_worker_crash(&session_id, &worker, status);
             if !tool_session {
-                let _ = crashed_sessions.send(CrashedSession {
+                let _ = crashed_sessions.send(RestartRequest {
                     session_id,
                     cwd,
                     project_file,
+                    reason: ServerRestart::Crash,
                 });
             }
         }
@@ -120,32 +121,39 @@ impl CrashHistory {
     }
 }
 
-/// Restarts crashed owned sessions with backoff, up to the crash limit.
+/// Restarts owned sessions without a worker with backoff; crashes count towards the crash limit.
 /// Pending restarts belong to this task, so aborting it cancels them.
 pub async fn restart_crashed_sessions(
     state: Arc<ServerState>,
-    mut crashed_sessions: tokio::sync::mpsc::UnboundedReceiver<CrashedSession>,
+    mut crashed_sessions: tokio::sync::mpsc::UnboundedReceiver<RestartRequest>,
 ) {
     let mut crashes = CrashHistory::default();
     let mut restarts = tokio::task::JoinSet::new();
-    while let Some(crashed) = crashed_sessions.recv().await {
+    while let Some(request) = crashed_sessions.recv().await {
         while restarts.try_join_next().is_some() {}
-        let Some(delay) = crashes.record(&crashed.session_id, std::time::Instant::now()) else {
-            give_up_crashed_session(&crashed);
+        let delay = match request.reason {
+            ServerRestart::Crash => crashes.record(&request.session_id, std::time::Instant::now()),
+            ServerRestart::Server => Some(FAILED_RESTART_DELAY),
+        };
+        let Some(delay) = delay else {
+            give_up_crashed_session(&request);
             continue;
         };
         let state = Arc::clone(&state);
         restarts.spawn(async move {
             tokio::time::sleep(delay).await;
-            restart_until_started(&state, &crashed).await;
+            restart_until_started(&state, &request).await;
         });
     }
 }
 
-/// Tries to restart a crashed session until it runs or the server no longer owns it.
-async fn restart_until_started(state: &ServerState, crashed: &CrashedSession) {
+/// Tries to restart a session until it runs, cannot start any more, or the server no longer owns it.
+async fn restart_until_started(state: &ServerState, request: &RestartRequest) {
     let mut delay = FAILED_RESTART_DELAY;
-    while awaits_restart(state, &crashed.session_id) && !restart_crashed_session(state, crashed).await {
+    while awaits_restart(state, &request.session_id)
+        && !restart_session(state, request).await
+        && can_start(state, &request.session_id, request.project_file.as_ref())
+    {
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(FAILED_RESTART_DELAY_LIMIT);
     }
@@ -170,26 +178,39 @@ fn awaits_restart(state: &ServerState, session_id: &JsString) -> bool {
     }
 }
 
+/// Whether another attempt can succeed: an ordinary session needs its transcript, its directory and no other writer.
+fn can_start(state: &ServerState, session_id: &JsString, project_file: Option<&JsString>) -> bool {
+    if project_file.is_some() {
+        state.file_manager_pilot
+    } else {
+        find_resumable(state, session_id).is_ok()
+    }
+}
+
 /// Returns whether the session started.
-async fn restart_crashed_session(state: &ServerState, crashed: &CrashedSession) -> bool {
-    let session_id = encode_node_utf8(&crashed.session_id);
+async fn restart_session(state: &ServerState, request: &RestartRequest) -> bool {
+    let session_id = encode_node_utf8(&request.session_id);
+    let kind = match request.reason {
+        ServerRestart::Crash => "crashed session",
+        ServerRestart::Server => "session",
+    };
     match restore_worker(
         state,
-        &crashed.session_id,
-        &crashed.cwd,
-        crashed.project_file.as_ref(),
-        ServerRestart::Crash,
+        &request.session_id,
+        &request.cwd,
+        request.project_file.as_ref(),
+        request.reason,
     )
     .await
     {
         Ok(()) => {
-            eprintln!("pi server: restarted crashed session {session_id}");
+            eprintln!("pi server: restarted {kind} {session_id}");
             (state.publish_updates)();
             true
         }
         Err(error) => {
             eprintln!(
-                "pi server: restarting crashed session {session_id} failed: {}",
+                "pi server: restarting {kind} {session_id} failed: {}",
                 encode_node_utf8(&error)
             );
             false
@@ -197,10 +218,10 @@ async fn restart_crashed_session(state: &ServerState, crashed: &CrashedSession) 
     }
 }
 
-fn give_up_crashed_session(crashed: &CrashedSession) {
-    let session_id = &crashed.session_id;
+fn give_up_crashed_session(request: &RestartRequest) {
+    let session_id = &request.session_id;
     // Forgetting a project record would persist a user stop. Keep it for the next daemon.
-    let forgotten = if crashed.project_file.is_some() {
+    let forgotten = if request.project_file.is_some() {
         Ok(())
     } else {
         owned_sessions_path().and_then(|path| forget_owned_session(&path, session_id))
@@ -288,11 +309,28 @@ pub(super) async fn restore_owned_record(
             eprintln!("{}", encode_node_utf8(&warning));
             Ok(())
         }
+        Err(error) if can_start(state, session_id, project_file) => {
+            let warning = js_format!(
+                "pi server: reopening session {} failed, trying again: {}",
+                session_id,
+                error
+            );
+            eprintln!("{}", encode_node_utf8(&warning));
+            if let Some(restarts) = &state.crashed_sessions {
+                let _ = restarts.send(RestartRequest {
+                    session_id: session_id.clone(),
+                    project_file: project_file.cloned(),
+                    cwd: cwd.clone(),
+                    reason: ServerRestart::Server,
+                });
+            }
+            Ok(())
+        }
         Err(error) => forget_failed_restore(state, path, session_id, &error),
     }
 }
 
-/// Forgets a session whose reopen failed, unless a worker for it was registered meanwhile.
+/// Forgets a session that cannot be reopened, unless a worker for it was registered meanwhile.
 fn forget_failed_restore(
     state: &ServerState,
     path: &JsString,
@@ -381,6 +419,27 @@ pub(in crate::cli) async fn reopen_owned_session(
     if let Some(record) = crate::cli::server_worker::saved_project(session_id).map_err(|e| e.message().clone())? {
         return resume_project(state, session_id, &record, restart).await;
     }
+    let (cwd, resume_path) = find_resumable(state, session_id)?;
+    let executable = state.worker_executables.get(session_id);
+    let worker = start_worker(
+        &state.default_worker_executable,
+        cwd,
+        Some(WorkerResume {
+            path: &resume_path,
+            restart,
+        }),
+        None,
+        None,
+        false,
+        executable.map(std::path::PathBuf::as_path),
+    )
+    .await?;
+    register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
+    Ok(())
+}
+
+/// The directory and transcript of an ordinary session that a new worker can resume.
+fn find_resumable(state: &ServerState, session_id: &JsString) -> Result<(JsString, JsString), JsString> {
     let saved =
         find_session_summary(state, session_id)?.ok_or_else(|| JsString::from("it is not in the session directory"))?;
     // The server's own record keeps the directory of the last start, which can have moved since.
@@ -403,22 +462,7 @@ pub(in crate::cli) async fn reopen_owned_session(
     if saved.get("status").and_then(JsValue::as_string) != Some(&"ended".into()) {
         return Err("it has a live writer".into());
     }
-    let executable = state.worker_executables.get(session_id);
-    let worker = start_worker(
-        &state.default_worker_executable,
-        cwd,
-        Some(WorkerResume {
-            path: &resume_path,
-            restart,
-        }),
-        None,
-        None,
-        false,
-        executable.map(std::path::PathBuf::as_path),
-    )
-    .await?;
-    register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
-    Ok(())
+    Ok((cwd, resume_path))
 }
 
 #[cfg(test)]

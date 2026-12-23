@@ -8,7 +8,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless, to_js_string};
 
 use crate::cli::server_command::{
-    Attachment, AttachmentMode, Client, CommandContext, CrashedSession, PROTOCOL_VERSION, ServerSessionSummary,
+    Attachment, AttachmentMode, Client, CommandContext, PROTOCOL_VERSION, RestartRequest, ServerSessionSummary,
     ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_devices::dispatch_device_admin;

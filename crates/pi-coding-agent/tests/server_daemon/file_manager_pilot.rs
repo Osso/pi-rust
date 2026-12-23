@@ -1480,6 +1480,23 @@ async fn a_failed_crash_restart_is_tried_again_until_it_works() {
     fixture.stop(&mut server).await;
 }
 
+/// A full project disk directly after a pi-server restart must not record the session as stopped.
+#[tokio::test]
+async fn a_failed_reopen_after_a_daemon_restart_is_tried_again() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    daemon_data(daemon_request(&mut client, json!({"id":"fresh","type":"start_session","cwd":ROOT})).await);
+    drop(client);
+    fixture.stop(&mut server).await;
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    let (mut server, mut client) = start(&fixture).await;
+    wait_for_daemon_log(&fixture, "cwd missing", 1).await;
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    wait_for_daemon_log(&fixture, "pi server: restarted session pilot", 1).await;
+    assert_eq!(listed(&mut client).await[0]["status"], "running");
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn an_archived_session_ends_the_attempts_after_a_failed_crash_restart() {
     let fixture = RealDaemonFixture::new();

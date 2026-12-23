@@ -8,7 +8,7 @@ pub(super) struct PreparedDaemon {
     pub(super) clients: ServerClients,
     pub(super) host_id: JsString,
     pub(super) settings: ServerSettings,
-    pub(super) crashed_receiver: mpsc::UnboundedReceiver<CrashedSession>,
+    pub(super) crashed_receiver: mpsc::UnboundedReceiver<RestartRequest>,
     pub(super) push_task: Option<JoinHandle<()>>,
 }
 
@@ -147,7 +147,7 @@ impl SessionTasks {
         state: &Arc<ServerState>,
         host_id: &JsString,
         shutdown: watch::Receiver<bool>,
-        crashed_receiver: mpsc::UnboundedReceiver<CrashedSession>,
+        crashed_receiver: mpsc::UnboundedReceiver<RestartRequest>,
         push: Option<JoinHandle<()>>,
     ) -> Self {
         let update = tokio::spawn(update_timer(Arc::clone(state)));

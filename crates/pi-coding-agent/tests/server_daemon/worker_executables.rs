@@ -255,7 +255,9 @@ async fn daemon_regression_restore_workers_overlap_with_bounded_readiness() {
     for id in ids {
         std::fs::write(cwd.join(format!("{id}.release")), "").unwrap();
     }
-    let expected: Vec<_> = ids[..5].iter().map(|id| json!({"sessionId":id,"cwd":cwd})).collect();
+    let mut expected: Vec<_> = ids[..5].iter().map(|id| json!({"sessionId":id,"cwd":cwd})).collect();
+    // A session that can still start keeps its original record for the next attempt.
+    expected.push(json!({"sessionId":"restore-fail","cwd":cwd,"pending":true}));
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let mut actual: Vec<serde_json::Value> =
@@ -263,7 +265,7 @@ async fn daemon_regression_restore_workers_overlap_with_bounded_readiness() {
             actual.sort_by(|left, right| left["sessionId"].as_str().cmp(&right["sessionId"].as_str()));
             let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
             if actual == expected
-                && log.contains("not reopening session restore-fail: Resumed worker opened wrong-id")
+                && log.contains("reopening session restore-fail failed, trying again: Resumed worker opened wrong-id")
                 && log.contains("not reopening session missing: it is not in the session directory")
             {
                 break;
@@ -272,7 +274,7 @@ async fn daemon_regression_restore_workers_overlap_with_bounded_readiness() {
         }
     })
     .await
-    .expect("all successful workers registered; failed and missing records removed");
+    .expect("all successful workers registered; failed record kept and missing record removed");
     drop(client);
     fixture.stop(&mut server).await;
 }
@@ -373,7 +375,7 @@ pub(super) async fn assert_mapped_restore_warnings(
             let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
             if cases.iter().all(|(id, path, errno)| {
                 log.lines().any(|line| {
-                    line.starts_with(&format!("pi server: not reopening session {id}:"))
+                    line.starts_with(&format!("pi server: reopening session {id} failed, trying again:"))
                         && line.contains(path.to_str().unwrap())
                         && line.contains(errno)
                 })
@@ -385,7 +387,8 @@ pub(super) async fn assert_mapped_restore_warnings(
     })
     .await
     .expect("restore reports each rejected worker");
-    assert_eq!(std::fs::read_to_string(records).unwrap(), "[]\n");
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(records).unwrap()).unwrap();
+    assert_eq!(kept, serde_json::json!(owned));
     drop(client);
     fixture.stop(&mut server).await;
 }

@@ -35,7 +35,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_command::{
-    Client, ClientSend, CrashedSession, PROTOCOL_VERSION, RevisionCounters, ServerClients, ServerState, SharedClient,
+    Client, ClientSend, PROTOCOL_VERSION, RestartRequest, RevisionCounters, ServerClients, ServerState, SharedClient,
     SharedWorker, Subscription,
 };
 use crate::cli::server_command_handlers::{
@@ -250,7 +250,7 @@ fn initialize_server_state(
     host_id: &JsString,
     clients: &ServerClients,
     default_worker_executable: PathBuf,
-    crashed_sessions: tokio::sync::mpsc::UnboundedSender<CrashedSession>,
+    crashed_sessions: tokio::sync::mpsc::UnboundedSender<RestartRequest>,
     push: Option<PushNotifier>,
 ) -> Result<Arc<ServerState>, JsString> {
     let hub = Arc::new(Mutex::new(create_server_hub(settings, host_id, clients, push.clone())?));

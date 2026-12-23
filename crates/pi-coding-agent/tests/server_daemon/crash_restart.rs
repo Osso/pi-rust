@@ -115,6 +115,35 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     fixture.stop(&mut server).await;
 }
 
+/// An archived ordinary session keeps its owned record, but no attempt can start it.
+#[tokio::test]
+async fn an_archived_ordinary_session_ends_the_attempts_after_a_failed_crash_restart() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let id = "archived-while-down";
+    fixture.seed_ended_session(id);
+    let executable = fixture.path("mapped-pi");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pi"), &executable).unwrap();
+    fixture.set_server_settings(json!({"workerExecutables":{(id):executable}}));
+    let (mut server, mut client) = fixture.start().await;
+    let start = json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+    daemon_data(daemon_request(&mut client, start).await);
+    std::fs::remove_file(&executable).unwrap();
+    let worker = rustix::process::Pid::from_raw(session_worker_pid(&server, id).await).unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    let failed = format!("restarting crashed session {id} failed:");
+    wait_for_daemon_log(&fixture, &failed, 1).await;
+    let archive = json!({"id":"archive","type":"archive_session","sessionId":id});
+    daemon_data(daemon_request(&mut client, archive).await);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pi"), &executable).unwrap();
+    // The attempt after 5 s finds no session. Without an end, one more would follow 10 s later.
+    wait_for_daemon_log(&fixture, &format!("{failed} it is not in the session directory"), 1).await;
+    tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+    let log = wait_for_daemon_log(&fixture, &failed, 2).await;
+    assert_eq!(log.matches(&failed).count(), 2, "{log}");
+    fixture.stop(&mut server).await;
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
