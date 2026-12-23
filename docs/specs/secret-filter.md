@@ -18,6 +18,7 @@ Secret values from the environment must not reach session files, tool logs or mo
 
 ### Existing files
 - [x] `pi sessions redact-secrets` counts matches and changes nothing; `--apply` overwrites them in place, without a backup. See [Sessions CLI](sessions-command.md).
+- [x] Opening a control database removes the table `parent_requests` of a removed feature, which held copies of keys, and overwrites its data in the database file and the write-ahead log (user decision 2026-12-22).
 
 ## Tests asserting this spec
 
@@ -28,6 +29,7 @@ Secret values from the environment must not reach session files, tool logs or mo
 - `crates/pi-coding-agent/tests/output_accumulator.rs::masks_a_secret_split_across_chunks_in_the_text_and_the_private_spill_file`
 - `crates/pi-coding-agent/tests/detached_bash_runner/part_1.rs::a_finished_job_log_has_no_secret_values`
 - `crates/pi-coding-agent/tests/sessions_command.rs`: `redact_secrets_*`
+- `crates/pi-coding-agent-storage/src/core/session_control_db/unused_table_tests.rs`
 
 ## Known gaps
 

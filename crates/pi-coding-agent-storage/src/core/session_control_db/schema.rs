@@ -373,6 +373,21 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     ))?;
     super::agents::migrate_structured_terminal_notices(db)?;
     super::retention::cleanup_expired_messages(db)?;
+    remove_parent_requests_table(db)
+}
+
+/// A removed feature left this table with copies of keys in it, so its data is overwritten in the
+/// database file and in the write-ahead log.
+fn remove_parent_requests_table(db: &Connection) -> Result<(), ControlDbError> {
+    if !table_exists(db, "parent_requests")? {
+        return Ok(());
+    }
+    db.execute_batch(
+        "PRAGMA secure_delete = ON;
+         DROP TABLE IF EXISTS parent_requests;
+         PRAGMA secure_delete = OFF;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )?;
     Ok(())
 }
 
