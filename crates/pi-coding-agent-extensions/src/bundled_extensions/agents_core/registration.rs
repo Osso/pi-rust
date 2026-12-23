@@ -3,7 +3,7 @@
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::core::extensions::types::NotifyType;
@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::core::desktop_notification::DesktopNotifier;
 use crate::core::extensions::types::{
-    ExtensionApi, ExtensionCommandContext, HandlerError, SessionShutdownEvent, ToolDefinition,
+    ExtensionApi, ExtensionCommandContext, HandlerError, SessionShutdownEvent, SessionShutdownReason, ToolDefinition,
 };
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
 
@@ -179,11 +179,11 @@ async fn shut_down_agents_runtime(
     if !is_child {
         crate::core::remote_host::stop_remote_tool_sessions().await;
     }
-    if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
+    if event.reason == SessionShutdownReason::Reload || is_child {
         return Ok(None);
     }
     registration.store.invalidate_in_flight_dispatches();
-    abort_session_runtimes(registration);
+    abort_session_runtimes(registration, &sessions_to_leave_running(registration, event.reason));
     close_all_waiting_desktop_notifications(registration);
     registration.background_sessions.lock().expect("sessions").clear();
     registration.active_dispatches.lock().expect("dispatches").clear();
@@ -191,10 +191,28 @@ async fn shut_down_agents_runtime(
     Ok(None)
 }
 
+/// Sub-agents that wait for resumable tool calls when the process is about to exit. The runner of
+/// such a call outlives the process and the restarted sub-agent reconnects to it; an abort would
+/// kill the runner.
+fn sessions_to_leave_running(registration: &HookRegistration, reason: SessionShutdownReason) -> HashSet<JsString> {
+    if reason != SessionShutdownReason::Quit {
+        return HashSet::new();
+    }
+    let sessions = registration.background_sessions.lock().expect("sessions");
+    sessions
+        .iter()
+        .filter(|(_, session)| session.waits_for_resumable_calls())
+        .map(|(agent_id, _)| agent_id.clone())
+        .collect()
+}
+
 /// Aborts owned runtimes, then the background handles that no owned runtime covers.
-fn abort_session_runtimes(registration: &HookRegistration) {
-    for runtime in registration.ownerships.lock().expect("ownerships").values() {
-        runtime.abort_controller.abort(None);
+fn abort_session_runtimes(registration: &HookRegistration, left_running: &HashSet<JsString>) {
+    let ownerships = registration.ownerships.lock().expect("ownerships").clone();
+    for (agent_id, runtime) in &ownerships {
+        if !left_running.contains(agent_id) {
+            runtime.abort_controller.abort(None);
+        }
     }
     let background_ids: Vec<JsString> = registration
         .background_sessions
@@ -204,12 +222,7 @@ fn abort_session_runtimes(registration: &HookRegistration) {
         .cloned()
         .collect();
     for agent_id in background_ids {
-        let owned = registration
-            .ownerships
-            .lock()
-            .expect("ownerships")
-            .contains_key(&agent_id);
-        if !owned {
+        if !ownerships.contains_key(&agent_id) && !left_running.contains(&agent_id) {
             abort_agent_handle_safely(&registration.store, &agent_id);
         }
     }

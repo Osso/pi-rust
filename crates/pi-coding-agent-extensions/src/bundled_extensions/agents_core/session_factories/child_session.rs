@@ -155,6 +155,10 @@ impl ChildAgentSession for AgentSessionChildSession {
         self.session.detachable_tool_call_ids()
     }
 
+    fn waits_for_resumable_calls(&self) -> bool {
+        super::foreground::waits_for_resumable_calls(&self.session)
+    }
+
     fn detach_tool_call(
         &self,
         tool_call_id: &JsString,

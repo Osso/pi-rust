@@ -90,15 +90,15 @@ pub(super) const UNRESTORABLE_MODEL_ERROR: &str =
 
 pub(super) struct RpcProcess {
     pub(super) child: Child,
-    pub(super) stdin: ChildStdin,
     pub(super) responses: Receiver<String>,
     pub(super) stderr: Receiver<String>,
 }
 
 impl RpcProcess {
     pub(super) fn send(&mut self, command: Value) {
-        writeln!(self.stdin, "{command}").expect("RPC command write");
-        self.stdin.flush().expect("RPC command flush");
+        let stdin = self.child.stdin.as_mut().expect("RPC stdin is open");
+        writeln!(stdin, "{command}").expect("RPC command write");
+        stdin.flush().expect("RPC command flush");
     }
 
     pub(super) fn response(&self, id: &str) -> Value {
@@ -177,7 +177,6 @@ pub(super) fn spawn_rpc_command(fixture: &Fixture, mut command: Command) -> RpcP
     command.env("OPENAI_API_KEY", "fixture-openai-key");
 
     let mut child = command.spawn().expect("RPC process must start");
-    let stdin = child.stdin.take().expect("RPC stdin must be piped");
     let stdout = child.stdout.take().expect("RPC stdout must be piped");
     let mut stderr = child.stderr.take().expect("RPC stderr must be piped");
     let (stderr_sender, stderr_log) = channel();
@@ -199,7 +198,6 @@ pub(super) fn spawn_rpc_command(fixture: &Fixture, mut command: Command) -> RpcP
     });
     RpcProcess {
         child,
-        stdin,
         responses,
         stderr: stderr_log,
     }

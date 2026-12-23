@@ -1,7 +1,7 @@
 //! Restore only calls with an observer. Replaying the entire batch could repeat side effects.
 
 use super::*;
-use pi_ai::types::{ToolResultMessage, ToolResultRole};
+use pi_ai::types::{AssistantContent, ToolCall, ToolResultMessage, ToolResultRole};
 use pi_js_compat::abort::AbortSignal;
 
 pub(super) async fn recover(session: &AgentSession, signal: AbortSignal) -> Result<(), JsString> {
@@ -25,6 +25,31 @@ pub(super) async fn recover(session: &AgentSession, signal: AbortSignal) -> Resu
         result?;
     }
     Ok(())
+}
+
+/// Whether the session waits for local calls that [`recover`] can all reconnect to after a restart.
+pub(super) fn waits_for_resumable_calls(session: &AgentSession) -> bool {
+    let running = session.detachable_tool_call_ids();
+    let runner = session.extension_runner();
+    let messages = session.messages();
+    let resumable = |id: &JsString| {
+        find_tool_call(&messages, id)
+            .and_then(|call| runner.get_registered_tool(&call.name))
+            .is_some_and(|tool| tool.resume.is_some())
+    };
+    !running.is_empty() && running.iter().all(resumable)
+}
+
+fn find_tool_call<'a>(messages: &'a [AgentMessage], id: &JsString) -> Option<&'a ToolCall> {
+    messages.iter().rev().find_map(|message| {
+        let AgentMessage::Assistant(assistant) = message else {
+            return None;
+        };
+        assistant.content.iter().find_map(|content| match content {
+            AssistantContent::ToolCall(call) if *id == *call.id => Some(call),
+            _ => None,
+        })
+    })
 }
 
 fn record_result(

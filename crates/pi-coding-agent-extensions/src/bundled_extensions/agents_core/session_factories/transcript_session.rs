@@ -90,6 +90,10 @@ impl ChildAgentSession for TranscriptChildSession {
         self.inner.detachable_tool_call_ids()
     }
 
+    fn waits_for_resumable_calls(&self) -> bool {
+        self.inner.waits_for_resumable_calls()
+    }
+
     fn detach_tool_call(
         &self,
         tool_call_id: &JsString,

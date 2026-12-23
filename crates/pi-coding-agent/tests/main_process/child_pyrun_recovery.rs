@@ -51,7 +51,17 @@ fn child_provider(release: &Path, finish: Option<Receiver<()>>) -> (u16, Receive
     (port, requests)
 }
 
-fn interrupt_child(fixture: &Fixture, started: &Path) -> String {
+/// Stops the worker as a daemon restart does: its stdin closes and it shuts down by itself.
+fn shut_down(rpc: &mut RpcProcess) {
+    drop(rpc.child.stdin.take());
+    rpc.child.wait().expect("wait for RPC shutdown");
+}
+
+fn crash(rpc: &mut RpcProcess) {
+    rpc.terminate_and_read_stderr();
+}
+
+fn interrupt_child(fixture: &Fixture, started: &Path, stop: fn(&mut RpcProcess)) -> String {
     let mut parent = spawn_counting_pyrun_rpc(fixture, &["--model", "demo/demo-model"]);
     parent.send(json!({"id":"prompt","type":"prompt","message":"persist parent"}));
     assert_eq!(parent.response("prompt")["success"], true);
@@ -73,7 +83,7 @@ fn interrupt_child(fixture: &Fixture, started: &Path) -> String {
         assert!(Instant::now() < deadline, "child evaluation did not start");
         std::thread::sleep(Duration::from_millis(20));
     }
-    parent.terminate_and_read_stderr();
+    stop(&mut parent);
     session
 }
 
@@ -138,6 +148,16 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
 }
 
 fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess, Value, Receiver<Value>) {
+    let (mut reopened, child, requests) = reopen_after(fixture, finish, crash);
+    wait_for_observer(&mut reopened, &child);
+    (reopened, child["id"].clone(), requests)
+}
+
+fn reopen_after(
+    fixture: &Fixture,
+    finish: Option<Receiver<()>>,
+    stop: fn(&mut RpcProcess),
+) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
     let (port, requests) = child_provider(&release, finish);
@@ -152,14 +172,33 @@ fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess,
         "disabledExtensions":["claude-memory-enrich", "claude-memory-session-end"]
     });
     std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
-    let session = interrupt_child(fixture, &started);
+    let session = interrupt_child(fixture, &started, stop);
     let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
     reopened.send(json!({"id":"agents","type":"get_agents"}));
     let agents = reopened.response("agents");
     assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
-    let child = &agents["data"]["agents"][0];
-    wait_for_observer(&mut reopened, child);
-    (reopened, child["id"].clone(), requests)
+    let child = agents["data"]["agents"][0].clone();
+    (reopened, child, requests)
+}
+
+#[test]
+fn an_orderly_shutdown_keeps_the_evaluation_of_a_child_running() {
+    let fixture = fixture();
+    let (mut rpc, child, requests) = reopen_after(&fixture, None, shut_down);
+    wait_for_observer(&mut rpc, &child);
+    std::fs::write(fixture.work.join("release"), "").unwrap();
+    let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
+    let results: Vec<_> = messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool" && message["tool_call_id"] == "jobprobe")
+        .map(|message| message["content"].to_string())
+        .collect();
+    assert_eq!(results.len(), 1, "{messages}");
+    assert!(results[0].contains("calls=1"), "{results:?}");
+    let starts = std::fs::read_to_string(fixture.work.join("release.started")).unwrap();
+    assert_eq!(starts.lines().count(), 1, "evaluation ran twice");
 }
 
 #[test]

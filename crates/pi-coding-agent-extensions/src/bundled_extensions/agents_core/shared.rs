@@ -300,6 +300,10 @@ pub trait ChildAgentSession: Send + Sync {
     fn detachable_tool_call_ids(&self) -> Vec<JsString> {
         Vec::new()
     }
+    /// Whether every detachable call that this session waits for can be reconnected after a restart.
+    fn waits_for_resumable_calls(&self) -> bool {
+        false
+    }
     /// Detach exactly `tool_call_id` in this session's own runtime.
     fn detach_tool_call(
         &self,
