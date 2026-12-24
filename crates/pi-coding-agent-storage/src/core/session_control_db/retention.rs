@@ -222,6 +222,38 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn listing_questions_does_not_read_other_supervisor_requests() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sqlite");
+        let db = Connection::open(&path).unwrap();
+        super::super::schema::initialize_schema(&db, None).unwrap();
+        // About 6 MB of goal reviews between the questions, as in the control database of a busy host.
+        db.execute_batch(
+            "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<1536)
+             INSERT INTO supervisor_requests
+                 (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at, completed_at)
+             SELECT 'sender', 'project', CASE WHEN n%512=0 THEN 'question' ELSE 'goal_idle_review' END,
+                 json_object('body', printf('%02200d', n)), '9999-12-31T23:59:59.999Z', 'completed',
+                 '9999-12-30T00:00:00.000Z', '9999-12-31T00:00:00.000Z' FROM history;",
+        )
+        .unwrap();
+        drop(db);
+        let path = JsString::from(path.to_str().unwrap());
+
+        let before = thread_read_bytes();
+        let questions = super::super::list_question_requests(path).unwrap();
+        let bytes = thread_read_bytes() - before;
+
+        let ids = questions.iter().map(|question| question.id).collect::<Vec<_>>();
+        assert_eq!(ids, [1536, 1024, 512]);
+        assert!(
+            bytes < 1024 * 1024,
+            "listing three questions read the other requests too: {bytes} bytes"
+        );
+    }
+
     #[test]
     fn gap_mailbox_retention_literal_clock_and_birth_cases() {
         assert_eq!(MAILBOX_MESSAGE_RETENTION_MS, 86_400_000);

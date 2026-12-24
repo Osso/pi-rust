@@ -364,9 +364,10 @@ pub fn list_question_requests(control_db_path: impl Into<JsString>) -> Result<Ve
     let control_db_path = control_db_path.into();
     let cutoff = super::question_list_cutoff(pi_js_compat::date::js_now_millis() as i64);
     with_control_db(&control_db_path, |db| {
+        // `+id` keeps SQLite from reading the whole table in ID order instead of using the question index.
         let mut statement = db.prepare(&format!(
             "SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests
-             WHERE kind = 'question' AND created_at > ? ORDER BY id DESC"
+             WHERE kind = 'question' AND created_at > ? ORDER BY +id DESC"
         ))?;
         let rows = statement
             .query_map(params![cutoff], query_supervisor_request_row)?
