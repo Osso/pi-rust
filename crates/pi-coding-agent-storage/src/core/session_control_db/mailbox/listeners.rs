@@ -553,7 +553,14 @@ pub fn resolve_own_main_runtime_coordination_recipient(
 pub fn list_runtime_mailbox_listeners(
     control_db_path: impl Into<JsString>,
 ) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
-    list_runtime_mailbox_listeners_matching(&control_db_path.into(), None)
+    list_runtime_mailbox_listeners_matching(&control_db_path.into(), "", None)
+}
+
+/// Listeners of main sessions, without those of sub-agents.
+pub fn list_main_runtime_mailbox_listeners(
+    control_db_path: &JsString,
+) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
+    list_runtime_mailbox_listeners_matching(control_db_path, "WHERE recipient_agent_id_key = ''", None)
 }
 
 /// Main listeners competing for the selected session's PID, including the session itself.
@@ -561,21 +568,21 @@ pub fn list_runtime_mailbox_listeners_for_main_session(
     control_db_path: &JsString,
     main_session_id: &JsString,
 ) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
-    list_runtime_mailbox_listeners_matching(control_db_path, Some(main_session_id))
+    list_runtime_mailbox_listeners_matching(
+        control_db_path,
+        "WHERE recipient_agent_id_key = '' AND pid = (
+            SELECT pid FROM runtime_mailbox_listeners WHERE recipient_session_id = ? AND recipient_agent_id_key = ''
+        )",
+        Some(main_session_id),
+    )
 }
 
 fn list_runtime_mailbox_listeners_matching(
     control_db_path: &JsString,
+    predicate: &str,
     main_session_id: Option<&JsString>,
 ) -> Result<Vec<RuntimeMailboxListener>, ControlDbError> {
     with_control_db(control_db_path, |db| {
-        let predicate = if main_session_id.is_some() {
-            "WHERE recipient_agent_id_key = '' AND pid = (
-                SELECT pid FROM runtime_mailbox_listeners WHERE recipient_session_id = ? AND recipient_agent_id_key = ''
-            )"
-        } else {
-            ""
-        };
         let mut statement = db.prepare(&format!(
             "SELECT recipient_session_id, recipient_agent_id_key, pid, runtime_instance_id,
                     session_path, session_path_asserted_at, updated_at

@@ -9,7 +9,7 @@ use super::{RuntimeMailboxAddress, foreign_listener_namespace, read_runtime_mail
 use crate::core::session_control_db::connection::skip_while_locked;
 use crate::core::session_health::SessionHealthRecord;
 use crate::core::session_health::probe_listener_pid;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
 
 /// `readSessionHealth`.
 pub fn read_session_health(
@@ -95,6 +95,23 @@ pub fn list_session_health(control_db_path: impl Into<JsString>) -> Result<Vec<S
         let mut statement = db.prepare(&format!("{SESSION_HEALTH_SELECT} ORDER BY updated_at DESC"))?;
         let rows = statement
             .query_map([], decode_session_health_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().map(session_health_from_row).collect())
+    })
+}
+
+/// Health rows of the given sessions. Most rows belong to sub-agents, which a main-session listing does not need.
+pub fn list_session_health_of<'a>(
+    control_db_path: &JsString,
+    session_ids: impl Iterator<Item = &'a JsString>,
+) -> Result<Vec<SessionHealthRecord>, ControlDbError> {
+    let ids = JsValue::Array(session_ids.cloned().map(JsValue::String).collect());
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare_cached(&format!(
+            "{SESSION_HEALTH_SELECT} WHERE session_id IN (SELECT value FROM json_each(?))"
+        ))?;
+        let rows = statement
+            .query_map([stringify_lossless(&ids)], decode_session_health_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows.into_iter().map(session_health_from_row).collect())
     })

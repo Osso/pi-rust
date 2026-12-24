@@ -133,9 +133,9 @@ pub use channel::{
 };
 pub use deployment_permissions::{ReleasePermission, forget_release_scope, list_release_scopes, save_release_scope};
 pub use health::{
-    list_session_health, list_session_health_without_metadata, read_local_running_pid, read_running_session_id_by_pid,
-    read_session_health, read_session_process_liveness, remove_session_health_without_metadata,
-    write_listed_session_health, write_session_health,
+    list_session_health, list_session_health_of, list_session_health_without_metadata, read_local_running_pid,
+    read_running_session_id_by_pid, read_session_health, read_session_process_liveness,
+    remove_session_health_without_metadata, write_listed_session_health, write_session_health,
 };
 
 pub use incoming::{
@@ -152,7 +152,7 @@ pub use mailbox::{
     enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
     enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message, has_pending_main_mail,
     has_pending_runtime_mailbox_message, is_archived_local_session, is_known_local_session, is_relay_parent_request,
-    list_pending_runtime_mailbox_session_ids, list_runtime_mailbox_listeners,
+    list_main_runtime_mailbox_listeners, list_pending_runtime_mailbox_session_ids, list_runtime_mailbox_listeners,
     list_runtime_mailbox_listeners_for_main_session, list_runtime_mailbox_messages,
     list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered,
     mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,

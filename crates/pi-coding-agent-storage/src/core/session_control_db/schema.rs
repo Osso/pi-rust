@@ -63,6 +63,9 @@ const CREATE_SCHEMA_SQL: &str = "
 			PRIMARY KEY (recipient_session_id, recipient_agent_id_key)
 		);
 
+		CREATE INDEX IF NOT EXISTS runtime_mailbox_listeners_main_idx
+		ON runtime_mailbox_listeners(recipient_session_id) WHERE recipient_agent_id_key = '';
+
 		-- Reminders moved to the llm-tasks tracker (tasks with a due time).
 		DROP TABLE IF EXISTS reminders;
 

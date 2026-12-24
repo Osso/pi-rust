@@ -9,8 +9,9 @@ use pi_js_compat::js_json::JsString;
 use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
     ControlDbError, RuntimeMailboxListener, SessionMetadata, list_active_main_session_metadata,
-    list_active_session_metadata, list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session,
-    list_session_health, read_session_health, retire_listed_main_listener, write_listed_session_health,
+    list_active_session_metadata, list_main_runtime_mailbox_listeners, list_runtime_mailbox_listeners,
+    list_runtime_mailbox_listeners_for_main_session, list_session_health_of, read_session_health,
+    retire_listed_main_listener, write_listed_session_health,
 };
 use crate::core::session_health::{
     SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
@@ -50,12 +51,15 @@ fn runtime_probe(options: &SessionDirectoryOptions) -> RuntimeProcessProbe {
         .unwrap_or_else(|| Arc::new(is_pi_runtime_process_alive))
 }
 
-fn health_by_session_id(control_db_path: &JsString) -> Result<HashMap<JsString, SessionHealthRecord>, ControlDbError> {
-    let mut map = HashMap::new();
-    for health in list_session_health(control_db_path)? {
-        map.insert(health.session_id.clone(), health);
-    }
-    Ok(map)
+fn health_by_session_id(
+    control_db_path: &JsString,
+    metadata: &[SessionMetadata],
+) -> Result<HashMap<JsString, SessionHealthRecord>, ControlDbError> {
+    let health = list_session_health_of(control_db_path, metadata.iter().map(|row| &row.id))?;
+    Ok(health
+        .into_iter()
+        .map(|health| (health.session_id.clone(), health))
+        .collect())
 }
 
 fn newest_metadata_by_session_id(metadata: Vec<SessionMetadata>) -> Vec<SessionMetadata> {
@@ -113,7 +117,7 @@ fn reconcile_current_main_session_bindings(
 ) -> Result<(HashMap<JsString, CurrentMainSessionBinding>, i64), ControlDbError> {
     let mut listeners = match main_session_id {
         Some(id) => list_runtime_mailbox_listeners_for_main_session(control_db_path, id)?,
-        None => list_runtime_mailbox_listeners(control_db_path)?,
+        None => list_main_runtime_mailbox_listeners(control_db_path)?,
     };
     let now_ms = resolve_now_ms(options);
     let probe = runtime_probe(options);
@@ -210,10 +214,12 @@ fn sync_bound_session_health(
     health_map: &mut HashMap<JsString, SessionHealthRecord>,
     now_iso: &str,
 ) -> Result<(), ControlDbError> {
-    let existing = health_map
-        .get(session_id)
-        .cloned()
-        .unwrap_or_else(|| empty_session_health(session_id, now_iso));
+    // The map holds only listed sessions; tool sessions and sub-agents can have a binding too.
+    let existing = match health_map.get(session_id) {
+        Some(health) => Some(health.clone()),
+        None => read_session_health(control_db_path, session_id)?,
+    };
+    let existing = existing.unwrap_or_else(|| empty_session_health(session_id, now_iso));
     let Some(next) = synchronized_bound_session_health(&existing, binding, now_iso) else {
         return Ok(());
     };
@@ -320,7 +326,7 @@ pub fn list_sessions(
         list_active_main_session_metadata(control_db_path)?
     };
     let metadata = newest_metadata_by_session_id(metadata_rows);
-    let mut health_map = health_by_session_id(control_db_path)?;
+    let mut health_map = health_by_session_id(control_db_path, &metadata)?;
     let (bindings, now_ms) = reconcile_current_main_session_bindings(control_db_path, options, None)?;
     let now_iso = format_iso_millis(now_ms);
     ensure_health_synced_from_listeners(control_db_path, &metadata, &mut health_map, &bindings, now_ms)?;

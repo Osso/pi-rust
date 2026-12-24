@@ -6,8 +6,8 @@ use std::sync::Arc;
 use pi_coding_agent::core::session_control_db::WritableSessionMetadata;
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, get_control_db_path, list_active_session_metadata_by_id, list_runtime_mailbox_listeners,
-    read_session_health, register_runtime_mailbox_listener, write_session_goal, write_session_health,
-    write_session_metadata,
+    read_session_health, register_runtime_mailbox_listener, retain_control_db_connection, write_session_goal,
+    write_session_health, write_session_metadata,
 };
 use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use pi_coding_agent::core::session_health::{SessionCheckStatus, SessionLiveStatus, empty_session_health};
@@ -629,4 +629,74 @@ fn exact_directory_retirement_only_reserves_a_pid_after_successful_probe() {
     let entry = read_session_directory_entry(&db, &metadata[0], &opts).unwrap();
     assert_eq!(entry.pid, Some(pid));
     assert_eq!(entry.check_status, SessionCheckStatus::Timeout);
+}
+
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn listing_main_sessions_does_not_read_sub_agent_health_or_listeners() {
+    let fixture = Fixture::new();
+    let _retained = retain_control_db_connection(&fixture.control_db_path).unwrap();
+    fixture.write_session("main", SessionOverrides::default());
+    fixture.register_listener("main", 4242, None);
+    // More rows than SQLite keeps in memory.
+    rusqlite::Connection::open(&fixture.control_db_path)
+        .unwrap()
+        .execute_batch(
+            "WITH RECURSIVE agents(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM agents WHERE n<20000)
+             INSERT INTO session_health (session_id, agent_generation, check_status, updated_at)
+             SELECT printf('%0100d', n), 1, 'dead', '2026-01-01T00:00:00.000Z' FROM agents;
+             WITH RECURSIVE agents(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM agents WHERE n<20000)
+             INSERT INTO runtime_mailbox_listeners
+                 (recipient_session_id, recipient_agent_id_key, pid, updated_at)
+             SELECT printf('%0100d', n), 'agent', 1, '2026-01-01T00:00:00.000Z' FROM agents;",
+        )
+        .unwrap();
+    let db = JsString::from(fixture.control_db_path.as_str());
+    let mut listing = options(fixed_now());
+    listing.is_runtime_process_alive = Some(always_alive());
+    list_sessions(&db, &listing).unwrap();
+
+    let before = thread_read_bytes();
+    let entries = list_sessions(&db, &listing).unwrap();
+    let bytes = thread_read_bytes() - before;
+
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].pid, Some(4242));
+    assert!(
+        bytes < 256 * 1024,
+        "listing one main session read the sub-agent rows: {bytes} bytes"
+    );
+}
+
+#[test]
+fn listing_main_sessions_keeps_the_health_history_of_a_running_tool_session() {
+    let fixture = Fixture::new();
+    fixture.write_session("tool", SessionOverrides::default());
+    rusqlite::Connection::open(&fixture.control_db_path)
+        .unwrap()
+        .execute("UPDATE session_metadata SET tool_session = 1", [])
+        .unwrap();
+    fixture.register_listener("tool", 4242, None);
+    let mut health = empty_session_health("tool", "2026-01-01T00:00:00.000Z");
+    health.agent_generation = 7;
+    write_session_health(&fixture.control_db_path, &health).unwrap();
+    let db = JsString::from(fixture.control_db_path.as_str());
+    let mut listing = options(fixed_now());
+    listing.is_runtime_process_alive = Some(always_alive());
+
+    assert!(list_sessions(&db, &listing).unwrap().is_empty());
+
+    let health = read_session_health(&db, &JsString::from("tool")).unwrap().unwrap();
+    assert_eq!((health.pid, health.agent_generation), (Some(4242), 8));
 }
