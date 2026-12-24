@@ -175,6 +175,77 @@ async fn wait_wakes_on_mail_after_its_listener_is_restored() {
     assert!(text(&result).to_utf8_lossy().contains("late-mail-marker"));
 }
 
+#[tokio::test]
+async fn wait_leaves_a_pyrun_bridge_request_for_its_handler() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+        has_pending_runtime_coordination_message, read_runtime_mailbox_message, register_runtime_mailbox_listener,
+    };
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let recipient = RuntimeMailboxAddress {
+        session_id: ctx.session_manager().unwrap().get_session_id(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .unwrap();
+    let enqueue = |message_id: &str, kind, kind_name: &str, body: &str| {
+        enqueue_stored_runtime_mailbox_message(
+            &test.control_db_path,
+            &EnqueueStoredRuntimeMailboxMessageInput {
+                recipient_host: None,
+                recipient: recipient.clone(),
+                sender: RuntimeMailboxAddress {
+                    session_id: recipient.session_id.clone(),
+                    agent_id: Some("job".into()),
+                },
+                kind,
+                store_ref: RuntimeMailboxStoreRef {
+                    session_path: test.session_path.clone(),
+                    message_id: message_id.into(),
+                },
+                message: json!({
+                    "id": message_id, "kind": kind_name, "body": body, "status": "pending",
+                    "fromAgentId": "job", "toAgentId": "main",
+                }),
+                updated_at: None,
+            },
+        )
+        .unwrap()
+    };
+    let request = enqueue(
+        "pyrun-request:job:1",
+        RuntimeMailboxMessageKind::System,
+        "system",
+        "bridge-request-marker",
+    );
+
+    assert!(!has_pending_runtime_coordination_message(&test.control_db_path, &recipient).unwrap());
+
+    enqueue("mail", RuntimeMailboxMessageKind::Message, "message", "mail-marker");
+    let handles = create_multi_agent_runtime_handles();
+    let result = wait_agents(&store, &handles, None, Some(&ctx)).await.unwrap();
+    let result = text(&result).to_utf8_lossy();
+
+    assert!(result.contains("mail-marker"), "{result}");
+    assert!(!result.contains("bridge-request-marker"), "{result}");
+    assert_eq!(
+        read_runtime_mailbox_message(&test.control_db_path, request)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Pending
+    );
+}
+
 #[test]
 fn waiting_for_input_notice_remains_pending_without_waking_coordination() {
     use pi_coding_agent::core::session_control_db::{

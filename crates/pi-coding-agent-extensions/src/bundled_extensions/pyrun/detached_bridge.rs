@@ -5,9 +5,9 @@ use pi_js_compat::js_json::{self, JsString, JsValue as Value};
 use serde::{Deserialize, Serialize};
 
 use crate::core::session_control_db::{
-    DetachedJobOwnershipIdentity, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress,
-    RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
-    read_multi_agent_agent, read_multi_agent_runtime_ownership,
+    DetachedJobOwnershipIdentity, EnqueueStoredRuntimeMailboxMessageInput, PYRUN_BRIDGE_REQUEST_ID_PREFIX,
+    RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
+    enqueue_stored_runtime_mailbox_message, read_multi_agent_agent, read_multi_agent_runtime_ownership,
 };
 
 pub const DETACHED_PYRUN_BRIDGE_PROTOCOL: &str = "pyrun-bridge-v1";
@@ -57,7 +57,12 @@ pub fn enqueue_detached_pyrun_bridge_request(
         body: js_json::to_value(&body).map_err(|error| error.to_string())?,
         control_db_path: input.control_db_path,
         from_agent_id: input.identity.job_id.clone(),
-        message_id: pi_js_compat::js_format!("pyrun-request:{}:{}", input.identity.job_id, request_id),
+        message_id: pi_js_compat::js_format!(
+            "{}{}:{}",
+            PYRUN_BRIDGE_REQUEST_ID_PREFIX,
+            input.identity.job_id,
+            request_id
+        ),
         recipient: input.supervisor_address,
         sender: input.runner_address,
         session_path: input.session_path,

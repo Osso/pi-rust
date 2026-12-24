@@ -5,7 +5,7 @@ use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::mailbox::{has_deliverable_runtime_mailbox_message, is_lifecycle_notification_payload};
+use super::mailbox::{has_pending_coordination_mail, is_coordination_payload};
 use super::{
     ControlDbError, MAILBOX_MESSAGE_RETENTION_MS, PostSharedChannelMessageInput, RuntimeMailboxAddress,
     SharedChannelMessage, runtime_mailbox_agent_id_key, with_control_db,
@@ -98,7 +98,7 @@ pub fn has_pending_runtime_coordination_message(
 ) -> Result<bool, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        if has_deliverable_runtime_mailbox_message(db, recipient)? {
+        if has_pending_coordination_mail(db, recipient)? {
             return Ok(true);
         }
         if recipient.agent_id.is_some() {
@@ -132,7 +132,7 @@ pub fn is_runtime_coordination_mailbox_message(message: &super::RuntimeMailboxMe
     match value.into_object() {
         Some(mut object) => {
             object.insert("id".into(), JsValue::String(message.store_ref.message_id.clone()));
-            !is_lifecycle_notification_payload(&object)
+            is_coordination_payload(&object)
         }
         None => true,
     }

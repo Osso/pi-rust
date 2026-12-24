@@ -35,7 +35,7 @@ pub use claims::{
     read_pending_relay_text, recover_dead_runtime_mailbox_claims, take_runtime_mailbox_messages_for_delivery,
 };
 pub(crate) use claims::{
-    has_deliverable_runtime_mailbox_message, is_lifecycle_notification_payload, is_relay_main_text,
+    has_deliverable_runtime_mailbox_message, has_pending_coordination_mail, is_coordination_payload, is_relay_main_text,
 };
 pub use delivery::{
     RuntimeMailboxDeliveryRead, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,

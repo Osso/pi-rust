@@ -244,9 +244,7 @@ impl MailboxDeliveryMode {
         // Service envelopes still need their normal extension handler and ownership checks.
         let supervisor_mail = message.store_ref.session_path == crate::supervisor::mail::STORE_PATH
             && !crate::supervisor::interrupt::is_supervisor_interrupt(message);
-        let pyrun_request = message.kind == crate::core::session_control_db::RuntimeMailboxMessageKind::System
-            && message.store_ref.message_id.starts_with("pyrun-request:");
-        supervisor_mail || pyrun_request
+        supervisor_mail || message.is_pyrun_bridge_request()
     }
 }
 

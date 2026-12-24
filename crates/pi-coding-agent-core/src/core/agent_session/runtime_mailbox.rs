@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptanceRef;
 
 fn mailbox_images(messages: &[RuntimeMailboxMessage]) -> Vec<pi_ai::types::ImageContent> {
     messages
@@ -51,6 +52,19 @@ fn group_mailbox_prompts(
         }
     }
     Ok(prompts)
+}
+
+fn mailbox_acceptance_refs(messages: &[RuntimeMailboxMessage]) -> Vec<RuntimeMailboxAcceptanceRef> {
+    messages.iter().map(RuntimeMailboxAcceptanceRef::from).collect()
+}
+
+/// True while this process owns the recipient's listener, so it may claim the recipient's mail.
+fn is_own_mailbox_listener(
+    control_db_path: &JsString,
+    recipient: &crate::core::session_control_db::RuntimeMailboxAddress,
+) -> Result<bool, AgentSessionError> {
+    let listener = crate::core::session_control_db::read_runtime_mailbox_listener(control_db_path, recipient)?;
+    Ok(listener.is_some_and(|row| row.foreign_namespace.is_none() && row.pid == std::process::id()))
 }
 
 impl AgentSession {
@@ -154,6 +168,7 @@ impl AgentSession {
         match self.is_streaming() {
             true if !can_steer_active_turn => {
                 if !self.read_blocked_turn_mailbox_action()? {
+                    self.answer_pyrun_bridge_requests().await?;
                     return Ok(false);
                 }
                 self.stop_agent_run().await;
@@ -167,6 +182,41 @@ impl AgentSession {
         };
         self.deliver_ready_runtime_mailbox_messages(&control_db_path, options, can_steer_active_turn)
             .await
+    }
+
+    /// Answers detached Pyrun jobs during a turn, which can wait in one tool without a checkpoint.
+    /// It does not hold the drain lock: a slow answer must not delay the turn's own mail.
+    async fn answer_pyrun_bridge_requests(&self) -> Result<(), AgentSessionError> {
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return Ok(());
+        };
+        let recipient = self.runtime_mailbox_recipient();
+        if !is_own_mailbox_listener(&control_db_path, &recipient)? {
+            return Ok(());
+        }
+        let requests = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
+            &control_db_path,
+            &recipient,
+            |message| Ok(message.is_pyrun_bridge_request()),
+            i64::MAX as usize,
+        )?;
+        let refs = mailbox_acceptance_refs(&requests);
+        let answered = self.accept_intercepted_mailbox_messages(requests).await;
+        self.release_unaccepted_mailbox_messages(&control_db_path, &refs)?;
+        answered.map(|_| ())
+    }
+
+    fn release_unaccepted_mailbox_messages(
+        &self,
+        control_db_path: &JsString,
+        refs: &[RuntimeMailboxAcceptanceRef],
+    ) -> Result<(), AgentSessionError> {
+        crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
+            &lock(&self.inner.session_manager),
+            control_db_path,
+            refs,
+        )?;
+        Ok(())
     }
 
     async fn lock_mailbox_turn(
@@ -207,9 +257,7 @@ impl AgentSession {
             }
         }
         let recipient = self.runtime_mailbox_recipient();
-        let listener = crate::core::session_control_db::read_runtime_mailbox_listener(control_db_path, &recipient)?;
-        let local = listener.is_some_and(|row| row.foreign_namespace.is_none() && row.pid == std::process::id());
-        if !local {
+        if !is_own_mailbox_listener(control_db_path, &recipient)? {
             return Ok(None);
         }
         let mut messages = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
@@ -240,18 +288,11 @@ impl AgentSession {
         let Some((session_id, messages)) = self.claim_local_mailbox_messages(control_db_path, mode, options)? else {
             return Ok(false);
         };
-        let refs = messages
-            .iter()
-            .map(crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptanceRef::from)
-            .collect::<Vec<_>>();
+        let refs = mailbox_acceptance_refs(&messages);
         let result = self
             .deliver_claimed_runtime_mailbox_messages(messages, &session_id, mode, guard, drain_guard)
             .await;
-        crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
-            &lock(&self.inner.session_manager),
-            control_db_path,
-            &refs,
-        )?;
+        self.release_unaccepted_mailbox_messages(control_db_path, &refs)?;
         result
     }
 
@@ -423,10 +464,7 @@ impl AgentSession {
         let control_db_path = self
             .runtime_mailbox_control_db_path()
             .ok_or_else(|| error("Runtime mailbox control database is unavailable"))?;
-        let refs = messages
-            .iter()
-            .map(crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptanceRef::from)
-            .collect::<Vec<_>>();
+        let refs = mailbox_acceptance_refs(messages);
         {
             let mut manager = lock(&self.inner.session_manager);
             lock(&self.inner.runtime_mailbox.acceptance).accept_messages(

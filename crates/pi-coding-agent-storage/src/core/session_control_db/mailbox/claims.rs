@@ -527,19 +527,50 @@ pub(crate) fn has_deliverable_runtime_mailbox_message(
     db: &Connection,
     recipient: &RuntimeMailboxAddress,
 ) -> Result<bool, ControlDbError> {
-    let rows =
-        read_canonical_mailbox_rows_for_recipient(db, recipient, RuntimeMailboxMessageStatus::Pending, i64::MAX)?;
-    Ok(rows.iter().any(|row| {
-        super::parse_json_object_lossless(&row.data).is_some_and(|message| !is_lifecycle_notification_payload(&message))
-    }))
+    has_pending_payload(db, recipient, |message| !is_lifecycle_notification_payload(message))
 }
 
-pub(crate) fn is_lifecycle_notification_payload(message: &Map) -> bool {
-    if message
+/// Mail that `wait_agent` returns to the model.
+pub(crate) fn has_pending_coordination_mail(
+    db: &Connection,
+    recipient: &RuntimeMailboxAddress,
+) -> Result<bool, ControlDbError> {
+    has_pending_payload(db, recipient, is_coordination_payload)
+}
+
+fn has_pending_payload(
+    db: &Connection,
+    recipient: &RuntimeMailboxAddress,
+    is_wanted: impl Fn(&Map) -> bool,
+) -> Result<bool, ControlDbError> {
+    let rows =
+        read_canonical_mailbox_rows_for_recipient(db, recipient, RuntimeMailboxMessageStatus::Pending, i64::MAX)?;
+    Ok(rows
+        .iter()
+        .any(|row| super::parse_json_object_lossless(&row.data).is_some_and(|message| is_wanted(&message))))
+}
+
+pub(crate) fn is_coordination_payload(message: &Map) -> bool {
+    !is_lifecycle_notification_payload(message) && !is_pyrun_bridge_request_payload(message)
+}
+
+fn is_system_payload(message: &Map) -> bool {
+    message
         .get("kind")
         .and_then(Value::as_string)
-        .is_none_or(|kind| kind != "system")
-    {
+        .is_some_and(|kind| kind == "system")
+}
+
+fn is_pyrun_bridge_request_payload(message: &Map) -> bool {
+    is_system_payload(message)
+        && message
+            .get("id")
+            .and_then(Value::as_string)
+            .is_some_and(|id| id.starts_with(super::super::PYRUN_BRIDGE_REQUEST_ID_PREFIX))
+}
+
+fn is_lifecycle_notification_payload(message: &Map) -> bool {
+    if !is_system_payload(message) {
         return false;
     }
     if message

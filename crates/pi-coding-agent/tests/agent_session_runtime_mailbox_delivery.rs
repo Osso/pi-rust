@@ -117,6 +117,8 @@ impl PyrunMailboxFixture {
                 ..Default::default()
             };
             // Register the real mailbox hook without requiring an installed Python runner.
+            static RUNNER_COMMAND: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _exclusive = RUNNER_COMMAND.lock().unwrap();
             let command = pi_js_compat::process_env::get("PI_PYRUN_RUNNER_COMMAND");
             pi_js_compat::process_env::set("PI_PYRUN_RUNNER_COMMAND", "/bin/true");
             let installed = install_pyrun_extension(api, options);
@@ -348,6 +350,50 @@ async fn detached_pyrun_bridge_rejects_mismatched_ownership_even_after_abort() {
     assert!(!is_mailbox_store_ref_accepted(&entries, &request.store_ref).unwrap());
     assert!(fixture.dispatched.lock().unwrap().is_empty());
     assert!(fixture.responses_to(&request).is_empty());
+}
+
+/// A turn that runs one long tool, such as `wait_agent`, has no checkpoint that delivers mail.
+#[tokio::test(start_paused = true)]
+async fn detached_pyrun_bridge_answers_a_job_while_the_turn_is_running() {
+    let fixture = PyrunMailboxFixture::new().await;
+    let job = fixture.register_job("pyrun_1");
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (stream_entered, stream_release) = (Arc::clone(&entered), Arc::clone(&release));
+    let blocked: pi_ai::providers::faux::FauxResponseFactory = Arc::new(move |_, _, _, _| {
+        let (entered, release) = (Arc::clone(&stream_entered), Arc::clone(&stream_release));
+        Box::pin(async move {
+            entered.notify_one();
+            release.notified().await;
+            Ok(faux_assistant_message("done", Default::default()))
+        })
+    });
+    fixture
+        .env
+        .faux
+        .set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(blocked)]);
+    let session = fixture.env.session.clone();
+    let turn = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
+    entered.notified().await;
+    let mail = enqueue_stored_message(&fixture.env, "ordinary mail", "ordinary", None);
+    let request = fixture.enqueue_request(&job.identity);
+
+    fixture.env.session.drain_runtime_coordination().await.unwrap();
+
+    assert!(fixture.env.session.is_streaming());
+    assert_eq!(fixture.responses_to(&request).len(), 1);
+    assert_eq!(
+        read_runtime_mailbox_message(&fixture.env.control_db, mail)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Pending,
+        "ordinary mail waits for a checkpoint"
+    );
+    assert_eq!(user_texts(&fixture.env.session), vec![JsString::from("start")]);
+
+    release.notify_one();
+    turn.await.unwrap().unwrap();
 }
 
 #[tokio::test(start_paused = true)]

@@ -408,6 +408,17 @@ pub struct RuntimeMailboxMessage {
     pub error: Option<JsString>,
 }
 
+/// Message IDs of `pi.*` requests that a detached Pyrun job sends to its session.
+pub const PYRUN_BRIDGE_REQUEST_ID_PREFIX: &str = "pyrun-request:";
+
+impl RuntimeMailboxMessage {
+    /// True for a request that the Pyrun extension answers without the model.
+    pub fn is_pyrun_bridge_request(&self) -> bool {
+        self.kind == RuntimeMailboxMessageKind::System
+            && self.store_ref.message_id.starts_with(PYRUN_BRIDGE_REQUEST_ID_PREFIX)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMailboxStoreRef {
