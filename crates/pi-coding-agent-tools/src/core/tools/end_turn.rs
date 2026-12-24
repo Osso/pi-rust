@@ -24,7 +24,7 @@ pub const DESCRIPTION: &str =
     "End the current model turn. Provide a concise reason explaining why the turn is finished.";
 pub const PROMPT_SNIPPET: &str = "End the current model turn with a required reason";
 pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without a visible reply to the latest user prompt. Private thinking is never shown; write the reply as assistant text, then call end_turn again.";
-pub const NARRATED_REPLY_ERROR: &str = "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text, then call end_turn again.";
+pub const NARRATED_REPLY_ERROR: &str = "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text in a message without any tool call; call end_turn only in the message after it.";
 pub const PROMPT_GUIDELINES: [&str; 3] = [
     "Keep working until the user's request is fully handled. end_turn stops all work until the next message, so call it only when the request is done, you need a user decision, or a real blocker remains; a status update or one finished step is not a reason to call it.",
     "Provide one concise, non-empty reason.",

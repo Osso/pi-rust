@@ -166,7 +166,7 @@ async fn end_turn_after(messages: Vec<AgentMessage>) -> Result<(), String> {
 #[tokio::test]
 async fn rejects_a_reply_that_arrived_only_as_a_narration_summary() {
     let rejected = Err(
-        "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text, then call end_turn again."
+        "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text in a message without any tool call; call end_turn only in the message after it."
             .to_owned(),
     );
     let narrated = || narrated_message("Boards cost 50 to 200 dollars; buy the small one.");
