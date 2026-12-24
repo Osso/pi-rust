@@ -1,8 +1,10 @@
 use super::*;
 
+/// Drops the worker of an active agent, which ended with the previous session process. A detached
+/// job keeps it: its own runner process outlives the session, and `close_agent` must recognize it.
 pub(super) fn restore_agent_snapshot(agent: &AgentNode) -> AgentNode {
     let restored = copy_agent(agent);
-    if !is_active_lifecycle(restored.lifecycle) || restored.worker.is_none() {
+    if !is_active_lifecycle(restored.lifecycle) || is_detached_runtime_agent(&restored) {
         return restored;
     }
     AgentNode {

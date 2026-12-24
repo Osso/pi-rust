@@ -177,6 +177,64 @@ async fn restart_session_detaches_running_pyrun_and_reports_job_completion() {
     fixture.stop(&mut server).await;
 }
 
+/// Incident 2026-12-24: a deploy moved a running Pyrun call to the background, and `close_agent`
+/// in the reopened session could not stop its live runner.
+#[tokio::test]
+async fn close_agent_stops_a_pyrun_job_that_a_daemon_restart_detached() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let entered = fixture.path("work/entered.txt");
+    let code = format!(
+        "import time\nopen({}, 'w').write(str(os.getpid()))\ntime.sleep(60)",
+        serde_json::to_string(&entered).unwrap()
+    );
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":"Run the job."})).await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(request, "pyrun-call", "pyrun_eval", json!({"code":code}), None).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while std::fs::read_to_string(&entered).unwrap_or_default().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Pyrun has started executing before SIGTERM");
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    let (mut server, client) = fixture.start().await;
+    let (request, context) = provider.request().await;
+    let text = context.to_string();
+    let job = text
+        .split("moved to background as job ")
+        .nth(1)
+        .and_then(|rest| rest.split('.').next())
+        .unwrap_or_else(|| panic!("the restart detached the call: {text}"));
+    reply_with_tool(request, "close-call", "close_agent", json!({"agentId":job}), None).await;
+    let (request, context) = provider.request().await;
+    let closed = context["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["tool_call_id"] == "close-call")
+        .expect("close_agent result")
+        .to_string();
+    assert!(!closed.contains("Could not cancel"), "{closed}");
+    reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Closed.")).await;
+    let pid = std::fs::read_to_string(&entered).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while Path::new("/proc").join(&pid).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("close_agent stopped the job process");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn server_restart_is_recorded_before_continuation_and_absent_from_provider_request() {
     use serde_json::json;
