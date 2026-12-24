@@ -1,5 +1,6 @@
 //! Summary requests, response handling and compaction summary generation.
 
+use super::utils::REFUSAL_SUMMARY_RULE;
 use super::*;
 
 const SUMMARIZATION_PROMPT: &str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
@@ -10,7 +11,7 @@ Use this EXACT format:
 [What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
 
 ## Constraints & Preferences
-- [Any constraints, preferences, or requirements mentioned by user]
+- [Constraints, preferences, or requirements from the user or from persistent instructions such as AGENTS.md]
 - [Or \"(none)\" if none were mentioned]
 
 ## Progress
@@ -50,7 +51,7 @@ Use this EXACT format:
 [Retain current goals and add new ones if the task expanded]
 
 ## Constraints & Preferences
-- [Retain current constraints and add newly discovered ones]
+- [Retain current constraints and add new ones from the user or persistent instructions]
 
 ## Progress
 ### Done
@@ -319,7 +320,8 @@ const CONTINUATION_SUMMARIZATION_GUIDANCE: &str = "Continuation rules:
 - Prioritize the current task, then parked tasks, then only earlier history needed to continue.";
 
 fn build_compaction_instructions(base_prompt: &str, custom_instructions: Option<&JsString>) -> JsString {
-    let mut instructions = JsString::from(base_prompt) + "\n\n" + CONTINUATION_SUMMARIZATION_GUIDANCE;
+    let mut instructions =
+        JsString::from(base_prompt) + "\n\n" + CONTINUATION_SUMMARIZATION_GUIDANCE + "\n- " + REFUSAL_SUMMARY_RULE;
     if let Some(focus) = custom_instructions
         .map(JsString::trim)
         .filter(|focus| !focus.is_empty())

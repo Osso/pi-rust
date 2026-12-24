@@ -323,7 +323,10 @@ async fn appends_custom_instructions_to_the_default_prompt() {
         .await
         .expect("branch request");
     let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    assert!(calls[0].prompt.ends_with("Keep each section concise. Preserve exact file paths, function names, and error messages.\n\nAdditional focus: focus on files"));
+    assert!(calls[0].prompt.contains(
+        "- [Constraints, preferences, or requirements from the user or from persistent instructions such as AGENTS.md]"
+    ));
+    assert!(calls[0].prompt.ends_with("Keep each section concise. Preserve exact file paths, function names, and error messages.\n\nRecord only user-stated or persistent-instruction requirements under Constraints & Preferences. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.\n\nAdditional focus: focus on files"));
 }
 
 #[tokio::test]

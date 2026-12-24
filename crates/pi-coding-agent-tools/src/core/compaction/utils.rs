@@ -17,6 +17,9 @@ use super::CompactionError;
 pub use pi_agent_core::harness::compaction::SUMMARIZATION_SYSTEM_PROMPT;
 pub use pi_agent_core::harness::compaction::utils::{format_file_operations, summarization_failure_reason};
 
+/// Keeps a refusal by one model from becoming a user constraint in compaction and branch summaries.
+pub(super) const REFUSAL_SUMMARY_RULE: &str = "Record only user-stated or persistent-instruction requirements under Constraints & Preferences. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.";
+
 /// Maximum characters for a tool call argument value in serialized summaries.
 pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
 
