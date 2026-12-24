@@ -389,6 +389,22 @@ async fn approval_timeout_replies_timeout_and_withdraws_the_question() {
 }
 
 #[tokio::test]
+async fn approval_open_at_server_shutdown_closes_without_a_reply() {
+    let fixture = fixture(own_uid());
+    let mut stream = fixture.ask(std::process::id(), fixture.start, 30).await;
+    assert_eq!(fixture.wait_listed(1).await.len(), 1);
+
+    fixture.task.abort();
+
+    let mut reply = String::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut reply))
+        .await
+        .expect("the server closes the connection")
+        .unwrap();
+    assert_eq!(reply, "", "a restart is not a decision");
+}
+
+#[tokio::test]
 async fn approval_broker_disconnect_withdraws_the_question() {
     let fixture = fixture(own_uid());
     let broker = fixture.ask(std::process::id(), fixture.start, 60).await;
