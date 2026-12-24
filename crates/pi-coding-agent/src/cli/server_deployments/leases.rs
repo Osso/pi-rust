@@ -3,6 +3,7 @@
 use super::*;
 use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_local_network::{live_scope_units, run_helper, scope_unit_for_process_tree};
+use crate::cli::server_stall_log::watch_polls;
 
 fn control_db() -> Result<JsString, JsString> {
     control_db_path().map_err(|error| error.message().clone())
@@ -177,7 +178,7 @@ pub(in crate::cli) fn launch(state: &Arc<ServerState>) -> tokio::task::JoinHandl
             let workers = state.workers.lock().expect("worker map").clone();
             for (id, worker) in workers {
                 if worker.lock().expect("worker lock").project_worker {
-                    register(&state, &id, &worker).await;
+                    watch_polls("deployment lease timer", register(&state, &id, &worker)).await;
                 }
             }
         }

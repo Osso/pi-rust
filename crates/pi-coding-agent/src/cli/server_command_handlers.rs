@@ -73,6 +73,14 @@ pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Ar
 
 /// Runs one frame locally or forwards it to a linked spoke.
 pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
+    let command = frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .map_or_else(|| "undefined".to_owned(), JsString::to_utf8_lossy);
+    super::server_stall_log::watch_polls(command, run_command(frame, client, state)).await;
+}
+
+async fn run_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
     let mut context = CommandContext {
         frame: &frame,
         client: &client,

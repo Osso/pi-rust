@@ -32,7 +32,7 @@ pub(crate) fn launch(state: &Arc<ServerState>) -> Option<JoinHandle<()>> {
     Some(tokio::spawn(async move {
         loop {
             CHANGED.notified().await;
-            refresh_and_log(&state).await;
+            crate::cli::server_stall_log::watch_polls("worker network refresh", refresh_and_log(&state)).await;
         }
     }))
 }

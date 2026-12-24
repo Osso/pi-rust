@@ -80,7 +80,8 @@ rusqlite = { version = "=0.37.0", features = ["bundled"] }
 # `mkdtempSync`-style private directory for the external editor prompt.
 # `execve` with an explicit environment for self-restart; std's `CommandExt::exec`
 # swaps the process-global environ under a read lock and races with env readers.
-nix = { version = "=0.30.1", features = ["poll", "process", "user"] }
+# `resource` reads the server thread's CPU time and page faults for the stall log.
+nix = { version = "=0.30.1", features = ["poll", "process", "resource", "user"] }
 
 [target.'cfg(windows)'.dependencies]
 # `pi server --windows-service`: service dispatcher, console-session and S4U user tokens, job objects.

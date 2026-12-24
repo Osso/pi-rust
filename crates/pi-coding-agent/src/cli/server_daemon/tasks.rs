@@ -1,6 +1,7 @@
 //! The daemon's background tasks: started beside the accept loop, stopped in order at shutdown.
 
 use super::*;
+use crate::cli::server_stall_log::watch_polls;
 
 /// The daemon's state before its socket is bound, with what its background tasks start from.
 pub(super) struct PreparedDaemon {
@@ -151,7 +152,10 @@ impl SessionTasks {
         push: Option<JoinHandle<()>>,
     ) -> Self {
         let update = tokio::spawn(update_timer(Arc::clone(state)));
-        let owner = tokio::spawn(tool_owner_timer(Arc::clone(state), host_id.clone(), shutdown.clone()));
+        let owner = tokio::spawn(watch_polls(
+            "tool owner timer",
+            tool_owner_timer(Arc::clone(state), host_id.clone(), shutdown.clone()),
+        ));
         let load = tokio::spawn(load_timer(Arc::clone(state)));
         let idle = tokio::spawn(super::idle_unload::idle_unload_timer(
             Arc::clone(state),
@@ -159,7 +163,10 @@ impl SessionTasks {
         ));
         // Before any client is served: an attach to a session still waiting for its restore waits for it.
         state.restoring.mark_recorded();
-        let restore = tokio::spawn(reopen_server_sessions(Arc::clone(state), shutdown));
+        let restore = tokio::spawn(watch_polls(
+            "session restore",
+            reopen_server_sessions(Arc::clone(state), shutdown),
+        ));
         let crash_restart = tokio::spawn(restart_crashed_sessions(Arc::clone(state), crashed_receiver));
         Self {
             update,

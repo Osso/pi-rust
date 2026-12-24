@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use crate::cli::server_command::{ServerState, SharedWorker};
 use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_session_agents::read_active_session_agents;
+use crate::cli::server_stall_log::{watch_call, watch_polls};
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{
     ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_idle_unload_on_start,
@@ -51,23 +52,34 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
             _ = super::wait_for_shutdown(&mut shutdown) => break,
             _ = interval.tick() => {}
         }
-        let schedules = match super::scheduled_resume::tick(&state).await {
+        let schedules = match watch_polls("scheduled resume timer", super::scheduled_resume::tick(&state)).await {
             Ok(rows) => rows,
             Err(error) => {
                 eprintln!("pi server: scheduled resumes: {error}");
                 HashMap::new()
             }
         };
-        wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
-        wake_supervisor_for_requests(&state, &mut wake_attempts).await;
-        if let Err(error) = unload_idle_sessions(
-            &state,
-            timeout,
-            &mut idle_since,
-            &mut idle_reasons,
-            &schedules,
-            &mut unloads,
-        ) {
+        watch_polls(
+            "mailbox wake timer",
+            wake_pending_mailbox_sessions(&state, &mut wake_attempts),
+        )
+        .await;
+        watch_polls(
+            "Supervisor wake timer",
+            wake_supervisor_for_requests(&state, &mut wake_attempts),
+        )
+        .await;
+        let unloaded = watch_call("idle unload timer", || {
+            unload_idle_sessions(
+                &state,
+                timeout,
+                &mut idle_since,
+                &mut idle_reasons,
+                &schedules,
+                &mut unloads,
+            )
+        });
+        if let Err(error) = unloaded {
             eprintln!("pi server: idle unload failed: {error}");
         }
     }

@@ -580,7 +580,7 @@ async fn load_timer(state: Arc<ServerState>) {
             .lock()
             .expect("server hub lock")
             .as_mut()
-            .map(ServerHub::sample_and_publish_load);
+            .map(|hub| crate::cli::server_stall_log::watch_call("load timer", || hub.sample_and_publish_load()));
         if let Some(Err(error)) = result {
             eprintln!("pi server: machine load sampling failed: {}", encode_node_utf8(&error));
         }

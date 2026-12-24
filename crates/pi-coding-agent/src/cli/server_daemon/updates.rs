@@ -266,6 +266,6 @@ pub(super) async fn update_timer(state: Arc<ServerState>) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        (state.publish_updates)();
+        crate::cli::server_stall_log::watch_call("update timer", || (state.publish_updates)());
     }
 }

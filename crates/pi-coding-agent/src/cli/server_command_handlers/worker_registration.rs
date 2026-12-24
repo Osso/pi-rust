@@ -1,5 +1,7 @@
 //! Registers a started worker under its session ID once it reports ready.
 
+use std::time::Instant;
+
 use super::*;
 
 /// The tree root and remote caller a started session is registered with.
@@ -37,7 +39,9 @@ pub(super) async fn register_ready_worker(
     identity: ServerSessionIdentity<'_>,
 ) -> Result<JsString, JsString> {
     bind_request_queue(state, worker);
+    let started = Instant::now();
     let session_id = verify_worker_start(worker, resume_session_id).await?;
+    let ready = Instant::now();
     let (path, tool_session, project) = {
         let worker = worker.lock().expect("worker state lock");
         (worker.session_path.clone(), worker.tool_session, worker.project_worker)
@@ -68,7 +72,15 @@ pub(super) async fn register_ready_worker(
     } else if identity.root_ref.is_some() || identity.tool_caller.is_some() {
         return Err("Started session has no path".into());
     }
+    let recorded = Instant::now();
     install_started_worker(state, reservation, &session_id, Arc::clone(worker)).await?;
+    eprintln!(
+        "pi server: session {} worker ready after {} ms, recorded in {} ms, installed in {} ms",
+        encode_node_utf8(&session_id),
+        (ready - started).as_millis(),
+        (recorded - ready).as_millis(),
+        recorded.elapsed().as_millis()
+    );
     Ok(session_id)
 }
 

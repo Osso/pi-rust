@@ -302,7 +302,9 @@ where
                 break;
             }
             let line = String::from_utf8_lossy(trim_line_ending(&bytes));
-            parse_worker_line(&mut worker.lock().expect("worker state lock"), &line);
+            crate::cli::server_stall_log::watch_call("worker output", || {
+                parse_worker_line(&mut worker.lock().expect("worker state lock"), &line);
+            });
             bytes.clear();
         }
         flush_pending_message_update(&mut worker.lock().expect("worker state lock"));

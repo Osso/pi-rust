@@ -1,5 +1,7 @@
 //! Validation and launch of `start_session` workers.
 
+use std::time::Instant;
+
 use super::*;
 
 #[derive(Clone)]
@@ -345,7 +347,9 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
     let Some(request) = validate_session_start(context, tool_session)? else {
         return Ok(());
     };
+    let started = Instant::now();
     let worker = start_requested_worker(context, &request, tool_session).await?;
+    let spawned = Instant::now();
     bind_remote_grant(context.state, &worker, request.subagent_of.is_some(), grant_hash);
     // A remote tool may receive per-call authorization, never a permanent local permission.
     let identity = ServerSessionIdentity {
@@ -362,7 +366,16 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
     if tool_session {
         worker.lock().expect("worker state lock").tool_owner = read_tool_owner(context.frame);
     }
-    respond_started_session(context, &session_id)
+    let registered = Instant::now();
+    respond_started_session(context, &session_id)?;
+    eprintln!(
+        "pi server: started session {}: spawn {} ms, registration {} ms, summary {} ms",
+        encode_node_utf8(&session_id),
+        (spawned - started).as_millis(),
+        (registered - spawned).as_millis(),
+        registered.elapsed().as_millis()
+    );
+    Ok(())
 }
 
 fn bind_remote_grant(state: &ServerState, worker: &SharedWorker, child: bool, hash: Option<String>) {

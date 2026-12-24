@@ -16,6 +16,7 @@ pub fn close_worker(
 }
 use super::*;
 use crate::cli::server_command::WorkerRequest;
+use crate::cli::server_stall_log::watch_polls;
 use crate::cli::server_worker::write_worker_line;
 use crate::core::session_control_db::SessionCapability;
 use std::sync::Weak;
@@ -23,7 +24,7 @@ use std::sync::Weak;
 pub(super) async fn consume(state: Weak<ServerState>, mut requests: mpsc::UnboundedReceiver<WorkerRequest>) {
     while let Some(request) = requests.recv().await {
         let Some(state) = state.upgrade() else { break };
-        tokio::spawn(reply(state, request));
+        tokio::spawn(watch_polls("worker request", reply(state, request)));
     }
 }
 
