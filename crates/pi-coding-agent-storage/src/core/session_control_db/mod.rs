@@ -164,7 +164,9 @@ pub use mailbox::{
 };
 pub(crate) use mailbox::{enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text};
 pub use open_questions::{OpenQuestion, delete_open_question, insert_open_question, list_open_questions};
-pub use question_changes::{question_list_cutoff, read_question_change_version};
+pub use question_changes::{
+    QuestionRequestChanges, question_list_cutoff, read_question_change_version, read_question_request_changes,
+};
 pub use requests::{
     ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,
     QuestionAnswerSource, SupervisorQuestionAnswer, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind,

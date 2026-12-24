@@ -7,7 +7,7 @@ use pi_coding_agent::cli::server_question_utils::{WorkerQuestionView, question_u
 use pi_coding_agent::config::{env_agent_dir, env_state_dir};
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
-    complete_supervisor_request, get_control_db_path, post_supervisor_request,
+    complete_supervisor_request, get_control_db_path, post_supervisor_request, retain_control_db_connection,
 };
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless};
 use serde_json::{Value, json};
@@ -240,4 +240,67 @@ fn only_live_spoke_dialogs_hide_stored_questions() {
         assert_eq!(updates.len(), 1, "{field}");
         assert_eq!(updates[0]["questionId"], stored, "{field}");
     }
+}
+
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    fs::read_to_string("/proc/thread-self/io")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_question_change_does_not_reread_the_other_stored_questions() {
+    let _guard = ENVIRONMENT_LOCK.lock().unwrap();
+    let environment = QuestionEnvironment::new();
+    environment.write_settings(json!({"supervisor":{"sessionId":"local"}}));
+    let path = environment.control_db_path();
+    // The daemon keeps one connection open.
+    let _retained = retain_control_db_connection(&path).unwrap();
+    let first = seed_agent_question(&path, "asking-session", false);
+    let db = rusqlite::Connection::open(encode_node_utf8(&path)).unwrap();
+    // About 6 MB of finished questions, more than SQLite keeps in memory.
+    db.execute_batch(
+        "WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<300)
+         INSERT INTO supervisor_requests
+             (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at, completed_at)
+         SELECT 'sender', 'project', 'question', json_object('questions', json_array(printf('%020000d', n))),
+             '9999-12-31T23:59:59.999Z', 'cancelled', '9999-12-30T00:00:00.000Z', '9999-12-31T00:00:00.000Z'
+         FROM history;",
+    )
+    .unwrap();
+    assert_eq!(question_updates(&[], &[]).unwrap().len(), 301);
+
+    let asked = seed_agent_question(&path, "later-session", false);
+    db.execute(
+        "UPDATE supervisor_requests SET status = 'cancelled' WHERE id = ?",
+        [first],
+    )
+    .unwrap();
+    db.execute("DELETE FROM supervisor_requests WHERE id = ?", [first + 1])
+        .unwrap();
+    let before = thread_read_bytes();
+    let updates = question_updates(&[], &[]).unwrap();
+    let bytes = thread_read_bytes() - before;
+
+    let state = |id: i64| {
+        let reference = JsValue::String(format!("a{id}").into());
+        updates
+            .iter()
+            .find(|question| question["questionId"] == reference)
+            .map(|question| question["state"].as_string().unwrap().to_utf8_lossy())
+    };
+    assert_eq!(updates.len(), 301);
+    assert_eq!(state(asked).as_deref(), Some("pending"));
+    assert_eq!(state(first).as_deref(), Some("cancelled"));
+    assert_eq!(state(first + 1), None);
+    assert!(
+        bytes < 1024 * 1024,
+        "three changed questions reread the others too: {bytes} bytes"
+    );
 }

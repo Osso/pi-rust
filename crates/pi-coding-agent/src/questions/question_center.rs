@@ -125,19 +125,12 @@ pub fn question_center_for(
 
 /// Turns stored agent requests into the question-center entry shape.
 pub fn list_question_entries(center: &QuestionCenter) -> Result<Vec<QuestionEntry>, ControlDbError> {
-    list_question_entries_with_users(center, list_user_questions)
-}
-
-pub(crate) fn list_question_entries_with_users(
-    center: &QuestionCenter,
-    read_users: impl FnOnce(JsString) -> Result<Vec<UserQuestion>, ControlDbError>,
-) -> Result<Vec<QuestionEntry>, ControlDbError> {
     let mut entries = list_question_requests(center.control_db_path.clone())?
-        .into_iter()
-        .map(|request| to_agent_entry(&request))
-        .collect::<Result<Vec<_>, _>>()?;
+        .iter()
+        .map(|request| Ok(QuestionEntry::Agent(Box::new(to_agent_entry(request)?))))
+        .collect::<Result<Vec<_>, ControlDbError>>()?;
     entries.extend(
-        read_users(center.control_db_path.clone())?
+        list_user_questions(center.control_db_path.clone())?
             .into_iter()
             .map(|question| QuestionEntry::User(to_user_entry(question))),
     );
@@ -172,7 +165,7 @@ pub fn read_question_entry(center: &QuestionCenter, reference: &JsString) -> Res
                     reference
                 )));
             }
-            to_agent_entry(&request)
+            Ok(QuestionEntry::Agent(Box::new(to_agent_entry(&request)?)))
         }
         value if value == "u" => read_user_question(center.control_db_path.clone(), id)?
             .map(to_user_entry)
@@ -532,11 +525,11 @@ pub fn session_name_key(host: Option<&JsString>, session_id: &JsString) -> JsStr
     js_json::stringify_lossless(&value).into()
 }
 
-fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlDbError> {
+pub(crate) fn to_agent_entry(request: &SupervisorRequest) -> Result<AgentQuestionEntry, ControlDbError> {
     let response = request.response.as_ref().and_then(JsValue::as_object);
     let answered = response_is_answer(response);
     let answers = read_response_answers(response, answered)?;
-    Ok(QuestionEntry::Agent(Box::new(AgentQuestionEntry {
+    Ok(AgentQuestionEntry {
         ref_id: js_format!("a{}", request.id),
         id: request.id,
         created_at: request.created_at.clone(),
@@ -560,7 +553,7 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
         images: read_response_images(response)?,
         answered_by: response_field(response, answered, "answeredBy"),
         revised_at: response_field(response, answered, "revisedAt"),
-    })))
+    })
 }
 
 fn read_response_images(

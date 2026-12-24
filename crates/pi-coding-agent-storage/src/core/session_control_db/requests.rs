@@ -346,17 +346,30 @@ pub fn read_supervisor_request(
     control_db_path: impl Into<JsString>,
     request_id: i64,
 ) -> Result<Option<SupervisorRequest>, ControlDbError> {
-    let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| {
-        let row = db
-            .query_row(
-                &format!("SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests WHERE id = ?"),
-                params![request_id],
-                query_supervisor_request_row,
-            )
-            .optional()?;
-        row.map(supervisor_request_from_row).transpose()
-    })
+    with_control_db(&control_db_path.into(), |db| read_request(db, request_id))
+}
+
+pub(super) fn read_request(db: &Connection, request_id: i64) -> Result<Option<SupervisorRequest>, ControlDbError> {
+    let row = db
+        .query_row(
+            &format!("SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests WHERE id = ?"),
+            params![request_id],
+            query_supervisor_request_row,
+        )
+        .optional()?;
+    row.map(supervisor_request_from_row).transpose()
+}
+
+/// IDs of the agent questions created after `cutoff`, newest first.
+pub(super) fn read_question_ids(db: &Connection, cutoff: &str) -> Result<Vec<i64>, ControlDbError> {
+    // `+id` keeps SQLite on the question index, as in `list_question_requests`.
+    let mut statement = db.prepare_cached(
+        "SELECT id FROM supervisor_requests WHERE kind = 'question' AND created_at > ? ORDER BY +id DESC",
+    )?;
+    let ids = statement
+        .query_map([cutoff], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
 }
 
 /// `listQuestionRequests`.

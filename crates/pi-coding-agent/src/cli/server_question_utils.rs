@@ -1,6 +1,6 @@
 //! Question-store selection and summary helpers mapped from `server-question-utils.ts`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
@@ -8,12 +8,11 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_control_db::{
     ControlDbError, UserQuestionStatus, get_control_db_path, list_user_questions_for_poll, question_list_cutoff,
-    read_question_change_version, read_user_question, with_control_db,
+    read_question_change_version, read_question_request_changes, read_user_question, with_control_db,
 };
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
-    AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries_with_users,
-    question_center_for,
+    AgentQuestionEntry, AgentQuestionState, QuestionCenter, question_center_for, to_agent_entry,
 };
 
 use crate::cli::server_command::{AnsweredDirectQuestion, DirectQuestion, Worker};
@@ -227,7 +226,10 @@ fn read_stored_questions(
         .as_ref()
         .is_some_and(|stored| stored.is_current(&center.control_db_path, version, &cutoff))
     {
-        *cache = Some(StoredQuestions::read(center, version)?);
+        let held = cache
+            .take()
+            .filter(|stored| stored.control_db_path == center.control_db_path);
+        *cache = Some(StoredQuestions::refresh(held, center, version)?);
     }
     let stored = cache.as_ref().expect("stored questions were just read");
     let summaries = stored
@@ -243,47 +245,46 @@ fn read_stored_questions(
 /// question changed.
 static STORED_QUESTIONS: std::sync::Mutex<Option<StoredQuestions>> = std::sync::Mutex::new(None);
 
+/// A question summary keyed by (session, tool call), so a live dialog can hide it.
+type KeyedSummary = ((JsString, JsString), JsObject);
+
 /// Stored questions as of one question version of one control database.
 struct StoredQuestions {
     control_db_path: JsString,
     version: i64,
+    /// Every listed agent question by request ID, and the last question update they include.
+    agents: HashMap<i64, AgentQuestionEntry>,
+    last_update: i64,
     /// The oldest listed agent question; it leaves the list when it reaches the retention cutoff.
     oldest_agent_question: Option<String>,
-    /// Agent questions past Supervisor review, keyed by (session, tool call) for live dialogs.
-    summaries: Vec<((JsString, JsString), JsObject)>,
+    /// Agent questions past Supervisor review.
+    summaries: Vec<KeyedSummary>,
     open_asks: HashSet<i64>,
 }
 
 impl StoredQuestions {
-    fn read(center: &QuestionCenter, version: i64) -> Result<Self, ControlDbError> {
-        let entries = list_question_entries_with_users(center, list_user_questions_for_poll)?;
-        let open_asks = entries
-            .iter()
-            .filter_map(|entry| match entry {
-                QuestionEntry::User(entry) if entry.state == UserQuestionStatus::Open => Some(entry.id),
-                _ => None,
-            })
-            .collect();
-        let agents = entries.iter().filter_map(|entry| match entry {
-            QuestionEntry::Agent(entry) => Some(entry),
-            QuestionEntry::User(_) => None,
-        });
-        let oldest_agent_question = agents.clone().map(|entry| entry.created_at.clone()).min();
-        let local = pi_coding_agent_base::server_wire::local_hostname();
-        let mut summaries = Vec::new();
-        for entry in agents.filter(|entry| entry.state != AgentQuestionState::Supervisor) {
-            let id = &entry.session.session_id;
-            let mut summary = make_question_summary(entry);
-            if entry.session.host.as_ref().is_none_or(|host| host == &local) {
-                read_question_source(&center.control_db_path, id, None)?.apply(&mut summary);
-            }
-            summaries.push(((id.clone(), entry.tool_call_id.clone()), summary));
+    /// Reads the agent questions that changed since `held` was read.
+    fn refresh(held: Option<Self>, center: &QuestionCenter, version: i64) -> Result<Self, ControlDbError> {
+        let (mut agents, last_update) = held.map_or_else(Default::default, |held| (held.agents, held.last_update));
+        let changes =
+            read_question_request_changes(&center.control_db_path, |id| agents.contains_key(&id), last_update)?;
+        for request in &changes.changed {
+            agents.insert(request.id, to_agent_entry(request)?);
         }
+        let listed = changes.listed.iter().copied().collect::<HashSet<_>>();
+        agents.retain(|id, _| listed.contains(id));
+        let open_asks = list_user_questions_for_poll(center.control_db_path.clone())?
+            .iter()
+            .filter(|question| question.status == UserQuestionStatus::Open)
+            .map(|question| question.id)
+            .collect();
         Ok(Self {
             control_db_path: center.control_db_path.clone(),
             version,
-            oldest_agent_question,
-            summaries,
+            oldest_agent_question: agents.values().map(|entry| entry.created_at.clone()).min(),
+            summaries: summarize_agent_questions(&center.control_db_path, &agents)?,
+            agents,
+            last_update: changes.last_update,
             open_asks,
         })
     }
@@ -296,6 +297,29 @@ impl StoredQuestions {
                 .as_deref()
                 .is_none_or(|oldest| oldest > cutoff)
     }
+}
+
+/// Summaries of the agent questions past Supervisor review, newest first.
+fn summarize_agent_questions(
+    control_db_path: &JsString,
+    agents: &HashMap<i64, AgentQuestionEntry>,
+) -> Result<Vec<KeyedSummary>, ControlDbError> {
+    let local = pi_coding_agent_base::server_wire::local_hostname();
+    let mut reviewed = agents
+        .values()
+        .filter(|entry| entry.state != AgentQuestionState::Supervisor)
+        .collect::<Vec<_>>();
+    reviewed.sort_by(|left, right| (&right.created_at, right.id).cmp(&(&left.created_at, left.id)));
+    let mut summaries = Vec::with_capacity(reviewed.len());
+    for entry in reviewed {
+        let id = &entry.session.session_id;
+        let mut summary = make_question_summary(entry);
+        if entry.session.host.as_ref().is_none_or(|host| host == &local) {
+            read_question_source(control_db_path, id, None)?.apply(&mut summary);
+        }
+        summaries.push(((id.clone(), entry.tool_call_id.clone()), summary));
+    }
+    Ok(summaries)
 }
 
 #[derive(Default)]
