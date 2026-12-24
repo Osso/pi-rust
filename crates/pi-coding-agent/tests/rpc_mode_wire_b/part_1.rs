@@ -337,6 +337,43 @@ fn rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts() {
     s.finish("rpc_get_messages_uses_assistant_entry_append_time_for_tool_starts");
 }
 
+/// The batch runs in sequence because the harness `end_turn` tool is sequential.
+#[test]
+fn rpc_get_messages_lists_only_started_tool_calls() {
+    let mut s = Session::start_with_settings(
+        &[("PI_HARNESS_BASH_TOOL", "1")],
+        r#"[{"content":[
+            {"type":"toolCall","name":"bash","arguments":{"command":"until [ -e release ]; do sleep 0.05; done"},"id":"bash-running"},
+            {"type":"toolCall","name":"end_turn","arguments":{"reason":"done"},"id":"finish-waiting"}
+        ],"stopReason":"toolUse"}]"#,
+        Some(r#"{"approvalPreset":"ask-me"}"#),
+    );
+    assert_eq!(s.prompt("prompt", "Run one command")["success"], true);
+    let approval = decode(&s.rpc.wait_for(|line| line.contains("\"method\":\"select\"")));
+    let waiting = s.command(json!({"id":"waiting","type":"get_messages"}));
+    assert_eq!(waiting["data"]["toolCallStarts"], json!({}));
+
+    s.send(&json!({"type":"extension_ui_response","id":approval["id"],"value":"Allow once"}).to_string());
+    let started = s.event("tool_execution_start");
+    assert_eq!(started["toolCallId"], "bash-running");
+    let running = s.command(json!({"id":"running","type":"get_messages"}));
+    assert_eq!(
+        running["data"]["toolCallStarts"],
+        json!({"bash-running": started["startedAt"]})
+    );
+
+    std::fs::write(s.root.path().join("cwd/release"), "").unwrap();
+    s.settled();
+    let finished = s.command(json!({"id":"finished","type":"get_messages"}));
+    let starts = finished["data"]["toolCallStarts"].as_object().unwrap();
+    assert_eq!(
+        starts.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["bash-running", "finish-waiting"]
+    );
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
 #[test]
 fn rpc_abort_cancels_a_pending_tool_approval() {
     let mut s = Session::start_with_settings(

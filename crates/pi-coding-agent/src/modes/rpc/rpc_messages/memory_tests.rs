@@ -67,7 +67,7 @@ fn reopened_tool_starts_bound_decoded_message_scratch() {
     assert_eq!(manager.branch_from_leaf(None).count(), 48);
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
     let before = peak_kib();
-    let starts = tool_call_starts(&manager);
+    let starts = tool_call_starts(&manager, &[("plot".to_owned(), 1_735_689_604_000.0)]);
     let growth = peak_kib().saturating_sub(before);
     eprintln!("RPC branch peak: +{growth} KiB");
     assert_eq!(js_json::stringify_object_lossless(&starts), r#"{"plot":1735689604000}"#);

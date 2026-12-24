@@ -79,7 +79,7 @@ pub(super) struct PendingSteeringTerminal {
 }
 
 pub(super) struct ActiveTool {
-    pub(super) started_at: String,
+    pub(super) started_at_ms: f64,
     pub(super) tool_call_id: String,
     pub(super) tool_name: String,
     pub(super) detail: Option<JsString>,
@@ -90,7 +90,7 @@ pub(super) fn active_tool_activity(
 ) -> Option<crate::core::multi_agent_store::AgentCurrentActivity> {
     let (_, tool) = active?;
     Some(crate::core::multi_agent_store::AgentCurrentActivity::Tool {
-        started_at: tool.started_at.clone().into(),
+        started_at: crate::utils::iso_time::format_iso_millis(tool.started_at_ms as i64).into(),
         tool_call_id: tool.tool_call_id.clone().into(),
         tool_name: tool.tool_name.clone().into(),
         detail: tool.detail.clone(),

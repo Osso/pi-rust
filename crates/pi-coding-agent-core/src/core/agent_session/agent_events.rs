@@ -243,7 +243,7 @@ impl AgentSession {
             lock(&self.inner.multi_agent_active_tools).push((
                 tool_call_id.clone(),
                 ActiveTool {
-                    started_at: crate::utils::iso_time::format_iso_millis(*started_at as i64),
+                    started_at_ms: *started_at,
                     tool_call_id: tool_call_id.clone(),
                     tool_name: tool_name.clone(),
                     detail: crate::core::agent_activity_detail::summarize_tool_arguments(args),
@@ -253,6 +253,14 @@ impl AgentSession {
         if let AgentEvent::ToolExecutionEnd { tool_call_id, .. } = event {
             lock(&self.inner.multi_agent_active_tools).retain(|(id, _)| id != tool_call_id);
         }
+    }
+
+    /// Start times in Unix milliseconds of the tool calls that are executing now.
+    pub fn running_tool_call_starts(&self) -> Vec<(String, f64)> {
+        lock(&self.inner.multi_agent_active_tools)
+            .iter()
+            .map(|(id, tool)| (id.clone(), tool.started_at_ms))
+            .collect()
     }
 
     pub(super) fn publish_activity_for_event(&self, event: &AgentEvent) -> Result<(), AgentError> {
