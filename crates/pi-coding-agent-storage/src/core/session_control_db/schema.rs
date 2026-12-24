@@ -413,6 +413,11 @@ fn create_session_capability_tables(db: &Connection) -> Result<(), ControlDbErro
             session_id TEXT NOT NULL,
             reason TEXT NOT NULL,
             updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS session_history_walks (
+            session_path TEXT PRIMARY KEY,
+            walk TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );",
     )?;
     Ok(())

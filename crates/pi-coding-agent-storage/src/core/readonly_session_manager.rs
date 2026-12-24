@@ -23,6 +23,11 @@ pub fn create_readonly_session_manager(session: Arc<Mutex<SessionManager>>) -> R
 }
 
 impl ReadonlySessionManager {
+    /// A walk of compacted history for one `session_start`. It continues the walk that an earlier start saved.
+    pub fn start_restore_history(&self) -> RestoreHistory {
+        RestoreHistory::new(self.lock_session().get_metadata_control_db_path().cloned())
+    }
+
     pub fn with_restore_history(mut self, history: Weak<RestoreHistory>) -> Self {
         self.restore_history = history;
         self

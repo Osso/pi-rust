@@ -260,10 +260,12 @@ impl ExtensionRunner {
     async fn emit_session_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) -> bool {
         match event {
             ExtensionEvent::SessionStart(event) => {
-                let restore_history = Arc::new(crate::core::session_history::RestoreHistory::default());
+                let restore_history = ctx.session_manager().map(|session| session.start_restore_history());
+                let restore_history = Arc::new(restore_history.unwrap_or_default());
                 let mut ctx = ctx.clone();
                 ctx.restore_history = Arc::downgrade(&restore_history);
-                dispatch_void!(self, event, &ctx, session_start)
+                dispatch_void!(self, event, &ctx, session_start);
+                restore_history.save();
             }
             ExtensionEvent::SessionInfoChanged(event) => {
                 dispatch_void!(self, event, ctx, session_info_changed)

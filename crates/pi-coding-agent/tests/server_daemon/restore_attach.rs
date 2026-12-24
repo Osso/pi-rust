@@ -99,7 +99,7 @@ fn worker_reads(pid: i32) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
-async fn measure_compacted_restore(entries: usize) -> u64 {
+async fn measure_compacted_restores(entries: usize) -> [u64; 2] {
     use std::io::Write;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("indexed");
@@ -135,12 +135,24 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let start = json!({"type":"start_session","id":"start","cwd":fixture.path("work"),"resumeSessionId":"indexed"});
     let session = daemon_data(daemon_request(&mut client, start).await);
     assert_eq!(session["session"]["sessionId"], "indexed");
-    let pid = super::worker_child_pid(&server);
-    let startup = worker_reads(pid);
-    let attach = json!({"type":"attach_session","id":"attach","sessionId":"indexed","mode":"observe"});
-    let attached = daemon_data(daemon_request(&mut client, attach).await);
-    let after = worker_reads(pid);
+    let first = attach_compacted_session(&server, &mut client).await;
     fixture.stop(&mut server).await;
+    // The next server restores the session without a request.
+    let (mut server, mut client) = fixture.start().await;
+    let second = attach_compacted_session(&server, &mut client).await;
+    fixture.stop(&mut server).await;
+    [first, second]
+}
+
+/// Checks the restored state and returns the bytes that the worker read since its start.
+#[cfg(target_os = "linux")]
+async fn attach_compacted_session(
+    server: &tokio::process::Child,
+    client: &mut tokio::io::BufReader<tokio::net::UnixStream>,
+) -> u64 {
+    let attach = json!({"type":"attach_session","id":"attach","sessionId":"indexed","mode":"observe"});
+    let attached = daemon_data(daemon_request(client, attach).await);
+    let reads = worker_reads(super::worker_child_pid(server));
     let messages = &attached["snapshot"]["get_messages"]["messages"];
     assert_eq!(messages[0]["summary"], "previous conversation");
     assert_eq!(messages[1]["content"], "retained prompt");
@@ -151,24 +163,23 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
         mode.as_str().is_some_and(|status| status.contains("disabled")),
         "{mode}"
     );
-    eprintln!(
-        "{entries} entries: {} bytes, startup {startup}, attach {}",
-        std::fs::metadata(path).unwrap().len(),
-        after - startup
-    );
-    startup
+    reads
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn indexed_worker_restore_scans_compacted_history_once() {
-    let small = measure_compacted_restore(0).await;
-    let large = measure_compacted_restore(256).await;
-    let extra = large.saturating_sub(small);
-    eprintln!("compacted prefix: {extra} additional logical bytes");
+    let small = measure_compacted_restores(0).await;
+    let large = measure_compacted_restores(256).await;
+    let extra = [0, 1].map(|start| large[start].saturating_sub(small[start]));
+    eprintln!("compacted prefix: {extra:?} additional logical bytes");
     // Restoration must read the older mode entry, but not scan 16 MiB once per extension or
     // for queued questions that are too old to reopen.
-    assert!(extra < 24 * 1024 * 1024, "restore reread the compacted prefix");
+    assert!(extra[0] < 24 * 1024 * 1024, "restore reread the compacted prefix");
+    assert!(
+        extra[1] < 2 * 1024 * 1024,
+        "the second start read the compacted prefix again"
+    );
 }
 
 fn install_snapshot_worker(fixture: &RealDaemonFixture) {

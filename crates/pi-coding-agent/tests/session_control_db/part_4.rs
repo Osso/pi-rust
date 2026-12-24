@@ -155,6 +155,12 @@ fn deleted_session_cleanup_removes_every_control_table_atomically() {
                 rusqlite::params![path, updated_at],
             )
             .expect("counter row");
+        connection
+            .execute(
+                "INSERT INTO session_history_walks (session_path, walk, updated_at) VALUES (?, '{}', ?)",
+                rusqlite::params![path, updated_at],
+            )
+            .expect("history walk row");
     }
     connection
         .execute_batch(
@@ -172,6 +178,7 @@ fn deleted_session_cleanup_removes_every_control_table_atomically() {
     let tables = [
         "session_sandbox_profiles",
         "session_metadata",
+        "session_history_walks",
         "multi_agent_agents",
         "multi_agent_runtime_owners",
         "multi_agent_terminal_outbox",

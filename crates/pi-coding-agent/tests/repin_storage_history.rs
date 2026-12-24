@@ -285,3 +285,78 @@ fn retained_iterator_ignores_history_appended_after_it_started() {
     assert_eq!(updated[0], Some(JsValue::Bool(true)));
     assert_eq!(updated[1..], original);
 }
+
+/// Custom records of two types, an older prefix of 9 MiB and a compaction that keeps only the end.
+fn compacted_round(round: usize, parent: Option<&str>, padding: &str) -> String {
+    let id = |name: &str| format!("{name}-{round}");
+    let timestamp = "2025-01-01T00:00:00.000Z";
+    let message = |name: &str, parent: &str, content: &str| {
+        json!({"type":"message","id":id(name),"parentId":id(parent),"timestamp":timestamp,
+            "message":{"role":"user","content":content,"timestamp":1}})
+    };
+    let custom = |name: &str, parent: Option<String>| {
+        json!({"type":"custom","id":id(name),"parentId":parent,"timestamp":timestamp,
+            "customType":name,"data":id(name)})
+    };
+    let records = [
+        custom("wanted", parent.map(str::to_owned)),
+        custom("other", Some(id("wanted"))),
+        message("padding", "other", &padding.repeat(9 * 1024 * 1024 / padding.len())),
+        message("kept", "padding", "kept"),
+        json!({"type":"compaction","id":id("compaction"),"parentId":id("kept"),"timestamp":timestamp,
+            "summary":"s","firstKeptEntryId":id("kept"),"tokensBefore":1}),
+        message("leaf", "compaction", "leaf"),
+    ];
+    records.iter().map(|record| format!("{record}\n")).collect()
+}
+
+/// Reads the custom state as one session start does.
+fn read_custom_state_at_start(file: &JsString, control_db: &JsString) -> [Vec<Option<JsValue>>; 3] {
+    let manager = SessionManager::open_with_control_db(file, None, None, Some(control_db)).unwrap();
+    let view = create_readonly_session_manager(Arc::new(Mutex::new(manager)));
+    let scope = Arc::new(view.start_restore_history());
+    let view = view.with_restore_history(Arc::downgrade(&scope));
+    let state = ["absent", "wanted", "other"].map(|kind| {
+        view.custom_entry_data_reverse(kind)
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+    });
+    scope.save();
+    state
+}
+
+#[test]
+fn later_starts_read_the_same_custom_state_after_new_history_and_after_a_rewrite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    let file = JsString::from(path.to_str().unwrap());
+    let control_db = JsString::from(tmp.path().join("control.sqlite").to_str().unwrap());
+    let header = json!({"type":"session","version":3,"id":"s","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/"});
+    let expected = |rounds: &[usize]| {
+        let values = |kind: &str| {
+            rounds
+                .iter()
+                .map(|round| Some(JsValue::from(json!(format!("{kind}-{round}")))))
+                .collect::<Vec<_>>()
+        };
+        [Vec::new(), values("wanted"), values("other")]
+    };
+
+    let mut transcript = format!("{header}\n{}", compacted_round(0, None, "abcd"));
+    std::fs::write(&path, &transcript).unwrap();
+    for _ in 0..2 {
+        assert_eq!(read_custom_state_at_start(&file, &control_db), expected(&[0]));
+    }
+
+    transcript.push_str(&compacted_round(1, Some("leaf-0"), "abcd"));
+    std::fs::write(&path, &transcript).unwrap();
+    for _ in 0..2 {
+        assert_eq!(read_custom_state_at_start(&file, &control_db), expected(&[1, 0]));
+    }
+
+    // A rewrite, for example the removal of a secret value, moves the saved positions.
+    std::fs::write(&path, transcript.replacen("abcd", "ab", 1)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(read_custom_state_at_start(&file, &control_db), expected(&[1, 0]));
+    }
+}

@@ -64,7 +64,7 @@ impl HistorySession {
         let mut transcript = None;
         if matches!(self, Self::Parent { .. }) || (parent.is_some() && !path.is_empty()) {
             let mut reader = ReverseEntries::open(path)?;
-            while let Some((entry, range)) = reader.next_ancestor(&mut parent, &keep, None)? {
+            while let Some((entry, range)) = reader.next_ancestor(&mut parent, &keep)? {
                 visit(HistoryPosition(Location::File(range)), &entry);
                 if parent.is_none() {
                     break;

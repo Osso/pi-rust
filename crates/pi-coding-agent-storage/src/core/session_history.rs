@@ -10,7 +10,6 @@ use std::sync::Arc;
 mod memory_tests;
 mod restore;
 mod search;
-use restore::CustomOffsets;
 pub use restore::RestoreHistory;
 pub use search::{HistoryPageReader, HistoryPosition};
 use std::io::{Read, Seek, SeekFrom};
@@ -21,7 +20,7 @@ fn error(cause: impl std::fmt::Display) -> SessionManagerError {
     SessionManagerError::new(cause.to_string())
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct FileRange {
     start: u64,
     len: usize,
@@ -74,38 +73,47 @@ impl ReverseEntries {
         &mut self,
         expected: &mut Option<JsString>,
         keep: &EntryFilter,
-        mut offsets: Option<&mut CustomOffsets>,
     ) -> Result<Option<(SessionEntry, FileRange)>, SessionManagerError> {
         while let Some((start, line)) = self.lines.read_line(&mut self.file).map_err(error)? {
-            let Some(link) = chain_link(&line, keep) else {
+            let Some(link) = chain_link(&line, keep).filter(|link| link.follows(expected.as_ref())) else {
                 continue;
             };
-            if expected
-                .as_ref()
-                .is_some_and(|expected| link.id.as_ref() != Some(expected))
-            {
-                continue;
-            }
-            *expected = link.parent_id.filter(|id| !id.is_empty());
-            let range = FileRange { start, len: line.len() };
-            if let Some(index) = offsets.as_deref_mut()
-                && let Some(kind) = link.custom_type
-            {
-                index.entry(kind).or_default().push(range);
-            }
+            *expected = link.parent_id;
             if link.accepted
                 && let Some(entry) = parse_entry(&line)
             {
-                return Ok(Some((entry, range)));
+                return Ok(Some((entry, FileRange { start, len: line.len() })));
             }
             if expected.is_none() {
                 return Ok(None);
             }
         }
-        if let Some(directory) = self.directory.take() {
-            directory.close().map_err(error)?;
-        }
+        self.close_directory()?;
         Ok(None)
+    }
+
+    /// The ancestor with id `expected` and its position, without its payload.
+    fn next_link(&mut self, expected: &JsString) -> Result<Option<(ChainLink, FileRange)>, SessionManagerError> {
+        while let Some((start, line)) = self.lines.read_line(&mut self.file).map_err(error)? {
+            let link = chain_link(&line, &EntryFilter::All).filter(|link| link.follows(Some(expected)));
+            if let Some(link) = link {
+                return Ok(Some((link, FileRange { start, len: line.len() })));
+            }
+        }
+        self.close_directory()?;
+        Ok(None)
+    }
+
+    /// Continues the scan with the line that ends before `end`.
+    fn continue_before(&mut self, end: u64) {
+        self.lines = ReverseLines::new(end, READ_BUFFER_SIZE);
+    }
+
+    fn close_directory(&mut self) -> Result<(), SessionManagerError> {
+        match self.directory.take() {
+            Some(directory) => directory.close().map_err(error),
+            None => Ok(()),
+        }
     }
 }
 
@@ -237,6 +245,12 @@ struct ChainLink {
     custom_type: Option<JsString>,
 }
 
+impl ChainLink {
+    fn follows(&self, expected: Option<&JsString>) -> bool {
+        expected.is_none_or(|expected| self.id.as_ref() == Some(expected))
+    }
+}
+
 /// `None` for lines that are not entries. A line serde rejects (invalid UTF-8, duplicate or
 /// non-string chain fields, lone surrogates, deep nesting) takes the full lossless parse instead.
 fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
@@ -244,7 +258,7 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
         let entry = parse_entry(line)?;
         return Some(ChainLink {
             id: entry.id().cloned(),
-            parent_id: entry.parent_id().cloned(),
+            parent_id: entry.parent_id().filter(|id| !id.is_empty()).cloned(),
             accepted: keep.accepts_entry(&entry),
             custom_type: entry.custom_type().cloned(),
         });
@@ -254,7 +268,11 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
     }
     Some(ChainLink {
         id: skeleton.id.as_deref().map(JsString::from),
-        parent_id: skeleton.parent_id.as_deref().map(JsString::from),
+        parent_id: skeleton
+            .parent_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .map(JsString::from),
         accepted: keep.accepts_skeleton(&skeleton),
         custom_type: skeleton
             .custom_type
@@ -360,7 +378,7 @@ impl SessionHistoryReverse {
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
         Ok(transcript
-            .next_ancestor(&mut self.parent, &self.keep, None)?
+            .next_ancestor(&mut self.parent, &self.keep)?
             .map(|(entry, _)| entry))
     }
 }
@@ -389,7 +407,7 @@ impl Iterator for SessionFileHistoryReverse {
             }
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        let result = transcript.next_ancestor(&mut self.expected_id, &self.keep, None);
+        let result = transcript.next_ancestor(&mut self.expected_id, &self.keep);
         if !matches!(result, Ok(Some(_))) || self.expected_id.is_none() {
             self.done = true;
             self.transcript = None;
