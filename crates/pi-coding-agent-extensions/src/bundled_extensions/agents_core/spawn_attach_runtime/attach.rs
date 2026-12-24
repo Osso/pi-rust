@@ -43,6 +43,14 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
         Ok(target) => target,
         Err(message) => return Ok(attach_error(&message, None)),
     };
+    if let Some(running) = find_live_run(input, &target) {
+        let message = js_format!(
+            "Could not attach session {}: it is still running as {}. Use steer_agent to give it work, or close_agent to stop it first.",
+            target.session_id,
+            running.id
+        );
+        return Ok(attach_error(&message, None));
+    }
     let prompt = trimmed_nonblank(input.params.prompt.as_ref());
     if let Some(prompt) = prompt.as_ref()
         && input.create_attached_session.is_none()
@@ -58,6 +66,16 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
         Err((error, parent)) => return Ok(attach_failure(&input.params, &target, &error, parent)),
     };
     dispatch_attached_agent(input, &agent, prompt.as_ref())
+}
+
+/// The agent whose dispatch still runs the target session; a second run would write to the same transcript.
+fn find_live_run(input: &AttachSessionAgentRuntimeInput, target: &AttachSessionTarget) -> Option<AgentSnapshot> {
+    let dispatches = input.dispatches.lock().expect("dispatches");
+    input.store.list_agents().into_iter().find(|agent| {
+        let transcript = agent.transcript.as_ref();
+        dispatches.contains_key(&agent.id)
+            && transcript.is_some_and(|transcript| transcript.path.as_ref() == Some(&target.path))
+    })
 }
 
 fn invalid_attach_params_error(params: &AttachSessionAgentParams) -> Option<AgentToolResult> {

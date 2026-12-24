@@ -1,5 +1,9 @@
 //! Stop at the point where the parent has a reopenable child but dispatch has not prompted it.
 use super::*;
+use pi_agent_core::AgentToolResult;
+use pi_coding_agent::bundled_extensions::agents_core::runtime::{
+    MultiAgentRuntimeHandles, create_multi_agent_runtime_handles,
+};
 
 const CONTINUE: &str = "Continue the conversation from where it left off without asking the user any further questions. Resume directly from the saved session context.";
 
@@ -30,10 +34,14 @@ impl pi_coding_agent::core::multi_agent_store::SessionPersistence for ParentReco
     }
 }
 
-/// `attach_session_agent` returns while the child session is still being built; a restart ends the
-/// parent process there. Returns the agent as the next process reads it.
-async fn attach_until_restart(env: &TestEnv, session_path: JsString, prompt: &str) -> AgentSnapshot {
-    use pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles;
+/// Calls `attach_session_agent` with a child session that never finishes building. Returns the
+/// result and the parent's agents as another process reads them.
+async fn attach_unfinished(
+    env: &TestEnv,
+    handles: &MultiAgentRuntimeHandles,
+    session_path: JsString,
+    prompt: &str,
+) -> (AgentToolResult, Arc<MultiAgentStore>) {
     use pi_coding_agent::bundled_extensions::agents_core::shared::AttachedSessionFactory;
     use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{
         AttachSessionAgentParams, AttachSessionAgentRuntimeInput, attach_session_agent,
@@ -65,7 +73,6 @@ async fn attach_until_restart(env: &TestEnv, session_path: JsString, prompt: &st
         },
     )
     .unwrap();
-    let handles = create_multi_agent_runtime_handles();
     let result = attach_session_agent(&AttachSessionAgentRuntimeInput {
         create_attached_session: Some(AttachedSessionFactory::new(|_| Box::pin(std::future::pending()))),
         ctx,
@@ -83,9 +90,17 @@ async fn attach_until_restart(env: &TestEnv, session_path: JsString, prompt: &st
     })
     .await
     .unwrap();
+    (result, open_store())
+}
+
+/// `attach_session_agent` returns while the child session is still being built; a restart ends the
+/// parent process there. Returns the agent as the next process reads it.
+async fn attach_until_restart(env: &TestEnv, session_path: JsString, prompt: &str) -> AgentSnapshot {
+    let handles = create_multi_agent_runtime_handles();
+    let (result, store) = attach_unfinished(env, &handles, session_path, prompt).await;
     let details = result.details.unwrap();
     assert_eq!(details["dispatched"], json!(true), "{details:?}");
-    open_store()
+    store
         .get_agent(details["agent"]["id"].as_string().unwrap())
         .expect("stored agent")
 }
@@ -351,4 +366,28 @@ fn bytes_read_by_this_thread() -> u64 {
     let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
     let read = io.lines().find_map(|line| line.strip_prefix("rchar: "));
     read.unwrap().parse().unwrap()
+}
+
+/// Live 2026-12-24: a second attach of a running child gave two runs that wrote to one session.
+#[tokio::test]
+async fn attach_refuses_a_session_whose_run_is_still_alive() {
+    let env = test_env().await;
+    let child = prepare_child(&env, "child", "Old task.", SpawnContext::Fresh).await;
+    let session_path = child.transcript.unwrap().path.unwrap();
+    let handles = create_multi_agent_runtime_handles();
+    let (first, _) = attach_unfinished(&env, &handles, session_path.clone(), "New task.").await;
+    let first = first.details.unwrap();
+    assert_eq!(first["dispatched"], json!(true), "{first:?}");
+    let running_id = first["agent"]["id"].as_string().unwrap().to_utf8().unwrap();
+
+    let (second, store) = attach_unfinished(&env, &handles, session_path, "Newer task.").await;
+
+    assert_eq!(second.is_error, Some(true), "{second:?}");
+    assert_eq!(second.details.as_ref().unwrap()["dispatched"], json!(false));
+    let pi_ai::types::ToolResultContent::Text(text) = &second.content[0] else {
+        panic!("text result: {second:?}");
+    };
+    let text = text.text.to_utf8().unwrap();
+    assert!(text.contains(&format!("is still running as {running_id}")), "{text}");
+    assert_eq!(store.list_agents().len(), 1);
 }
