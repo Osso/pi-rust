@@ -71,8 +71,11 @@ async fn idle_compaction_defers_busy_tool_then_uses_completed_request_deadline()
     assert_eq!(last_assistant.provider, current_model.provider);
     assert_eq!(last_assistant.model, current_model.id);
     assert_eq!(last_assistant.timestamp, now - due_delay_ms + 300_000.0);
-    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&last_assistant)
-        .expect("after-tool response has enough context for idle compaction");
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(
+        &last_assistant,
+        pi_coding_agent::core::idle_compaction::cache_lifetime_ms(&last_assistant),
+    )
+    .expect("after-tool response has enough context for idle compaction");
     assert!((due_at - now - 300_000.0).abs() < 1.0, "due at {due_at}, now {now}");
     let branch = fixture.session.session_manager().get_branch(None);
     let mut settings = pi_coding_agent::core::compaction::DEFAULT_COMPACTION_SETTINGS;
@@ -104,6 +107,7 @@ fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
     let age = match scenario {
         "expired" => CACHE_TTL_MS,
         "delayed" => CACHE_TTL_MS - 1000,
+        "cache read only" => 0,
         _ => CODEX_IDLE_DUE_MS as i64 + 1000,
     };
     let timestamp = pi_ai::request::now_millis() as f64 - age as f64;
@@ -122,7 +126,7 @@ fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
         manager
             .append_message(AgentMessage::Assistant(Box::new(pi_ai::AssistantMessage {
                 request_prefix_hash: request_prefix_hash.clone(),
-                ..restored_answer(scenario, timestamp)
+                ..restored_answer(scenario, index, timestamp)
             })))
             .unwrap();
     }
@@ -134,7 +138,7 @@ fn restore_idle_compaction_context(fixture: &Fixture, scenario: &str) {
         .unwrap();
 }
 
-fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
+fn restored_answer(scenario: &str, index: usize, timestamp: f64) -> pi_ai::AssistantMessage {
     let mut message = faux_assistant_message("restored answer", Default::default());
     message.api = "openai-codex-responses".to_owned();
     message.timestamp = timestamp;
@@ -146,7 +150,40 @@ fn restored_answer(scenario: &str, timestamp: f64) -> pi_ai::AssistantMessage {
     if scenario == "aborted" {
         message.stop_reason = pi_ai::StopReason::Aborted;
     }
+    if scenario == "cache read only" {
+        let written = if index == 0 { 1_185.0 } else { 0.0 };
+        message.api = "anthropic-messages".to_owned();
+        message.usage.input = 1.0;
+        message.usage.cache_read = 100_354.0;
+        message.usage.cache_write = written;
+        message.usage.cache_write_1h = Some(written);
+    }
     message
+}
+
+#[tokio::test(start_paused = true)]
+async fn idle_compaction_keeps_the_hour_lifetime_after_an_answer_that_only_read_the_cache() {
+    let fixture = idle_fixture("anthropic-messages", json!({"compaction":{"keepRecentMessages":1}})).await;
+    restore_idle_compaction_context(&fixture, "cache read only");
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("idle summary", Default::default()).into(),
+        faux_assistant_message("turn prefix", Default::default()).into(),
+    ]);
+    fixture.session.bind_extensions(Default::default()).await.unwrap();
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(53 * 60)).await;
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        0,
+        "due after 54 minutes"
+    );
+    tokio::time::advance(std::time::Duration::from_secs(2 * 60)).await;
+    wait_for_idle_compaction(&fixture).await;
+    assert_eq!(idle_compaction_count(&fixture), 1);
+    fixture.session.dispose();
 }
 
 #[tokio::test]

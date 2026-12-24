@@ -13,7 +13,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it, subject to the same expiry check.
 - [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
-- [x] Add 90% of the cache lifetime to the assistant message timestamp for the due time. Add the full lifetime to the same timestamp for expiry. A positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
+- [x] Add 90% of the cache lifetime to the assistant message timestamp for the due time. Add the full lifetime to the same timestamp for expiry. A positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. An answer that only read the cache renewed it but does not report its lifetime: take the lifetime from the newest message of the same provider and model that wrote the cache. Background compaction uses the same expiry. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
 - [x] Preserve numeric timestamps, including negative and fractional values.
 - Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
 
@@ -68,6 +68,7 @@ The idle timer does not change required compaction (threshold or overflow recove
 
 - `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, queue/model/disposal/manual-boundary rechecks, branch navigation, process restart, and configured pool-member eligibility.
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error`: startup schedules an overdue context while warm, but not at or after expiry; reload, observer, and error cases do not arm the timer.
+- `crates/pi-coding-agent/tests/agent_session/part_10.rs::idle_compaction_keeps_the_hour_lifetime_after_an_answer_that_only_read_the_cache`: no summary at 53 minutes, one at 55 minutes.
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::cold_context_does_not_start_a_speculative_summary_before_the_next_prompt`: expired cache and model switch.
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::scheduled_wake_skips_or_cancels_the_summary_before_stop`: skip for a warm wake; cancel at a later wake.
 - `crates/pi-coding-agent/tests/agent_session/question_compaction.rs`: blocking questions prepare one summary and persist it after the answer without a second request on stop; nonblocking questions do not trigger idle preparation.

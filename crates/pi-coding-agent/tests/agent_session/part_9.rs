@@ -470,8 +470,11 @@ async fn idle_compaction_accepts_response_from_configured_pool_member() {
         .expect("pool member response");
     assert_eq!(response.provider, "faux");
     assert_eq!(response.model, "faux-1");
-    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(response)
-        .expect("member response must have enough context for an idle deadline");
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(
+        response,
+        pi_coding_agent::core::idle_compaction::cache_lifetime_ms(response),
+    )
+    .expect("member response must have enough context for an idle deadline");
     assert_eq!(due_at, response.timestamp + DEFAULT_IDLE_DUE_MS as f64);
 
     tokio::time::advance(std::time::Duration::from_millis(DEFAULT_IDLE_DUE_MS - 1_000)).await;

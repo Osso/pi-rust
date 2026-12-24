@@ -47,6 +47,25 @@ impl AgentSession {
         Some((*message, identity))
     }
 
+    /// When the prompt cache that `message` wrote or renewed expires.
+    pub(super) fn prompt_cache_expires_at(&self, message: &AssistantMessage) -> f64 {
+        message.timestamp + self.prompt_cache_lifetime_ms(message)
+    }
+
+    pub(super) fn prompt_cache_lifetime_ms(&self, message: &AssistantMessage) -> f64 {
+        use crate::core::idle_compaction::{cache_lifetime_ms, only_read_cache, wrote_cache_for};
+        if !only_read_cache(message) {
+            return cache_lifetime_ms(message);
+        }
+        let writer = self.inner.agent.find_last_message_with_identity(|earlier| {
+            earlier
+                .as_assistant()
+                .is_some_and(|earlier| wrote_cache_for(earlier, message))
+        });
+        let writer = writer.as_ref().and_then(|(writer, _)| writer.as_assistant());
+        cache_lifetime_ms(writer.unwrap_or(message))
+    }
+
     pub(super) fn remove_trailing_interrupted_assistant(&self) {
         self.inner
             .agent

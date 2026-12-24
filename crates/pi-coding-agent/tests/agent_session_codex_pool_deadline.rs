@@ -193,8 +193,11 @@ async fn idle_compaction_uses_a_codex_pool_members_cache_deadline() {
         .expect("pool member response");
     assert_eq!(response.provider, "openai-codex");
     assert_eq!(response.model, "cache-writer");
-    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(&response)
-        .expect("member response must have enough context for an idle deadline");
+    let due_at = pi_coding_agent::core::idle_compaction::compute_idle_compaction_due_at(
+        &response,
+        pi_coding_agent::core::idle_compaction::cache_lifetime_ms(&response),
+    )
+    .expect("member response must have enough context for an idle deadline");
     assert_eq!(due_at, response.timestamp + CODEX_IDLE_DUE_MS as f64);
 
     tokio::time::advance(Duration::from_millis(CODEX_IDLE_DUE_MS) - BEFORE_DEADLINE_MARGIN).await;

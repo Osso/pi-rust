@@ -10,22 +10,11 @@ const CLAUDE_PROMPT_CACHE_TTL_MS: f64 = HOUR_MS;
 const CODEX_PROMPT_CACHE_TTL_MS: f64 = 12.0 * HOUR_MS;
 const DEFAULT_PROMPT_CACHE_TTL_MS: f64 = 5.0 * MINUTE_MS;
 
-pub fn compute_idle_compaction_due_at(message: &AssistantMessage) -> Option<f64> {
+pub fn compute_idle_compaction_due_at(message: &AssistantMessage, lifetime_ms: f64) -> Option<f64> {
     if calculate_context_tokens(&message.usage) < MIN_IDLE_CONTEXT_TOKENS {
         return None;
     }
-    Some(message.timestamp + cache_lifetime_ms(message) * IDLE_COMPACTION_TTL_FRACTION)
-}
-
-pub fn warm_idle_compaction_due_at(message: &AssistantMessage, now_ms: f64) -> Option<f64> {
-    if !cache_is_warm(message, now_ms) {
-        return None;
-    }
-    compute_idle_compaction_due_at(message)
-}
-
-pub fn cache_is_warm(message: &AssistantMessage, now_ms: f64) -> bool {
-    now_ms < cache_expires_at(message)
+    Some(message.timestamp + lifetime_ms * IDLE_COMPACTION_TTL_FRACTION)
 }
 
 /// Claude Bridge writes every summary in an isolated process, which cannot read the conversation's cache.
@@ -33,11 +22,18 @@ pub fn can_summarize_from_cache(model: &pi_ai::types::Model) -> bool {
     model.base_url != "claude-bridge"
 }
 
-pub fn cache_expires_at(message: &AssistantMessage) -> f64 {
-    message.timestamp + cache_lifetime_ms(message)
+/// An answer that only read the cache renewed it, but does not report its lifetime.
+pub fn only_read_cache(message: &AssistantMessage) -> bool {
+    message.usage.cache_read > 0.0 && message.usage.cache_write == 0.0
 }
 
-fn cache_lifetime_ms(message: &AssistantMessage) -> f64 {
+/// Whether `earlier` wrote the cache that `message` read.
+pub fn wrote_cache_for(earlier: &AssistantMessage, message: &AssistantMessage) -> bool {
+    earlier.usage.cache_write > 0.0 && earlier.provider == message.provider && earlier.model == message.model
+}
+
+/// The lifetime that the usage and route of `message` show.
+pub fn cache_lifetime_ms(message: &AssistantMessage) -> f64 {
     // A 1h cache write proves 1h retention for aliased Claude routes such as `proxy/opus`.
     let one_hour_write = message.usage.cache_write_1h.is_some_and(|tokens| tokens > 0.0);
     if one_hour_write || message.model.starts_with("claude-") {
@@ -71,11 +67,15 @@ mod tests {
         .expect("assistant message")
     }
 
+    fn due_at(message: &AssistantMessage) -> Option<f64> {
+        compute_idle_compaction_due_at(message, cache_lifetime_ms(message))
+    }
+
     #[test]
     fn aliased_claude_route_with_one_hour_cache_write_waits_for_the_hour_ttl() {
-        let due_at = compute_idle_compaction_due_at(&proxy_opus_message(Some(162_075.0)));
-        assert_eq!(due_at, Some(1_000.0 + 0.9 * HOUR_MS));
-        let due_at = compute_idle_compaction_due_at(&proxy_opus_message(None));
-        assert_eq!(due_at, Some(1_000.0 + 0.9 * DEFAULT_PROMPT_CACHE_TTL_MS));
+        let due = due_at(&proxy_opus_message(Some(162_075.0)));
+        assert_eq!(due, Some(1_000.0 + 0.9 * HOUR_MS));
+        let due = due_at(&proxy_opus_message(None));
+        assert_eq!(due, Some(1_000.0 + 0.9 * DEFAULT_PROMPT_CACHE_TTL_MS));
     }
 }

@@ -77,11 +77,16 @@ impl AgentSession {
         if self.idle_message_precedes_compaction(&message, &identity) {
             return None;
         }
-        let due_at = crate::core::idle_compaction::warm_idle_compaction_due_at(&message, now_millis() as f64)?;
+        let lifetime_ms = self.prompt_cache_lifetime_ms(&message);
+        let expires_at = message.timestamp + lifetime_ms;
+        if now_millis() as f64 >= expires_at {
+            return None;
+        }
+        let due_at = crate::core::idle_compaction::compute_idle_compaction_due_at(&message, lifetime_ms)?;
         Some(IdleCompactionTarget {
             identity,
             due_at,
-            expires_at: crate::core::idle_compaction::cache_expires_at(&message),
+            expires_at,
             request_prefix_hash: message.request_prefix_hash,
         })
     }
@@ -260,7 +265,7 @@ impl AgentSession {
             return self.run_auto_compaction("threshold", false, false).await;
         }
         // Another model's cache is cold for the current model.
-        if same_model && crate::core::idle_compaction::cache_is_warm(assistant_message, now_millis() as f64) {
+        if same_model && (now_millis() as f64) < self.prompt_cache_expires_at(assistant_message) {
             self.start_background_compaction(context_tokens, context_window).await?;
         }
         Ok(false)

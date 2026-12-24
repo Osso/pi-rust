@@ -124,13 +124,13 @@ impl AgentSession {
         let Some(trigger) = self.find_last_assistant_message() else {
             return Ok(());
         };
+        let expires_at_ms = self.prompt_cache_expires_at(&trigger);
         if !self.inner.model_registry.is_message_from_model(&trigger, &model)
-            || !crate::core::idle_compaction::cache_is_warm(&trigger, now_ms)
+            || now_ms >= expires_at_ms
             || !crate::core::idle_compaction::can_summarize_from_cache(&model)
         {
             return Ok(());
         }
-        let expires_at_ms = crate::core::idle_compaction::cache_expires_at(&trigger);
         let settings = compaction_settings(&self.inner.settings_manager)?;
         if !settings.enabled && !self.extension_runner().has_handlers("compaction") {
             return Ok(());
