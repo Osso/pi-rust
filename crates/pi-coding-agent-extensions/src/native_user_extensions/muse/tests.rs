@@ -36,3 +36,47 @@ async fn muse_mcp_holds_request_until_pi_replies() {
     call.reply.send(result.clone()).unwrap();
     assert_eq!(request.await.unwrap(), json!({"jsonrpc":"2.0","id":37,"result":result}));
 }
+
+/// 2026-12-24: each session start on aso waited about 420 ms for Muse to list its models.
+#[tokio::test]
+async fn muse_catalog_is_read_from_muse_once_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("muse");
+    let started = dir.path().join("started");
+    let catalog = json!({"id":2,"result":{"source":"providerCatalog","models":[{
+        "modelId":"muse-spark","displayLabel":"Muse Spark","variants":["low"],"contextLimit":1000,"outputLimit":100
+    }]}});
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = skills ]; then echo '{{"skills":[]}}'; exit; fi
+echo serve >> '{}'
+read initialize; echo '{{"id":1,"result":{{}}}}'
+read initialized; read list; echo '{catalog}'
+"#,
+        started.display()
+    );
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let config = Config {
+        bin,
+        home: dir.path().to_path_buf(),
+        ..Config::default()
+    };
+    let starts = || std::fs::read_to_string(&started).unwrap().lines().count();
+
+    for _ in 0..2 {
+        let models = registration::catalog(&config, dir.path()).await.unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "muse-spark");
+        assert_eq!(starts(), 1);
+    }
+
+    let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    let cache = std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("muse-catalog.json"))
+        .unwrap();
+    cache.set_modified(two_days_ago).unwrap();
+    registration::catalog(&config, dir.path()).await.unwrap();
+    assert_eq!(starts(), 2);
+}

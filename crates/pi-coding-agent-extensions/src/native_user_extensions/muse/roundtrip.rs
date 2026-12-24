@@ -222,7 +222,7 @@ async fn muse_offline_real_serve() {
     let (url, rx) = fake_meta().await;
     let mut cfg = config(home.path().into());
     cfg.endpoint = Some(url);
-    let models = registration::catalog(&cfg).await.unwrap();
+    let models = registration::catalog(&cfg, &cfg.home).await.unwrap();
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].id, MODEL);
     assert_eq!(models[0].max_tokens, 4096.0);

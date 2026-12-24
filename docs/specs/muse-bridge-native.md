@@ -67,14 +67,16 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
      same turn.
    - Same pattern as `claude_bridge` `mcp_response_frame`.
 5. Muse's own compaction stays off (soft/hard threshold 0.99/0.995). Pi compacts first.
-6. Models: Muse's live catalog for the logged-in plan (e.g. `muse-spark-1.3`). Map Pi
+6. Models: Muse's catalog for the logged-in plan (e.g. `muse-spark-1.3`). Sessions share the
+   last report in `muse-catalog.json` in the user agent directory for 24 hours, because Muse
+   needs about 0.4 s to report it. Delete the file to read a changed plan at once. Map Pi
    thinking levels to Muse reasoning efforts (off→none … max).
 7. Usage: show `muse usage` 5h and weekly % in the footer. Cost is 0 (flat-rate plan).
 8. Settings: `museBin` (default `~/.local/bin/muse`), `maxSessions`, `idleMinutes`. A project
    must not be able to choose the binary or turn on contributor mode. Read only the user agent
    directory's `muse.json`. `museBin` is absolute. Defaults: 4 sessions, 30 idle minutes.
 9. Scope: manual `/model` choice only. No agent route, no cliproxy entry. Do not pick Muse
-   automatically from the scoped or available models. `/model` → Tab → all shows the live catalog.
+   automatically from the scoped or available models. `/model` → Tab → all shows the catalog.
 10. Out of scope for v1: resuming or forking Muse sessions after abort, branch change or
     restart. A new Muse session starts instead, with the earlier conversation sent as text
     in a `<conversation_history>` block. If `agent_end` leaves a tool call open (for example,

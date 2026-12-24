@@ -8,6 +8,9 @@ use crate::core::{
     model_registry::ProviderModelInput,
 };
 use pi_ai::{request::BoxFuture, types::Modality};
+use std::{fs, path::Path};
+
+const CATALOG_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn factory(agent_dir: PathBuf) -> ExtensionFactory {
     Arc::new(move |pi| {
@@ -26,7 +29,7 @@ async fn activate(pi: ExtensionApi, path: PathBuf) -> Result<()> {
     if !config.bin.try_exists()? || !config.home.join(".config/muse/auth.json").try_exists()? {
         return Ok(());
     }
-    let models = tokio::time::timeout(Duration::from_secs(15), catalog(&config)).await??;
+    let models = catalog(&config, &path).await?;
     let bridge = Bridge::new(config);
     let stream = bridge.clone();
     pi.register_provider(
@@ -68,7 +71,31 @@ fn register_usage(pi: ExtensionApi, bridge: Arc<Bridge>) -> Result<()> {
     Ok(())
 }
 
-pub(super) async fn catalog(config: &Config) -> Result<Vec<ProviderModelInput>> {
+/// The plan's models. Muse needs about 0.4 s to report them, so sessions share the last report.
+pub(super) async fn catalog(config: &Config, agent_dir: &Path) -> Result<Vec<ProviderModelInput>> {
+    let cache = agent_dir.join("muse-catalog.json");
+    if let Some(models) = read_cached_catalog(&cache) {
+        return Ok(models);
+    }
+    let rows = tokio::time::timeout(Duration::from_secs(15), fetch_catalog(config)).await??;
+    let models = rows.iter().map(model).collect::<Result<_>>()?;
+    if let Err(error) = fs::write(&cache, serde_json::to_vec(&rows)?) {
+        eprintln!("Muse: cannot save {}: {error}", cache.display());
+    }
+    Ok(models)
+}
+
+/// `None` when the file is absent, old or not a complete catalog; the caller then asks Muse.
+fn read_cached_catalog(cache: &Path) -> Option<Vec<ProviderModelInput>> {
+    let age = fs::metadata(cache).ok()?.modified().ok()?.elapsed().ok()?;
+    if age > CATALOG_MAX_AGE {
+        return None;
+    }
+    let rows: Vec<Value> = serde_json::from_slice(&fs::read(cache).ok()?).ok()?;
+    rows.iter().map(model).collect::<Result<_>>().ok()
+}
+
+async fn fetch_catalog(config: &Config) -> Result<Vec<Value>> {
     let empty = Context {
         messages: vec![],
         tools: None,
@@ -79,11 +106,8 @@ pub(super) async fn catalog(config: &Config) -> Result<Vec<ProviderModelInput>> 
     if list["source"] != "providerCatalog" {
         return Err("Muse plan catalog unavailable".into());
     }
-    let rows = list["models"]
-        .as_array()
-        .filter(|rows| !rows.is_empty())
-        .ok_or("empty Muse plan catalog")?;
-    rows.iter().map(model).collect()
+    let rows = list["models"].as_array().filter(|rows| !rows.is_empty());
+    Ok(rows.ok_or("empty Muse plan catalog")?.clone())
 }
 fn model(row: &Value) -> Result<ProviderModelInput> {
     let mut levels = json!({"off":"none","ultra":null});
