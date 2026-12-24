@@ -37,7 +37,8 @@ fn report_stall(work: impl Display, held: Duration, before: Option<ThreadUsage>)
 struct ThreadUsage {
     cpu: Duration,
     cpu_wait: Option<Duration>,
-    disk_blocks: i64,
+    blocks_read: i64,
+    blocks_written: i64,
     major_faults: i64,
 }
 
@@ -51,7 +52,8 @@ impl ThreadUsage {
         Some(Self {
             cpu: Duration::from_micros(cpu.num_microseconds().unsigned_abs()),
             cpu_wait: read_cpu_wait(),
-            disk_blocks: usage.block_reads() + usage.block_writes(),
+            blocks_read: usage.block_reads(),
+            blocks_written: usage.block_writes(),
             major_faults: usage.major_page_faults(),
         })
     }
@@ -79,10 +81,11 @@ fn describe_usage(before: Option<ThreadUsage>, after: Option<ThreadUsage>) -> St
         _ => "unknown".to_owned(),
     };
     format!(
-        " (CPU {} ms, waited for a free CPU {cpu_wait}, {} major page faults, {} disk blocks)",
+        " (CPU {} ms, waited for a free CPU {cpu_wait}, {} major page faults, {} disk blocks read, {} written)",
         after.cpu.saturating_sub(before.cpu).as_millis(),
         after.major_faults - before.major_faults,
-        after.disk_blocks - before.disk_blocks
+        after.blocks_read - before.blocks_read,
+        after.blocks_written - before.blocks_written
     )
 }
 
@@ -109,18 +112,20 @@ mod tests {
         let before = ThreadUsage {
             cpu: Duration::from_millis(10),
             cpu_wait: Some(Duration::from_millis(100)),
-            disk_blocks: 8,
+            blocks_read: 8,
+            blocks_written: 100,
             major_faults: 1,
         };
         let after = ThreadUsage {
             cpu: Duration::from_millis(15),
             cpu_wait: Some(Duration::from_millis(350)),
-            disk_blocks: 24,
+            blocks_read: 24,
+            blocks_written: 148,
             major_faults: 1,
         };
         assert_eq!(
             describe_usage(Some(before), Some(after)),
-            " (CPU 5 ms, waited for a free CPU 250 ms, 0 major page faults, 16 disk blocks)"
+            " (CPU 5 ms, waited for a free CPU 250 ms, 0 major page faults, 16 disk blocks read, 48 written)"
         );
     }
 
