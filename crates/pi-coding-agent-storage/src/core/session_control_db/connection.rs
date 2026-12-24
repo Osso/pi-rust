@@ -168,9 +168,12 @@ fn create_private_directory(directory: &JsString) -> Result<(), ControlDbError> 
 
 fn open_retained_control_db(control_db_path: &JsString) -> Result<Arc<RetainedControlDb>, ControlDbError> {
     let db = create_writable_control_db(control_db_path)?;
-    let result = (|| {
+    let result: Result<(), ControlDbError> = (|| {
         configure_shared_sqlite_database(&db, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS)?;
-        initialize_schema(&db, None)
+        initialize_schema(&db, None)?;
+        // The commit that fills the WAL would otherwise write about 4 MB on the caller's thread.
+        // `maintain_control_db` does it instead.
+        Ok(db.execute_batch("PRAGMA wal_autocheckpoint = 0")?)
     })();
     result?;
     let retained = Arc::new(RetainedControlDb {
@@ -196,19 +199,29 @@ fn start_retention_timer(retained: &Arc<RetainedControlDb>, control_db_path: &Js
             loop {
                 std::thread::park_timeout(std::time::Duration::from_secs(60));
                 let Some(retained) = weak.upgrade() else { break };
-                let guard = retained.connection.lock();
-                let connection = guard.borrow();
-                let Some(db) = connection.as_ref() else { break };
-                if let Err(error) = skip_while_locked(db, retention::cleanup_expired_messages) {
+                if retained.connection.lock().borrow().is_none() {
+                    break;
+                }
+                if let Err(error) = maintain_control_db(&path) {
                     eprintln!(
-                        "Message retention cleanup failed for {}: {error}",
+                        "Control database maintenance failed for {}: {error}",
                         encode_node_utf8(&path)
                     );
                 }
             }
         })
-        .map_err(|error| ControlDbError::new(format!("Cannot start message retention timer: {error}")))?;
+        .map_err(|error| ControlDbError::new(format!("Cannot start control database maintenance: {error}")))?;
     retained.retention_thread.get_or_init(|| worker.thread().clone());
+    Ok(())
+}
+
+/// Removes expired messages and copies the WAL into the database file. Uses its own connection, so
+/// callers of the retained connection do not wait for the disk.
+fn maintain_control_db(control_db_path: &JsString) -> Result<(), ControlDbError> {
+    let db = create_writable_control_db(control_db_path)?;
+    configure_shared_sqlite_database(&db, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS)?;
+    skip_while_locked(&db, retention::cleanup_expired_messages)?;
+    db.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
     Ok(())
 }
 
@@ -296,5 +309,30 @@ mod tests {
         written.unwrap();
         assert!(waited < Duration::from_secs(1), "the thread was held for {waited:?}");
         with_control_db(&path, |db| Ok(db.execute_batch("SELECT id FROM written")?)).unwrap();
+    }
+
+    #[test]
+    fn a_small_write_leaves_the_wal_checkpoint_to_the_maintenance_thread() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("control.sqlite");
+        let path = JsString::from(file.to_str().unwrap());
+        let _retained = retain_control_db_connection(path.clone()).unwrap();
+        let other = create_sqlite_database(&encode_node_utf8(&path)).unwrap();
+        other
+            .execute_batch(
+                "PRAGMA wal_autocheckpoint = 0;
+                 CREATE TABLE written (value BLOB);
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1100)
+                 INSERT INTO written SELECT randomblob(3900) FROM n;",
+            )
+            .unwrap();
+        let database_size = || std::fs::metadata(&file).unwrap().len();
+        let before = database_size();
+
+        with_control_db(&path, |db| Ok(db.execute_batch("INSERT INTO written VALUES (NULL)")?)).unwrap();
+        assert_eq!(database_size(), before, "the small write ran the checkpoint");
+
+        maintain_control_db(&path).unwrap();
+        assert!(database_size() > before + 4_000_000);
     }
 }

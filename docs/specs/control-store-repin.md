@@ -96,6 +96,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 
 - [x] Delete non-question requests with status `completed` or `cancelled` when `completed_at` is at least 24 hours old. Do not expire pending or claimed non-question requests under this rule.
 - [x] Delete Supervisor requests of kind `question` when `created_at` is at least three days old, regardless of status or completion time. The 24-hour rule does not apply to these requests. See [User questions](user-questions.md) for retention of the separate `user_questions` records.
+- [x] A commit on a retained connection never runs the WAL checkpoint (about 4 MB of disk writes), because the server thread commits there. The 60-second maintenance thread sweeps expired messages and runs a passive checkpoint on its own connection. Test: `connection::tests::a_small_write_leaves_the_wal_checkpoint_to_the_maintenance_thread`.
 - [x] Keep the existing 60-second sweep interval on retained connections. After the initial sweep, an idle sweep must check whether any Supervisor requests are due without rereading stored request payloads or issuing a Supervisor request delete when no rows are due.
 - [x] Open existing schema-version 15 files with support for this warm-read behavior. Repeated opens must be idempotent: keep schema version 15 and preserve request records except for normal retention deletes.
 
