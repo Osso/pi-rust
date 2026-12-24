@@ -8,7 +8,12 @@ use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 
 const HUB_CLIENT: &str = "hub";
-const INVENTORY_EVENTS: [&str; 3] = ["session_updated", "session_removed", "question_updated"];
+const INVENTORY_EVENTS: [&str; 4] = [
+    "session_updated",
+    "session_removed",
+    "question_updated",
+    "secret_prompts_updated",
+];
 
 pub type HubWrite = Arc<dyn Fn(JsValue) + Send + Sync>;
 pub type HubListener = Arc<dyn Fn(JsValue) + Send + Sync>;
@@ -51,6 +56,7 @@ struct HubLink {
     sessions: IndexMap<String, JsValue>,
     questions: IndexMap<String, JsValue>,
     questions_fresh: bool,
+    secret_prompts: Vec<JsValue>,
 }
 
 /// Tracks spoke links, forwards per-client requests, and keeps the latest inventories.
@@ -216,6 +222,7 @@ impl ServerHub {
             sessions,
             questions_fresh: questions.is_empty(),
             questions,
+            secret_prompts: Vec::new(),
         };
         self.links.insert(host_id, link);
         token
@@ -332,6 +339,9 @@ impl ServerHub {
             {
                 self.apply_snapshot_event(token, &body);
             }
+            Some("secret_prompts_updated") if client_id.as_deref() == Some(HUB_CLIENT) => {
+                self.store_secret_prompts(token, body.get("secretPrompts"));
+            }
             Some(kind) if client_id.as_deref() != Some(HUB_CLIENT) && !INVENTORY_EVENTS.contains(&kind) => {
                 if let Some(client_id) = client_id
                     && let Some(client) = self.clients.get(&client_id)
@@ -356,6 +366,19 @@ impl ServerHub {
                 link.questions
                     .values()
                     .map(move |entry| add_stale_host(entry.clone(), &link.host_id, stale))
+            })
+            .collect()
+    }
+
+    /// Open secret dialogs of the online machines. A dialog on an offline machine cannot be opened.
+    pub fn cached_secret_prompts(&self) -> Vec<JsValue> {
+        self.links
+            .values()
+            .filter(|link| link.online)
+            .flat_map(|link| {
+                link.secret_prompts
+                    .iter()
+                    .map(|prompt| add_host_id(prompt.clone(), &link.host_id))
             })
             .collect()
     }
@@ -463,6 +486,9 @@ impl ServerHub {
             return;
         };
         self.store_snapshot(token, scope, snapshot);
+        if scope == "questions" {
+            self.store_secret_prompts(token, frame.get("data").and_then(|data| data.get("secretPrompts")));
+        }
         self.publish(&frame_object([
             ("type", JsValue::String("resync_required".into())),
             ("scope", JsValue::String(scope.into())),
@@ -479,6 +505,13 @@ impl ServerHub {
         } else {
             link.questions = snapshot;
             link.questions_fresh = true;
+        }
+    }
+
+    /// Replaces the machine's list; a spoke without this list has no entries.
+    fn store_secret_prompts(&mut self, token: &HubLinkToken, prompts: Option<&JsValue>) {
+        if let Some(link) = self.current_link_mut(token) {
+            link.secret_prompts = prompts.and_then(JsValue::as_array).cloned().unwrap_or_default();
         }
     }
 
@@ -620,7 +653,7 @@ fn entries_by_id(entries: &[JsValue], key: &str) -> IndexMap<String, JsValue> {
 
 fn tag_list_entries(data: &JsValue, host_id: &str) -> JsValue {
     let mut tagged = data.clone();
-    for key in ["sessions", "questions"] {
+    for key in ["sessions", "questions", "secretPrompts"] {
         if let Some(entries) = tagged
             .as_object_mut()
             .and_then(|data| data.get_mut(&JsString::from(key)))

@@ -1,6 +1,7 @@
 //! Session and question update events published to subscribed clients.
 
 use super::*;
+use crate::cli::server_command_handlers::secret_prompts;
 
 pub(super) const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -16,6 +17,7 @@ pub(super) struct PublishedSessions {
 pub(super) struct UpdateSnapshots {
     pub(super) sessions: PublishedSessions,
     pub(super) questions: UpdateSnapshot,
+    pub(super) secret_prompts: Vec<JsValue>,
     pub(super) push: LocalPushTriggers,
 }
 
@@ -49,7 +51,9 @@ pub(super) fn publish_updates(
         .as_ref()
         .map_or_else(Vec::new, ServerHub::cached_questions);
     let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers, &remote, &previous)?;
-    let (session_events, question_events) = {
+    let current_secret_prompts =
+        secret_prompts(&workers.lock().expect("server worker map lock"), hub, &JsObject::new());
+    let (session_events, mut question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
         (
             session_update_events(
@@ -61,6 +65,15 @@ pub(super) fn publish_updates(
             question_update_events(&previous.questions, &current_questions, &mut revisions.questions),
         )
     };
+    if previous.secret_prompts != current_secret_prompts {
+        question_events.push(next_revision_event(
+            &mut revisions.lock().expect("server revisions lock").questions,
+            "secret_prompts_updated",
+            "secretPrompts",
+            JsValue::Array(current_secret_prompts.clone()),
+        ));
+        previous.secret_prompts = current_secret_prompts;
+    }
     broadcast(clients, Subscription::Sessions, &session_events);
     broadcast(clients, Subscription::Questions, &question_events);
     if let Some(push) = push {

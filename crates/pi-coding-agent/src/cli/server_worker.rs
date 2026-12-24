@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, DirectQuestion, MessageUpdateThrottle, PendingRpc, ServerState,
-    SessionTurn, SharedWorker, Worker, WorkerProcess, WorkerReply,
+    AnsweredDirectQuestion, BufferedEvent, Client, DirectQuestion, MessageUpdateThrottle, PendingDialog, PendingRpc,
+    ServerState, SessionTurn, SharedWorker, Worker, WorkerProcess, WorkerReply,
 };
 use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
@@ -425,7 +425,11 @@ pub(super) async fn attach_messages(worker: &SharedWorker) -> Result<WorkerReply
 
 fn worker_reply(worker: &Worker, frame: JsValue, capture_dialogs: bool) -> WorkerReply {
     let pending_dialogs = if capture_dialogs {
-        worker.pending_dialogs.values().cloned().collect()
+        worker
+            .pending_dialogs
+            .values()
+            .map(|dialog| dialog.frame.clone())
+            .collect()
     } else {
         Vec::new()
     };
@@ -684,7 +688,11 @@ fn update_pending_dialog_state(worker: &mut Worker, frame: &JsValue, frame_type:
         let Some(dialog_id) = frame.get("id").and_then(JsValue::as_string) else {
             return;
         };
-        worker.pending_dialogs.insert(dialog_id.clone(), frame.clone());
+        let dialog = PendingDialog {
+            frame: frame.clone(),
+            created_at: now_iso(),
+        };
+        worker.pending_dialogs.insert(dialog_id.clone(), dialog);
         return;
     }
     if frame_type == "extension_ui_dismiss" {

@@ -300,6 +300,12 @@ pub struct SessionTurn {
     pub outcome: Option<&'static str>,
 }
 
+/// An open `select`, `confirm`, `input` or `editor` dialog of a worker.
+pub struct PendingDialog {
+    pub frame: JsValue,
+    pub created_at: JsString,
+}
+
 /// Only the attach snapshot needs a copy of the pending dialogs.
 pub struct PendingRpc {
     pub sender: oneshot::Sender<WorkerReply>,
@@ -341,7 +347,7 @@ pub struct Worker {
     pub pending: IndexMap<JsString, PendingRpc>,
     pub clients: Vec<Arc<Mutex<Client>>>,
     pub direct_questions: IndexMap<JsString, DirectQuestion>,
-    pub pending_dialogs: IndexMap<JsString, JsValue>,
+    pub pending_dialogs: IndexMap<JsString, PendingDialog>,
     pub answered_direct_questions: IndexMap<JsString, AnsweredDirectQuestion>,
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.

@@ -332,7 +332,7 @@ pub(super) fn dispatch_link_frame(
             let question_update = frame
                 .get("type")
                 .and_then(JsValue::as_string)
-                .is_some_and(|kind| kind == "question_updated");
+                .is_some_and(|kind| kind == "question_updated" || kind == "secret_prompts_updated");
             let question_snapshot = frame
                 .get("command")
                 .and_then(JsValue::as_string)

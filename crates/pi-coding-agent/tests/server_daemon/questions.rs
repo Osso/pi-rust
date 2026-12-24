@@ -477,3 +477,107 @@ pub(super) async fn assert_escalated_dialog_is_the_only_listed_question(
     assert_eq!(stored_answer["success"], false);
     assert_eq!(stored_answer["error"]["code"], "not_found");
 }
+
+/// The Inbox shows an open secret prompt as a pointer to its session, and never its value.
+#[tokio::test]
+async fn open_secret_prompt_is_listed_until_it_is_answered_and_again_after_a_restart() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let secret_path = fixture.path("work/private/key");
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let mut inbox = connect_inbox(&fixture).await;
+    let empty = daemon_data(daemon_request(&mut inbox, json!({"id":"empty","type":"list_questions"})).await);
+    assert_eq!(empty["secretPrompts"], json!([]));
+
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Ask a secret."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"path":secret_path,"label":"Fixture passphrase"});
+    reply_with_tool(request, "secret-call", "ask_secret", arguments, None).await;
+    let dialog = daemon_event(&mut client, |event| event["event"]["method"] == "input").await["event"].clone();
+    let opened = daemon_event(&mut inbox, |event| event["type"] == "secret_prompts_updated").await;
+    let prompt = &opened["secretPrompts"][0];
+    assert!(prompt["createdAt"].as_str().unwrap().ends_with('Z'), "{prompt}");
+    assert_eq!(
+        opened["secretPrompts"],
+        json!([{"sessionId":session["sessionId"],"dialogId":dialog["id"],"title":"Fixture passphrase",
+            "createdAt":prompt["createdAt"]}])
+    );
+    let listed = daemon_data(daemon_request(&mut inbox, json!({"id":"open","type":"list_questions"})).await);
+    assert_eq!(listed["secretPrompts"], opened["secretPrompts"]);
+    assert_eq!(listed["questions"], json!([]));
+    assert_eq!(listed["revision"], opened["revision"]);
+    let answer = json!({"id":"answer","type":"answer_question","questionId":dialog["id"],
+        "answers":{"Fixture passphrase":"typed"}});
+    assert_eq!(daemon_request(&mut inbox, answer).await["error"]["code"], "not_found");
+    drop((client, inbox));
+    fixture.stop(&mut server).await;
+
+    let (mut server, mut client) = fixture.start().await;
+    let mut inbox = connect_inbox(&fixture).await;
+    let mut listed = daemon_data(daemon_request(&mut inbox, json!({"id":"again","type":"list_questions"})).await);
+    if listed["secretPrompts"] == json!([]) {
+        listed = daemon_event(&mut inbox, |event| event["type"] == "secret_prompts_updated").await;
+    }
+    let reopened = &listed["secretPrompts"][0];
+    assert_eq!(reopened["sessionId"], session["sessionId"]);
+    assert_eq!(reopened["title"], "Fixture passphrase");
+    assert_ne!(reopened["dialogId"], dialog["id"]);
+
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    let restored =
+        owned_restore::wait_for_session_status(&mut client, session["sessionId"].as_str().unwrap(), "running").await;
+    let answer = json!({"type":"extension_ui_response","id":reopened["dialogId"],"value":"fixture-value"});
+    daemon_rpc(&mut client, &restored, answer).await;
+    let closed = daemon_event(&mut inbox, |event| {
+        assert!(!event.to_string().contains("fixture-value"), "{event}");
+        event["type"] == "secret_prompts_updated"
+    })
+    .await;
+    assert_eq!(closed["secretPrompts"], json!([]));
+    let (request, _) = provider.request().await;
+    assert_eq!(std::fs::read_to_string(&secret_path).unwrap(), "fixture-value\n");
+    reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Saved.")).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn secret_prompt_of_a_stopped_worker_leaves_the_list() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let mut inbox = connect_inbox(&fixture).await;
+    daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Ask a secret."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"path":fixture.path("work/private/key"),"label":"Fixture passphrase"});
+    reply_with_tool(request, "secret-call", "ask_secret", arguments, None).await;
+    let opened = daemon_event(&mut inbox, |event| event["type"] == "secret_prompts_updated").await;
+    assert_eq!(opened["secretPrompts"].as_array().unwrap().len(), 1);
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, stop).await);
+    let closed = daemon_event(&mut inbox, |event| event["type"] == "secret_prompts_updated").await;
+    assert_eq!(closed["secretPrompts"], json!([]));
+    fixture.stop(&mut server).await;
+}
+
+async fn connect_inbox(fixture: &RealDaemonFixture) -> tokio::io::BufReader<UnixStream> {
+    let socket = fixture.path("runtime/pi/server.sock");
+    tokio::io::BufReader::new(UnixStream::connect(socket).await.unwrap())
+}

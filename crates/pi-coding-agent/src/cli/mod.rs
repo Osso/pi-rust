@@ -62,6 +62,7 @@ pub mod server_relay;
 mod server_remote_grant_commands;
 pub mod server_remote_grants;
 pub mod server_restore;
+mod server_secret_prompts;
 pub mod server_session_admin;
 pub mod server_session_agents;
 mod server_session_flag_commands;

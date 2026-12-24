@@ -299,6 +299,47 @@ async fn hub_lists_escalated_question_once_while_spoke_dialog_is_live() {
     stop_server(&mut server, &hub.socket()).await;
 }
 
+#[tokio::test]
+async fn hub_lists_secret_prompts_of_online_spokes_only() {
+    use serde_json::json;
+
+    let hub = RelayServerFixture::new();
+    let mut server = hub.start("question-hub", "question-hub", None).await;
+    let mut dashboard = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
+    daemon_data(daemon_request(&mut dashboard, json!({"id":"subscribe","type":"list_questions"})).await);
+    let is_update = |frame: &serde_json::Value| frame["type"] == "secret_prompts_updated";
+
+    let prompt = |dialog: &str| {
+        json!({"sessionId":"remote-session","dialogId":dialog,"title":"Passphrase",
+        "createdAt":"2026-12-24T19:00:00.000Z"})
+    };
+    let tagged = |dialog: &str| {
+        let mut prompt = prompt(dialog);
+        prompt["hostId"] = json!("question-spoke");
+        prompt
+    };
+    let snapshot = json!({"type":"response","id":snapshot_request["id"],"command":"list_questions","success":true,
+        "data":{"questions":[],"secretPrompts":[prompt("first")]}});
+    send_question_test_frame(&mut spoke, &snapshot).await;
+    let listed = daemon_event(&mut dashboard, is_update).await;
+    assert_eq!(listed["secretPrompts"], json!([tagged("first")]));
+
+    let update = json!({"type":"secret_prompts_updated","revision":7,"client":"hub",
+        "secretPrompts":[prompt("first"),prompt("second")]});
+    send_question_test_frame(&mut spoke, &update).await;
+    let changed = daemon_event(&mut dashboard, is_update).await;
+    assert_eq!(changed["secretPrompts"], json!([tagged("first"), tagged("second")]));
+    let all = daemon_data(daemon_request(&mut dashboard, json!({"id":"all","type":"list_questions"})).await);
+    assert_eq!(all["secretPrompts"], changed["secretPrompts"]);
+    assert_eq!(all["revision"], changed["revision"]);
+
+    drop(spoke);
+    let offline = daemon_event(&mut dashboard, is_update).await;
+    assert_eq!(offline["secretPrompts"], json!([]));
+    stop_server(&mut server, &hub.socket()).await;
+}
+
 /// Incident: a phone answered a spoke dialog, then saw the stored escalation `a{id}` for the same
 /// tool call as a new pending question (with a new push) until the spoke's relayed cancellation
 /// resolved it on the hub.

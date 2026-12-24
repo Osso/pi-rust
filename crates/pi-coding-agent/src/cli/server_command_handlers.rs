@@ -22,6 +22,7 @@ use crate::cli::server_remote_grants::RemoteGrantStore;
 use crate::cli::server_restore::{
     forget_owned_session, owned_sessions_path, read_owned_sessions, remember_owned_session,
 };
+use crate::cli::server_secret_prompts::local_secret_prompts;
 use crate::cli::server_session_admin::{
     delete_managed_session, handle_archive_session, handle_list_archived_sessions, handle_rename_session,
     handle_unarchive_session,
@@ -553,12 +554,31 @@ fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
         "questions".into(),
         JsValue::Array(summaries.into_iter().map(JsValue::Object).collect()),
     );
+    let secret_prompts = secret_prompts(&workers, &context.state.hub, context.frame);
+    data.insert("secretPrompts".into(), JsValue::Array(secret_prompts));
     data.insert(
         "revision".into(),
         JsValue::Number(context.state.revisions.lock().expect("server revisions lock").questions as f64),
     );
     context.respond(JsValue::Object(data));
     Ok(())
+}
+
+/// Every open secret dialog that `frame` asks for: this server's and, on a hub, the online spokes'.
+pub(super) fn secret_prompts(
+    workers: &IndexMap<JsString, SharedWorker>,
+    hub: &std::sync::Mutex<Option<crate::cli::server_hub::ServerHub>>,
+    frame: &JsObject,
+) -> Vec<JsValue> {
+    let cached = hub
+        .lock()
+        .expect("server hub lock")
+        .as_ref()
+        .map(|hub| (hub.host_id.clone(), hub.cached_secret_prompts()));
+    with_machine_entries(local_secret_prompts(workers), frame, cached)
+        .into_iter()
+        .map(JsValue::Object)
+        .collect()
 }
 
 /// The hub also caches answered spoke dialogs; `list_questions` lists pending ones only.
