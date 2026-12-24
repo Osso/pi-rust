@@ -657,6 +657,50 @@ async fn managed_deployments_helper_failure_blocks_enable_and_revokes_grant() {
     fixture.stop(&mut server).await;
 }
 
+/// 2026-12-24: the lease timer saved its scope record on the thread that answers every client, and
+/// that write waited for the write lock of the control database.
+#[tokio::test]
+async fn clients_are_answered_while_a_deployment_lease_waits_for_the_control_database() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let launched = std::time::Instant::now();
+    let session = start_deployment_worker(&mut client, "renew").await;
+    assert_eq!(
+        set_allow_deployments(&mut client, &session, true).await["success"],
+        true
+    );
+    assert_eq!(read_deployment_network_calls(&fixture).len(), 1);
+
+    // The first renewal starts 30 s after the launch. It calls the helper, then saves the scope.
+    tokio::time::sleep(Duration::from_secs(27).saturating_sub(launched.elapsed())).await;
+    let writer = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();
+    writer.busy_timeout(Duration::from_secs(10)).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut slowest = Duration::ZERO;
+    let mut answers_after_renewal = 0;
+    while answers_after_renewal < 10 {
+        assert!(
+            launched.elapsed() < Duration::from_secs(60),
+            "the lease was not renewed"
+        );
+        let asked = std::time::Instant::now();
+        daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+        slowest = slowest.max(asked.elapsed());
+        if read_deployment_network_calls(&fixture).len() > 1 {
+            answers_after_renewal += 1;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a client waited {slowest:?} for another writer"
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn managed_deployments_renew_live_scope_and_release_on_stop() {
     let fixture = deployment_fixture();

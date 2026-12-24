@@ -23,10 +23,10 @@ pub(super) async fn change(
         return Err("Deployment target changed during lookup".into());
     }
     if !target.managed {
-        return target.save(&db, permission, enabled);
+        return target.save(&db, permission, enabled).await;
     }
     if !enabled {
-        target.save(&db, permission, false)?;
+        target.save(&db, permission, false).await?;
         if target.eligible() && target.read_endpoint_required(&db)? {
             return Ok(());
         }
@@ -34,14 +34,20 @@ pub(super) async fn change(
     }
     // An unloaded session has no worker scope. Its next registration applies the choice.
     let Some(worker) = worker.filter(|worker| !has_live_lease(worker)) else {
-        return target.save(&db, permission, true);
+        return target.save(&db, permission, true).await;
     };
     grant(&worker, target).await?;
-    if let Err(error) = target.save(&db, permission, true) {
+    if let Err(error) = target.save(&db, permission, true).await {
         revoke_and_log(&worker, target).await;
         return Err(error);
     }
     Ok(())
+}
+
+async fn forget_scope(db: &JsString, scope: &str) -> Result<(), JsString> {
+    write_when_unlocked(db, || forget_release_scope(db, scope))
+        .await
+        .map_err(|error| error.message().clone())
 }
 
 fn worker_scope(worker: &SharedWorker) -> Option<String> {
@@ -62,7 +68,10 @@ async fn lease_worker_scope(worker: &SharedWorker, target: &Target, scope: &str)
     let lease = Lease::new(scope.to_owned());
     run_helper(scope, ["deploy-on"]).await?;
     worker.lock().expect("worker lock").deployment = Some(lease);
-    save_release_scope(&control_db()?, scope, &target.path, &target.id).map_err(|error| error.message().clone())
+    let db = control_db()?;
+    write_when_unlocked(&db, || save_release_scope(&db, scope, &target.path, &target.id))
+        .await
+        .map_err(|error| error.message().clone())
 }
 
 /// Gets the lease that `worker` still needs for a saved choice.
@@ -93,7 +102,7 @@ async fn renew_surviving_scopes(target: &Target, current: &str) -> Result<(), Js
         if live.contains(&scope) {
             run_helper(&scope, ["deploy-on"]).await?;
         } else {
-            forget_release_scope(&db, &scope).map_err(|error| error.message().clone())?;
+            forget_scope(&db, &scope).await?;
         }
     }
     Ok(())
@@ -110,7 +119,7 @@ async fn revoke(worker: Option<&SharedWorker>, target: Option<&Target>) -> Resul
     let mut result = Ok(());
     for scope in scopes {
         // A scope that is no longer saved is not renewed, so its lease ends even if the helper fails.
-        let forgotten = forget_release_scope(&db, &scope).map_err(|error| error.message().clone());
+        let forgotten = forget_scope(&db, &scope).await;
         result = result.and(forgotten).and(run_helper(&scope, ["deploy-off"]).await);
     }
     result
@@ -148,7 +157,7 @@ async fn reconcile(state: &ServerState, id: &JsString, worker: &SharedWorker) ->
     }
     // Scope names repeat after a reboot. A session without access must not keep another one's record.
     if let Some(scope) = worker_scope(worker) {
-        forget_release_scope(&db, &scope).map_err(|error| error.message().clone())?;
+        forget_scope(&db, &scope).await?;
     }
     revoke(Some(worker), target.as_ref()).await
 }

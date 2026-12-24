@@ -3,7 +3,7 @@ use super::server_command::{ClientPeer, CommandContext, ServerState, SharedWorke
 use super::server_worker::{control_db_path, project_location, read_projects_mapping, valid_project_id};
 use crate::core::session_control_db::{
     ControlDbError, ReleasePermission, SessionCapability, forget_release_scope, list_release_scopes,
-    list_session_capability, read_session_identity, save_release_scope,
+    list_session_capability, read_session_identity, save_release_scope, write_when_unlocked,
 };
 use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json;
@@ -190,10 +190,12 @@ impl Target {
         list_release_scopes(db, &self.path, &self.id).map_err(|e| e.message().clone())
     }
 
-    fn save(&self, db: &JsString, permission: ReleasePermission, enabled: bool) -> Result<(), JsString> {
-        permission
-            .write(db, &self.path, &self.id, &self.project, enabled)
-            .map_err(|e| e.message().clone())
+    async fn save(&self, db: &JsString, permission: ReleasePermission, enabled: bool) -> Result<(), JsString> {
+        write_when_unlocked(db, || {
+            permission.write(db, &self.path, &self.id, &self.project, enabled)
+        })
+        .await
+        .map_err(|e| e.message().clone())
     }
 }
 
