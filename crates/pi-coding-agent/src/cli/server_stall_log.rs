@@ -32,9 +32,12 @@ fn report_stall(work: impl Display, held: Duration, before: Option<ThreadUsage>)
     })
 }
 
-/// CPU time tells computation from waiting; major page faults tell swap from a lock.
+/// CPU time tells computation from waiting. The other values tell what the thread waited for:
+/// a free CPU, swap (major page faults) or disk. A wait that none of them explains points to a lock.
 struct ThreadUsage {
     cpu: Duration,
+    cpu_wait: Option<Duration>,
+    disk_blocks: i64,
     major_faults: i64,
 }
 
@@ -47,6 +50,8 @@ impl ThreadUsage {
         let cpu = usage.user_time() + usage.system_time();
         Some(Self {
             cpu: Duration::from_micros(cpu.num_microseconds().unsigned_abs()),
+            cpu_wait: read_cpu_wait(),
+            disk_blocks: usage.block_reads() + usage.block_writes(),
             major_faults: usage.major_page_faults(),
         })
     }
@@ -57,14 +62,27 @@ impl ThreadUsage {
     }
 }
 
+/// Total time this thread was ready to run but had no CPU. A kernel without scheduler statistics has no such file.
+#[cfg(target_os = "linux")]
+fn read_cpu_wait() -> Option<Duration> {
+    let schedstat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    let nanos = schedstat.split_whitespace().nth(1)?.parse().ok()?;
+    Some(Duration::from_nanos(nanos))
+}
+
 fn describe_usage(before: Option<ThreadUsage>, after: Option<ThreadUsage>) -> String {
     let (Some(before), Some(after)) = (before, after) else {
         return String::new();
     };
+    let cpu_wait = match (before.cpu_wait, after.cpu_wait) {
+        (Some(before), Some(after)) => format!("{} ms", after.saturating_sub(before).as_millis()),
+        _ => "unknown".to_owned(),
+    };
     format!(
-        " (CPU {} ms, {} major page faults)",
+        " (CPU {} ms, waited for a free CPU {cpu_wait}, {} major page faults, {} disk blocks)",
         after.cpu.saturating_sub(before.cpu).as_millis(),
-        after.major_faults - before.major_faults
+        after.major_faults - before.major_faults,
+        after.disk_blocks - before.disk_blocks
     )
 }
 
@@ -84,5 +102,45 @@ mod tests {
         assert_eq!(work, "list_sessions held the server thread for 472 ms");
         let cpu: u64 = usage.split_once(" ms, ").unwrap().0.parse().unwrap();
         assert!(cpu < 50, "sleeping used no CPU: {report}");
+    }
+
+    #[test]
+    fn tells_a_wait_for_a_cpu_and_for_disk_from_a_lock() {
+        let before = ThreadUsage {
+            cpu: Duration::from_millis(10),
+            cpu_wait: Some(Duration::from_millis(100)),
+            disk_blocks: 8,
+            major_faults: 1,
+        };
+        let after = ThreadUsage {
+            cpu: Duration::from_millis(15),
+            cpu_wait: Some(Duration::from_millis(350)),
+            disk_blocks: 24,
+            major_faults: 1,
+        };
+        assert_eq!(
+            describe_usage(Some(before), Some(after)),
+            " (CPU 5 ms, waited for a free CPU 250 ms, 0 major page faults, 16 disk blocks)"
+        );
+    }
+
+    #[test]
+    fn a_thread_that_shares_its_cpu_reports_the_wait() {
+        use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
+        use nix::unistd::Pid;
+        let allowed = sched_getaffinity(Pid::from_raw(0)).unwrap();
+        let cpu = (0..CpuSet::count()).find(|cpu| allowed.is_set(*cpu).unwrap()).unwrap();
+        let mut one_cpu = CpuSet::new();
+        one_cpu.set(cpu).unwrap();
+        let spin = move || {
+            sched_setaffinity(Pid::from_raw(0), &one_cpu).unwrap();
+            let before = read_cpu_wait().unwrap();
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(300) {}
+            read_cpu_wait().unwrap() - before
+        };
+        let other = std::thread::spawn(spin);
+        let waited = std::thread::spawn(spin).join().unwrap() + other.join().unwrap();
+        assert!(waited > Duration::from_millis(50), "waited {waited:?}");
     }
 }
