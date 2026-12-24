@@ -237,3 +237,82 @@ async fn message_reaches_a_turn_that_another_message_started() {
     wait_until("the child read both messages", || user_texts(&env.session).len() == 2).await;
     env.session.agent().wait_for_idle().await;
 }
+
+/// Live 2026-12-24: a parent steered a child whose failed request waited for its retry. The steer
+/// joined the retried run, but the child was marked completed at once and the run went on.
+#[tokio::test]
+async fn steering_during_a_retry_delay_completes_the_child_only_when_its_run_ends() {
+    use pi_ai::providers::faux::FauxResponseStep;
+    use pi_coding_agent::core::agent_session::AgentSessionEvent;
+
+    let env = test_env(true).await;
+    bind_target_listener(&env).await;
+    let store = reserve_running_agent(&env);
+    let short_delay = pi_js_compat::js_json!({"retry": {"baseDelayMs": 1000, "maxBackoffMs": 1000}});
+    env.session
+        .settings_manager()
+        .apply_overrides(short_delay.as_object().expect("settings object"));
+    let retry_started = Arc::new(Notify::new());
+    let retry_notification = Arc::clone(&retry_started);
+    env.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::AutoRetryStart(_)) {
+            retry_notification.notify_one();
+        }
+    }));
+    let release = Arc::new(Notify::new());
+    let held_release = Arc::clone(&release);
+    let held_report = FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+        let release = Arc::clone(&held_release);
+        Box::pin(async move {
+            let signal = options
+                .and_then(|options| options.stream.request.signal)
+                .expect("request abort signal");
+            let (text, stop_reason) = tokio::select! {
+                () = release.notified() => ("final report", None),
+                _ = signal.wait() => ("", Some(pi_ai::types::StopReason::Aborted)),
+            };
+            Ok(faux_assistant_message(
+                text,
+                FauxAssistantMessageOptions {
+                    stop_reason,
+                    ..Default::default()
+                },
+            ))
+        })
+    }));
+    let overloaded = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("overloaded_error".into()),
+            ..Default::default()
+        },
+    );
+    // The steer stops the retried request, and the same run sends the next one.
+    env.faux
+        .set_responses(vec![overloaded.into(), held_report.clone(), held_report]);
+
+    let session = env.session.clone();
+    let run = tokio::spawn(async move { session.prompt("task", PromptOptions::default()).await });
+    tokio::time::timeout(WAKE_LIMIT, retry_started.notified())
+        .await
+        .expect("the failed request is retried");
+    steer(&env, &store, "status?", None);
+    wait_until("the retried run got the steer", || user_texts(&env.session).len() == 2).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let agent = store.get_agent(&"agent_1".into()).expect("agent");
+    assert!(env.session.is_streaming(), "the retried run is still alive");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Running);
+
+    release.notify_one();
+    tokio::time::timeout(WAKE_LIMIT, run)
+        .await
+        .expect("the run ends")
+        .expect("prompt task")
+        .expect("prompt");
+    let agent = store.get_agent(&"agent_1".into()).expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
+    let result = agent.result.expect("the completed child has a result");
+    assert_eq!(result.summary, Some("final report".into()));
+}

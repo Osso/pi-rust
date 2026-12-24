@@ -534,8 +534,12 @@ impl AgentSession {
         Ok(())
     }
 
-    /// `_completeRuntimeMailboxSteeringTurn`.
+    /// Settles the steered agents once their turn ended. A steer can join a run that is still alive,
+    /// for example one that retries a failed request; that run settles them at its own end.
     pub(super) fn complete_runtime_mailbox_steering_turn(&self) -> Result<(), CallbackError> {
+        if self.has_active_dispatch() {
+            return Ok(());
+        }
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(());
         };
