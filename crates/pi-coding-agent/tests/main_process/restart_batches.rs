@@ -93,6 +93,54 @@ fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
     assert_eq!(std::fs::read_to_string(&counter).expect("counter"), "S\n");
 }
 
+/// A session stopped while a secret dialog is open asks again after reopening. The calls behind
+/// the dialog run after the new answer and are not listed as started before it.
+#[test]
+fn rpc_reopen_asks_for_a_pending_secret_again() {
+    let fixture = fixture();
+    let secret = fixture.work.join("private/key");
+    let note = fixture.work.join("note.txt");
+    std::fs::write(&note, "note text").expect("write the note");
+    let (port, _requests) = spawn_scripted_provider(tool_batch_sse(&[
+        (
+            "t_secret",
+            "ask_secret",
+            json!({"path": secret, "label": "Fixture passphrase"}),
+        ),
+        ("t_read", "read", json!({"path": note})),
+    ]));
+    prepare_auto_approved_provider(&fixture, port);
+    let is_dialog = |frame: &Value| frame["type"] == "extension_ui_request" && frame["method"] == "input";
+    let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "Run the batch"}));
+    let first = rpc.wait_for_frame("first secret dialog", is_dialog);
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    let state = rpc.response("state");
+    let session_id = state["data"]["sessionId"].as_str().expect("session ID").to_owned();
+    rpc.terminate_and_read_stderr();
+
+    let mut reopened = spawn_rpc(&fixture, &["--session", &session_id]);
+    let second = reopened.wait_for_frame("second secret dialog", is_dialog);
+    assert_ne!(second["id"], first["id"]);
+    assert_eq!(second["title"], "Fixture passphrase");
+    assert_eq!(second["secret"], true);
+    reopened.send(json!({"id": "waiting", "type": "get_messages"}));
+    let waiting = reopened.response("waiting");
+    let starts = waiting["data"]["toolCallStarts"].as_object().expect("tool call starts");
+    assert_eq!(starts.keys().collect::<Vec<_>>(), ["t_secret"]);
+
+    reopened.send(json!({"type": "extension_ui_response", "id": second["id"], "value": "fixture-value"}));
+    reopened.wait_for_frame("settled turn", |frame| frame["type"] == "agent_settled");
+    assert_eq!(
+        std::fs::read_to_string(&secret).expect("saved secret"),
+        "fixture-value\n"
+    );
+    reopened.send(json!({"id": "messages", "type": "get_messages"}));
+    let response = reopened.response("messages");
+    let messages = response["data"]["messages"].as_array().expect("messages");
+    assert_eq!(tool_result(messages, "t_read")["content"][0]["text"], "note text");
+}
+
 /// QA r150: after reopening, the call and the job notice must agree on the command's exit code.
 #[test]
 fn rpc_reopen_keeps_the_exit_code_of_an_interrupted_bash_call_that_failed() {
