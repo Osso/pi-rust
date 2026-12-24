@@ -869,7 +869,7 @@ async fn managed_deployments_turned_off_without_a_worker_revoke_the_surviving_sc
 
     let (mut server, mut client) = start_deployment_daemon(&fixture).await;
     let id = session["sessionId"].as_str().unwrap();
-    wait_for_daemon_log(&fixture, id, 1).await;
+    wait_for_daemon_log(&fixture, &format!("reopening session {id}"), 1).await;
     daemon_data(set_allow_deployments(&mut client, &session, false).await);
     assert_eq!(
         read_deployment_network_calls(&fixture),
