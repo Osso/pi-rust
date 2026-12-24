@@ -589,6 +589,50 @@ async fn supervisor_default_keep_open_prevents_unload() {
     fixture.stop(&mut server).await;
 }
 
+/// 2026-12-24: the mailbox wake timer held the thread that answers every client. A wake for mail
+/// cancels the session's schedule, and that write waited for the write lock of the control database.
+#[tokio::test]
+async fn clients_are_answered_while_a_mail_wake_waits_for_the_control_database() {
+    use pi_coding_agent::core::session_control_db::{SESSION_STOP_REASON_IDLE_UNLOAD, write_session_stop_reason};
+    let fixture = RealDaemonFixture::new();
+    let _provider = MockProvider::start(&fixture).await;
+    fixture.seed_ended_session("mail-wake");
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
+    let ended = session_summary(&mut client, "mail-wake").await.unwrap();
+    let path = ended["sessionPath"].as_str().unwrap();
+    write_session_stop_reason(fixture.db(), path, "mail-wake", SESSION_STOP_REASON_IDLE_UNLOAD).unwrap();
+
+    let writer = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();
+    writer.busy_timeout(Duration::from_secs(10)).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let socket = fixture.path("runtime/pi/server.sock");
+    let mut sender = tokio::io::BufReader::new(UnixStream::connect(socket).await.unwrap());
+    let mail = json!({"id":"wake","type":"send_session_message","sessionId":"mail-wake","message":"wake up"});
+    let slowest = {
+        let sent = daemon_request(&mut sender, mail);
+        tokio::pin!(sent);
+        let mut slowest = Duration::ZERO;
+        for _ in 0..20 {
+            let asked = std::time::Instant::now();
+            daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+            slowest = slowest.max(asked.elapsed());
+            let early = tokio::time::timeout(Duration::from_millis(100), &mut sent).await;
+            assert!(early.is_err(), "the wake did not wait for the lock: {early:?}");
+        }
+        writer.execute_batch("ROLLBACK").unwrap();
+        daemon_data(sent.await);
+        slowest
+    };
+
+    wait_session_running(&mut client, "mail-wake").await;
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a client waited {slowest:?} for another writer"
+    );
+    drop((client, sender));
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn explicitly_ended_session_does_not_wake_on_message() {
     let fixture = RealDaemonFixture::new();
