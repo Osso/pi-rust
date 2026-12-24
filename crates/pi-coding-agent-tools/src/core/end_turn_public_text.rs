@@ -1,6 +1,7 @@
 //! Current-turn public assistant text checks from `core/end-turn-public-text.ts`.
 
 use pi_agent_core::AgentMessage;
+use pi_ai::types::AssistantContent;
 
 use crate::core::assistant_narration::get_assistant_content_text;
 use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
@@ -33,4 +34,25 @@ pub fn has_public_assistant_text<'a>(messages: impl IntoIterator<Item = &'a Agen
             .filter_map(get_assistant_content_text)
             .any(|text| !text.trim().is_empty())
     })
+}
+
+/// Check whether the reply after the last tool result is public only as signed narration. Anthropic
+/// returns a summary there and never the exact text, so the reply itself is lost.
+pub fn reply_is_only_narration(messages: &[AgentMessage]) -> bool {
+    let reply_start = messages
+        .iter()
+        .rposition(|message| matches!(message, AgentMessage::ToolResult(result) if result.tool_name != "end_turn"))
+        .map_or(0, |index| index + 1);
+    let reply = &messages[reply_start..];
+    has_public_assistant_text(reply) && !reply.iter().any(has_ordinary_text)
+}
+
+fn has_ordinary_text(message: &AgentMessage) -> bool {
+    let AgentMessage::Assistant(assistant) = message else {
+        return false;
+    };
+    assistant
+        .content
+        .iter()
+        .any(|content| matches!(content, AssistantContent::Text(text) if !text.text.trim().is_empty()))
 }

@@ -126,18 +126,32 @@ async fn rejects_thinking_only_end_turn_after_the_latest_user_prompt() {
     );
 }
 
-#[tokio::test]
-async fn accepts_signed_public_narration_after_the_latest_user_prompt() {
-    let mut narration = ThinkingContent::new("Visible signed answer");
+/// A message as Claude sends it when the API returns its reply only as a summary in a signed thinking block.
+fn narrated_message(summary: &str) -> AgentMessage {
+    let mut narration = ThinkingContent::new(summary);
     narration.thinking_signature = Some("Eg0KC0IJbmFycmF0aW9u".to_owned());
-    let context = context_with_messages(vec![
-        user_message("Question"),
-        assistant_message(vec![AssistantContent::Thinking(narration)]),
-    ])
-    .await;
-    let result = EndTurnTool::new()
+    assistant_message(vec![AssistantContent::Thinking(narration)])
+}
+
+fn text_message(text: &str) -> AgentMessage {
+    assistant_message(vec![AssistantContent::Text(TextContent::new(text))])
+}
+
+fn tool_result(tool_name: &str) -> AgentMessage {
+    AgentMessage::ToolResult(
+        js_json::from_value(&pi_js_compat::js_json!({
+            "role": "toolResult", "toolCallId": "call", "toolName": tool_name,
+            "content": [{ "type": "text", "text": "result" }], "isError": false, "timestamp": 0
+        }))
+        .unwrap(),
+    )
+}
+
+async fn end_turn_after(messages: Vec<AgentMessage>) -> Result<(), String> {
+    let context = context_with_messages(messages).await;
+    EndTurnTool::new()
         .execute(
-            "end-public".into(),
+            "end".into(),
             pi_js_compat::js_json!({ "reason": "Answered" }),
             None,
             None,
@@ -145,8 +159,49 @@ async fn accepts_signed_public_narration_after_the_latest_user_prompt() {
             None,
         )
         .await
-        .expect("signed narration is public assistant text");
-    assert_eq!(result.terminate, Some(true));
+        .map(|_| ())
+        .map_err(|error| error.message.to_utf8().unwrap())
+}
+
+#[tokio::test]
+async fn rejects_a_reply_that_arrived_only_as_a_narration_summary() {
+    let rejected = Err(
+        "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text, then call end_turn again."
+            .to_owned(),
+    );
+    let narrated = || narrated_message("Boards cost 50 to 200 dollars; buy the small one.");
+    assert_eq!(
+        end_turn_after(vec![user_message("Question"), narrated()]).await,
+        rejected
+    );
+    let after_search = vec![
+        user_message("Question"),
+        text_message("I will search for prices."),
+        tool_result("web_search"),
+        narrated(),
+    ];
+    assert_eq!(end_turn_after(after_search).await, rejected);
+}
+
+#[tokio::test]
+async fn accepts_narration_next_to_a_text_reply() {
+    let closing = || narrated_message("The question is answered.");
+    let answer_then_narration = vec![
+        user_message("Question"),
+        tool_result("web_search"),
+        text_message("Boards cost 50 to 200 dollars."),
+        closing(),
+    ];
+    assert_eq!(end_turn_after(answer_then_narration).await, Ok(()));
+    let retry = vec![
+        user_message("Question"),
+        closing(),
+        tool_result("end_turn"),
+        text_message("Boards cost 50 to 200 dollars."),
+        tool_result("end_turn"),
+        closing(),
+    ];
+    assert_eq!(end_turn_after(retry).await, Ok(()));
 }
 
 #[tokio::test]

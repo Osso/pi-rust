@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use crate::core::extensions::types::ContextTool;
 use pi_agent_core::{
-    AgentToolExecutionContext, AgentToolResult, AgentToolUpdateCallback, ToolError, ToolExecutionMode,
+    AgentMessage, AgentToolExecutionContext, AgentToolResult, AgentToolUpdateCallback, ToolError, ToolExecutionMode,
 };
 use pi_ai::request::BoxFuture;
 use pi_js_compat::abort::AbortSignal;
@@ -13,7 +13,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::result::terminating_text_result;
-use crate::core::end_turn_public_text::{find_messages_after_latest_user_prompt, has_public_assistant_text};
+use crate::core::end_turn_public_text::{
+    find_messages_after_latest_user_prompt, has_public_assistant_text, reply_is_only_narration,
+};
 use crate::core::extensions::types::ExtensionContext;
 
 pub const NAME: &str = "end_turn";
@@ -22,6 +24,7 @@ pub const DESCRIPTION: &str =
     "End the current model turn. Provide a concise reason explaining why the turn is finished.";
 pub const PROMPT_SNIPPET: &str = "End the current model turn with a required reason";
 pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without a visible reply to the latest user prompt. Private thinking is never shown; write the reply as assistant text, then call end_turn again.";
+pub const NARRATED_REPLY_ERROR: &str = "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text, then call end_turn again.";
 pub const PROMPT_GUIDELINES: [&str; 3] = [
     "Keep working until the user's request is fully handled. end_turn stops all work until the next message, so call it only when the request is done, you need a user decision, or a real blocker remains; a status update or one finished step is not a reason to call it.",
     "Provide one concise, non-empty reason.",
@@ -113,10 +116,8 @@ impl ContextTool<Option<ExtensionContext>> for EndTurnTool {
                 && let Some(context) = context
             {
                 let branch = context.session_manager()?.get_branch(None);
-                if let Some(messages) = find_messages_after_latest_user_prompt(&branch)
-                    && !has_public_assistant_text(messages.iter())
-                {
-                    return Err(ToolError::new(MISSING_VISIBLE_REPLY_ERROR));
+                if let Some(messages) = find_messages_after_latest_user_prompt(&branch) {
+                    check_reply_reached_user(&messages)?;
                 }
             }
             Ok(terminating_text_result(
@@ -125,6 +126,16 @@ impl ContextTool<Option<ExtensionContext>> for EndTurnTool {
             ))
         })
     }
+}
+
+fn check_reply_reached_user(messages: &[AgentMessage]) -> Result<(), ToolError> {
+    if !has_public_assistant_text(messages) {
+        return Err(ToolError::new(MISSING_VISIBLE_REPLY_ERROR));
+    }
+    if reply_is_only_narration(messages) {
+        return Err(ToolError::new(NARRATED_REPLY_ERROR));
+    }
+    Ok(())
 }
 
 /// `createEndTurnToolDefinition()`.
