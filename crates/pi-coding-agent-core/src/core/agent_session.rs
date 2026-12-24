@@ -67,6 +67,7 @@ struct BasePromptOptions {
 }
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::core::tools::bash::{BashBackgroundJobs, BashToolOptions};
+use crate::core::tools::end_turn::completes_narrated_reply;
 use crate::core::tools::read::ReadToolOptions;
 use crate::core::tools::{ToolsOptions, create_tool_definitions_for_available_executables};
 use crate::utils::frontmatter::strip_frontmatter;

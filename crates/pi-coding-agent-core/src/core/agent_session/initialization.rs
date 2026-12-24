@@ -332,7 +332,7 @@ impl AgentSession {
     fn initialize_runtime(&self) -> Result<(), AgentSessionError> {
         self.install_agent_hooks();
         self.install_agent_next_turn_refresh();
-        self.install_duplicate_turn_stop();
+        self.install_turn_stop();
         self.subscribe_agent();
         let default_active_tool_names = match &self.inner.base_tools_override {
             Some(definitions) => definitions.iter().map(|(name, _)| name.clone()).collect(),
@@ -482,7 +482,7 @@ impl AgentSession {
         }
     }
 
-    fn install_duplicate_turn_stop(&self) {
+    fn install_turn_stop(&self) {
         let previous = self.inner.agent.should_stop_after_turn_hook();
         let weak = Arc::downgrade(&self.inner);
         self.inner
@@ -505,6 +505,12 @@ impl AgentSession {
                             || inner.duplicate_turn_loop_detected.load(Ordering::SeqCst)
                     });
                     if loop_detected {
+                        return Ok(true);
+                    }
+                    let reply_completed = weak.upgrade().is_some_and(|inner| {
+                        completes_narrated_reply(&turn.context.messages) && !inner.agent.has_queued_messages()
+                    });
+                    if reply_completed {
                         return Ok(true);
                     }
                     match previous {

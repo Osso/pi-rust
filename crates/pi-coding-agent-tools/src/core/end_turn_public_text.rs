@@ -47,7 +47,7 @@ pub fn reply_is_only_narration(messages: &[AgentMessage]) -> bool {
     has_public_assistant_text(reply) && !reply.iter().any(has_ordinary_text)
 }
 
-fn has_ordinary_text(message: &AgentMessage) -> bool {
+pub fn has_ordinary_text(message: &AgentMessage) -> bool {
     let AgentMessage::Assistant(assistant) = message else {
         return false;
     };

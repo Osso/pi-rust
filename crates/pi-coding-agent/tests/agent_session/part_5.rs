@@ -671,3 +671,33 @@ async fn duplicate_turn_fingerprint_includes_signed_public_narration() {
     assert_eq!(fixture.faux.get_pending_response_count(), 0);
     fixture.session.dispose();
 }
+
+#[tokio::test]
+async fn text_reply_after_a_refused_narrated_reply_ends_the_turn() {
+    let fixture = fixture().await;
+    let narrated_end = |id: &str| {
+        faux_assistant_message(
+            vec![
+                signed_narration_block("The board costs 50 dollars."),
+                end_turn_tool_call(id),
+            ],
+            Default::default(),
+        )
+        .into()
+    };
+    fixture.faux.set_responses(vec![
+        narrated_end("first-end"),
+        narrated_end("second-end"),
+        faux_assistant_message("Buy the small board. It costs 50 dollars.", Default::default()).into(),
+        faux_assistant_message("unneeded request", Default::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("Which board?", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(fixture.faux.get_pending_response_count(), 1);
+    fixture.session.dispose();
+}
