@@ -1,5 +1,6 @@
 //! A local spawn or attached task becomes recoverable before its prompt reaches the transcript.
 use super::*;
+use crate::core::session_history::read_session_custom_history_reverse;
 
 const ASSIGNMENT: &str = "child_assignment";
 
@@ -31,7 +32,7 @@ pub(super) fn pending(
             if saved.is_none() {
                 return read_assignment(data, manager, agent).map(Some);
             }
-            if data.get("sessionId").and_then(JsValue::as_string) == Some(manager.get_session_id()) {
+            if is_own_assignment(&data, manager) {
                 return Ok(None);
             }
             break;
@@ -42,6 +43,9 @@ pub(super) fn pending(
     }
     // An agent attached before assignments were saved for attached tasks.
     if agent.origin == Some(AgentOrigin::Attached) {
+        return Ok(None);
+    }
+    if saved.is_some() && has_compacted_assignment(manager)? {
         return Ok(None);
     }
     // A legacy fork can contain only the parent's conversation, even after parent compaction.
@@ -56,6 +60,27 @@ pub(super) fn pending(
         "Cannot resume child {}: missing assignment and saved user message",
         agent.id
     ))
+}
+
+fn is_own_assignment(data: &JsValue, manager: &SessionManager) -> bool {
+    data.get("sessionId").and_then(JsValue::as_string) == Some(manager.get_session_id())
+}
+
+/// Whether the child's own marker is in its compacted history. The child transcript answers this
+/// without a scan of the parent transcript, which can be much larger.
+fn has_compacted_assignment(manager: &SessionManager) -> Result<bool, JsString> {
+    let history = read_session_custom_history_reverse(
+        manager.get_branch(None),
+        manager.get_session_file().cloned(),
+        ASSIGNMENT,
+    );
+    for entry in history {
+        let entry = entry.map_err(|error| error.message().clone())?;
+        if assignment_data(&entry).is_some_and(|data| is_own_assignment(&data, manager)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn assignment_data(entry: &SessionEntry) -> Option<JsValue> {

@@ -310,3 +310,45 @@ async fn recovery_refuses_a_legacy_child_without_a_task() {
     let failure = reopen(&env, agent).await.unwrap_err();
     assert!(failure.to_utf8_lossy().contains("missing assignment"), "{failure:?}");
 }
+
+/// Maintenance, 2026-12-24: the restore of a parent session with a transcript of 1 GB took 29 s. Each
+/// resumed child whose assignment was compacted searched the whole parent transcript.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_compacted_child_resumes_without_a_scan_of_the_parent_transcript() {
+    let env = test_env().await;
+    let child = prepare_child(&env, "compacted", "Long task.", SpawnContext::Fresh).await;
+    reopen(&env, child.clone()).await.unwrap();
+    let child_path = child.transcript.as_ref().unwrap().path.clone().unwrap();
+    compact(&mut SessionManager::open(&child_path, None, None).unwrap());
+    {
+        let mut parent = lock_session_manager(&env.session_manager);
+        parent
+            .append_message(user_message("x".repeat(16 * 1024 * 1024).into()))
+            .unwrap();
+        compact(&mut parent);
+        let path = parent.get_session_file().cloned().unwrap();
+        *parent = SessionManager::open(&path, None, None).unwrap();
+    }
+
+    let before = bytes_read_by_this_thread();
+    let texts = reopen(&env, child).await.unwrap();
+    let read = bytes_read_by_this_thread() - before;
+    assert_eq!(texts[texts.len() - 2..], [CONTINUE, "done"].map(JsString::from));
+    assert!(!texts.contains(&"Long task.".into()), "{texts:?}");
+    assert!(read < 8 * 1024 * 1024, "the resume of the child read {read} bytes");
+}
+
+fn compact(manager: &mut SessionManager) {
+    let kept = manager.append_message(user_message("kept".into())).unwrap();
+    manager
+        .append_compaction(&"summary".into(), &kept, 120.0, Default::default())
+        .unwrap();
+}
+
+#[cfg(target_os = "linux")]
+fn bytes_read_by_this_thread() -> u64 {
+    let io = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+    let read = io.lines().find_map(|line| line.strip_prefix("rchar: "));
+    read.unwrap().parse().unwrap()
+}
