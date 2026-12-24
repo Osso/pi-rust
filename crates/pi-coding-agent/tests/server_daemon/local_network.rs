@@ -224,11 +224,13 @@ async fn wait_for_network_call(fixture: &RealDaemonFixture, mode: &str) {
 // its pid and writes the cgroup seam file the daemon reads instead of
 // /proc/<pid>/cgroup in tests; the sudo process itself has no project scope.
 const FAKE_SUDO: &str = r##"#!/usr/bin/python3
-import json, os, pathlib, sys
+import json, os, pathlib, sys, time
 root = pathlib.Path(__file__).resolve().parent
 with (root / 'network-calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 if sys.argv[2] == '/usr/local/libexec/pi-project-network':
+    while len(sys.argv) > 4 and (root / 'pause-network').exists():
+        time.sleep(0.02)
     if (root / 'fail-network').exists():
         print('pi-project-network: refused test unit', file=sys.stderr)
         sys.exit(65)
@@ -514,7 +516,7 @@ async fn detached_runner_scopes_are_applied_with_the_worker_scope() {
 }
 
 #[tokio::test]
-async fn daemon_startup_reconcile_applies_on_for_a_restored_managed_session() {
+async fn daemon_startup_applies_on_once_for_a_restored_managed_session() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start_network_daemon(&fixture).await;
     let session = daemon_data(
@@ -531,7 +533,9 @@ async fn daemon_startup_reconcile_applies_on_for_a_restored_managed_session() {
     drop(client);
     fixture.stop(&mut server).await;
     std::fs::remove_file(fixture.path("network-calls")).ok();
-    let (mut server, _client) = start_network_daemon(&fixture).await;
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
     wait_for_network_call(&fixture, "on").await;
+    daemon_data(daemon_request(&mut client, set_local_network(&session_id, false)).await);
+    assert_network_calls(&network_calls(&fixture), &["on", "off"]);
     fixture.stop(&mut server).await;
 }

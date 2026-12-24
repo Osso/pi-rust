@@ -162,3 +162,37 @@ async fn failed_scope_start_never_launches_an_unrestricted_worker() {
     assert_eq!(list_sessions(&mut client).await["sessions"], json!([]));
     fixture.stop(&mut server).await;
 }
+
+/// Maintenance, 2026-12-24: the network helper calls of restored sessions kept their restore places, so the
+/// last session of a restart started 5 s late.
+#[tokio::test]
+async fn a_queued_restore_does_not_wait_for_the_network_helper_of_earlier_sessions() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
+    // More sessions than restore in parallel, so the last one waits in the queue.
+    let ids: Vec<String> = (0..6).map(|index| format!("restored-{index}")).collect();
+    for id in &ids {
+        fixture.seed_ended_session(id);
+        daemon_data(daemon_request(&mut client, set_local_network(id, true)).await);
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+    let owned: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"sessionId":id,"cwd":fixture.path("work")}))
+        .collect();
+    std::fs::write(fixture.path("agent/server-sessions.json"), json!(owned).to_string()).unwrap();
+    let pause = fixture.path("pause-network");
+    std::fs::write(&pause, "").unwrap();
+
+    let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
+    let last = ids.last().unwrap();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":last,"mode":"observe"});
+    let attached = tokio::time::timeout(Duration::from_secs(20), daemon_request(&mut client, attach))
+        .await
+        .expect("the queued session waited for the network helper");
+    assert_eq!(daemon_data(attached)["session"]["sessionId"], *last);
+
+    std::fs::remove_file(pause).unwrap();
+    fixture.stop(&mut server).await;
+}

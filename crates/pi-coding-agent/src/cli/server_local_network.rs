@@ -253,40 +253,6 @@ fn main_session_id(state: &ServerState, main_path: &JsString) -> Option<JsString
     None
 }
 
-/// Startup reconcile: `on` for every managed session whose flag is on.
-pub(crate) async fn reconcile_local_network(state: &ServerState) {
-    let Ok(db) = crate::cli::server_worker::control_db_path() else {
-        return;
-    };
-    let Ok(rows) = list_session_capability(db.clone(), SessionCapability::LocalNetwork) else {
-        return;
-    };
-    let mut done = BTreeSet::new();
-    for row in rows {
-        if !done.insert(row.session_path.clone()) {
-            continue;
-        }
-        // Only managed project sessions: a live project worker owns the path.
-        let managed = {
-            let workers = state.workers.lock().expect("server worker map lock");
-            workers.values().any(|worker| {
-                let worker = worker.lock().expect("worker state lock");
-                worker.project_worker && worker.session_path.as_ref() == Some(&row.session_path)
-            })
-        };
-        if !managed {
-            continue;
-        }
-        if let Err(error) = apply_local_network(state, &db, &row.session_path, true).await {
-            eprintln!(
-                "pi server: warning: local network reconcile failed for {}: {}",
-                encode_node_utf8(&row.session_path),
-                encode_node_utf8(&error)
-            );
-        }
-    }
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

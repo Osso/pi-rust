@@ -198,9 +198,10 @@ fn write_owned_sessions(path: &JsString, sessions: Vec<JsObject>) -> Result<(), 
 
 /// Owned sessions the daemon will reopen at startup but has not reopened yet. An attach to
 /// one of them waits for its restore instead of reporting the session as not running.
+/// A session that is being reopened keeps one of the parallel restore places until it finishes.
 #[derive(Default)]
 pub struct RestoringSessions {
-    pending: Mutex<std::collections::HashSet<JsString>>,
+    pending: Mutex<std::collections::HashMap<JsString, Option<tokio::sync::OwnedSemaphorePermit>>>,
     finished: tokio::sync::Notify,
 }
 
@@ -215,8 +216,14 @@ impl RestoringSessions {
         pending.extend(
             records
                 .iter()
-                .filter_map(|record| record.get("sessionId")?.as_string().cloned()),
+                .filter_map(|record| Some((record.get("sessionId")?.as_string()?.clone(), None))),
         );
+    }
+
+    /// Marks `session_id` as being reopened in a restore `place`; `finish` gives the place back.
+    pub fn begin(&self, session_id: &JsString, place: tokio::sync::OwnedSemaphorePermit) {
+        let mut pending = self.pending.lock().expect("restoring sessions lock");
+        pending.insert(session_id.clone(), Some(place));
     }
 
     pub fn finish(&self, session_id: &JsString) {
@@ -239,7 +246,7 @@ impl RestoringSessions {
                 .pending
                 .lock()
                 .expect("restoring sessions lock")
-                .contains(session_id)
+                .contains_key(session_id)
             {
                 return waited;
             }

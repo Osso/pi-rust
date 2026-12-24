@@ -173,6 +173,8 @@ pub(super) async fn install_started_worker(
         workers.shift_remove(reservation);
         workers.insert(session_id.clone(), Arc::clone(&worker));
     }
+    // The session can serve clients now. The host helpers below can take seconds.
+    state.restoring.finish(session_id);
     spawn_worker_ownership_cleanup(state, session_id.clone(), worker.clone());
     #[cfg(target_os = "linux")]
     {

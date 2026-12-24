@@ -267,29 +267,31 @@ pub(super) async fn restore_recorded_sessions(
     let path = owned_sessions_path()?;
     let records = read_owned_sessions(&path)?;
     let path = &path;
+    let places = Arc::new(tokio::sync::Semaphore::new(OWNED_SESSION_RESTORE_CONCURRENCY));
+    let places = &places;
     let restores = records.into_iter().map(|record| async move {
-        let result = restore_owned_record(state, path, &record, shutdown).await;
-        if let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) {
-            state.restoring.finish(session_id);
-        }
+        let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
+            return Ok(());
+        };
+        let place = Arc::clone(places).acquire_owned().await;
+        state
+            .restoring
+            .begin(session_id, place.expect("restore places stay open"));
+        let result = restore_owned_record(state, path, session_id, &record, shutdown).await;
+        state.restoring.finish(session_id);
         result
     });
     // Drain even after a manifest write error so in-flight workers finish their registration.
-    stream::iter(restores)
-        .buffer_unordered(OWNED_SESSION_RESTORE_CONCURRENCY)
-        .fold(Ok(()), |first_error, result| async move { first_error.and(result) })
-        .await
+    futures_util::future::join_all(restores).await.into_iter().collect()
 }
 
 pub(super) async fn restore_owned_record(
     state: &ServerState,
     path: &JsString,
+    session_id: &JsString,
     record: &JsObject,
     shutdown: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), JsString> {
-    let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
-        return Ok(());
-    };
     let Some(cwd) = record.get("cwd").and_then(JsValue::as_string) else {
         return Ok(());
     };
