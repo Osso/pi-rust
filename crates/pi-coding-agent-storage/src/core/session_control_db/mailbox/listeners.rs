@@ -2,6 +2,7 @@
 
 use super::super::runtime_identity::foreign_listener_namespace;
 use super::*;
+use crate::core::session_control_db::connection::skip_while_locked;
 use crate::core::session_health::{binding_heartbeat_is_fresh, now_millis};
 
 struct RuntimeMailboxRegistration {
@@ -342,6 +343,7 @@ pub fn retire_runtime_mailbox_listener(
     })
 }
 
+/// Retires a listener that a listing found dead. The next listing repeats it when another connection writes.
 pub(crate) fn retire_listed_main_listener(
     path: &JsString,
     listener: &RuntimeMailboxListener,
@@ -351,16 +353,18 @@ pub(crate) fn retire_listed_main_listener(
         agent_id: None,
     };
     with_control_db(path, |db| {
-        with_immediate_transaction(db, |db| {
-            let Some(current) = read_runtime_mailbox_listener_row(db, &recipient)? else {
-                return Ok(());
-            };
-            let namespace = foreign_listener_namespace(current.runtime_instance_id.as_deref());
-            if namespace == listener.foreign_namespace && current.updated_at == listener.updated_at {
-                let now = crate::utils::iso_time::now_iso_string();
-                retire_runtime_mailbox_listener_row(db, &recipient, listener.pid, &now)?;
-            }
-            Ok(())
+        skip_while_locked(db, |db| {
+            with_immediate_transaction(db, |db| {
+                let Some(current) = read_runtime_mailbox_listener_row(db, &recipient)? else {
+                    return Ok(());
+                };
+                let namespace = foreign_listener_namespace(current.runtime_instance_id.as_deref());
+                if namespace == listener.foreign_namespace && current.updated_at == listener.updated_at {
+                    let now = crate::utils::iso_time::now_iso_string();
+                    retire_runtime_mailbox_listener_row(db, &recipient, listener.pid, &now)?;
+                }
+                Ok(())
+            })
         })
     })
 }

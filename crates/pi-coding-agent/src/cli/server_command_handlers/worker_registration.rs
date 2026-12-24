@@ -3,6 +3,9 @@
 use std::time::Instant;
 
 use super::*;
+use crate::core::session_control_db::{
+    ControlDbError, clear_idle_unload_on_start, register_server_session, write_when_unlocked,
+};
 
 /// The tree root and remote caller a started session is registered with.
 #[derive(Clone, Copy, Default)]
@@ -47,29 +50,17 @@ pub(super) async fn register_ready_worker(
         (worker.session_path.clone(), worker.tool_session, worker.project_worker)
     };
     if let Some(path) = path.as_ref() {
-        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::core::session_control_db::clear_idle_unload_on_start(&db, path, &session_id)
-            .map_err(|error| error.message().clone())?;
-    }
-    if project {
         // Project sessions are server-managed too, so their detached runners are visible
         // to attestation and local network enforcement like ordinary workers.
-        if let Some(path) = path.as_ref() {
-            let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-            crate::core::session_control_db::register_server_session(&db, path, None, false, None)
-                .map_err(|error| error.message().clone())?;
-        }
-    } else if let Some(path) = path {
-        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::core::session_control_db::register_server_session(
-            &db,
-            &path,
-            identity.root_ref,
-            tool_session,
-            identity.tool_caller,
-        )
-        .map_err(|error| error.message().clone())?;
-    } else if identity.root_ref.is_some() || identity.tool_caller.is_some() {
+        let (identity, tool_session) = if project {
+            (ServerSessionIdentity::default(), false)
+        } else {
+            (identity, tool_session)
+        };
+        record_started_session(path, &session_id, identity, tool_session)
+            .await
+            .map_err(|error| error.message().clone())?;
+    } else if !project && (identity.root_ref.is_some() || identity.tool_caller.is_some()) {
         return Err("Started session has no path".into());
     }
     let recorded = Instant::now();
@@ -82,6 +73,20 @@ pub(super) async fn register_ready_worker(
         recorded.elapsed().as_millis()
     );
     Ok(session_id)
+}
+
+async fn record_started_session(
+    path: &JsString,
+    session_id: &JsString,
+    identity: ServerSessionIdentity<'_>,
+    tool_session: bool,
+) -> Result<(), ControlDbError> {
+    let db = crate::cli::server_worker::control_db_path()?;
+    write_when_unlocked(&db, || {
+        clear_idle_unload_on_start(&db, path, session_id)?;
+        register_server_session(&db, path, identity.root_ref, tool_session, identity.tool_caller)
+    })
+    .await
 }
 
 pub(super) fn validate_project_file(cwd: &JsString, path: Option<&JsString>) -> Result<(), JsString> {

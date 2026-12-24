@@ -72,6 +72,7 @@ mod runtime_identity;
 
 pub use connection::{
     RetainedControlDbGuard, retain_control_db_connection, with_control_db, with_immediate_transaction,
+    write_when_unlocked,
 };
 pub use runtime_identity::{
     get_runtime_process_instance_id, read_runtime_identity_liveness, serialize_process_identity,

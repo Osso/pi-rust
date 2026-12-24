@@ -1,6 +1,11 @@
 //! Control DB connections: immediate transactions, the shared retained connection per path and its retention timer and guard.
 
+use std::time::{Duration, Instant};
+
 use super::*;
+
+const LOCK_WAIT: Duration = Duration::from_millis(DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS);
+const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
 pub fn with_immediate_transaction<T>(
     db: &Connection,
@@ -15,6 +20,46 @@ pub fn with_immediate_transaction<T>(
         Err(error) => {
             let _ = db.execute_batch("ROLLBACK");
             Err(error)
+        }
+    }
+}
+
+/// Runs `operation` without a wait for the write lock: while another connection holds the lock,
+/// a write fails at once with a contention error.
+fn without_lock_wait<T>(
+    db: &Connection,
+    operation: impl FnOnce(&Connection) -> Result<T, ControlDbError>,
+) -> Result<T, ControlDbError> {
+    db.busy_timeout(Duration::ZERO)?;
+    let result = operation(db);
+    db.busy_timeout(LOCK_WAIT)?;
+    result
+}
+
+/// Runs a write that a later run repeats. Skips it while another connection holds the write lock.
+pub(super) fn skip_while_locked(
+    db: &Connection,
+    write: impl FnOnce(&Connection) -> Result<(), ControlDbError>,
+) -> Result<(), ControlDbError> {
+    match without_lock_wait(db, write) {
+        Err(error) if error.is_contention() => Ok(()),
+        result => result,
+    }
+}
+
+/// Runs a write on an async thread. While another connection holds the write lock, other tasks
+/// of the thread continue. `write` must use the retained connection of `control_db_path`.
+pub async fn write_when_unlocked<T>(
+    control_db_path: &JsString,
+    mut write: impl FnMut() -> Result<T, ControlDbError>,
+) -> Result<T, ControlDbError> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        match with_control_db(control_db_path, |db| without_lock_wait(db, |_| write())) {
+            Err(error) if error.is_contention() && Instant::now() < deadline => {
+                tokio::time::sleep(LOCK_RETRY_INTERVAL).await;
+            }
+            result => return result,
         }
     }
 }
@@ -154,7 +199,7 @@ fn start_retention_timer(retained: &Arc<RetainedControlDb>, control_db_path: &Js
                 let guard = retained.connection.lock();
                 let connection = guard.borrow();
                 let Some(db) = connection.as_ref() else { break };
-                if let Err(error) = retention::cleanup_expired_messages(db) {
+                if let Err(error) = skip_while_locked(db, retention::cleanup_expired_messages) {
                     eprintln!(
                         "Message retention cleanup failed for {}: {error}",
                         encode_node_utf8(&path)
@@ -221,5 +266,35 @@ impl RetainedControlDbGuard {
 impl Drop for RetainedControlDbGuard {
     fn drop(&mut self) {
         self.release_inner();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_write_waits_for_the_lock_without_holding_the_thread() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
+        let _retained = retain_control_db_connection(path.clone()).unwrap();
+        let other = create_sqlite_database(&encode_node_utf8(&path)).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let write = write_when_unlocked(&path, || {
+            with_control_db(&path, |db| Ok(db.execute_batch("CREATE TABLE written (id INTEGER)")?))
+        });
+        let other_task = async {
+            let started = Instant::now();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let waited = started.elapsed();
+            other.execute_batch("ROLLBACK").unwrap();
+            waited
+        };
+        let (written, waited) = tokio::join!(write, other_task);
+
+        written.unwrap();
+        assert!(waited < Duration::from_secs(1), "the thread was held for {waited:?}");
+        with_control_db(&path, |db| Ok(db.execute_batch("SELECT id FROM written")?)).unwrap();
     }
 }

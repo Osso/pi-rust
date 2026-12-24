@@ -6,6 +6,7 @@ use super::mailbox::{
 };
 use super::{ControlDbError, with_control_db, with_immediate_transaction};
 use super::{RuntimeMailboxAddress, foreign_listener_namespace, read_runtime_mailbox_listener_row};
+use crate::core::session_control_db::connection::skip_while_locked;
 use crate::core::session_health::SessionHealthRecord;
 use crate::core::session_health::probe_listener_pid;
 use pi_js_compat::js_json::JsString;
@@ -100,13 +101,16 @@ pub fn list_session_health(control_db_path: impl Into<JsString>) -> Result<Vec<S
 }
 
 /// Writes the health of a session only while it has a metadata row. `list_sessions` uses it, so a
-/// session removed after the listing read it gets no new health row (QA r137 F6).
+/// session removed after the listing read it gets no new health row (QA r137 F6). While another
+/// connection writes, the row stays as it is; the next listing derives and writes it again.
 pub fn write_listed_session_health(
     control_db_path: impl Into<JsString>,
     health: &SessionHealthRecord,
 ) -> Result<(), ControlDbError> {
     let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| write_listed_session_health_row(db, health))
+    with_control_db(&control_db_path, |db| {
+        skip_while_locked(db, |db| write_listed_session_health_row(db, health))
+    })
 }
 
 /// Health rows of sessions that have no metadata row.
