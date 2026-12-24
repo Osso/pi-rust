@@ -60,12 +60,12 @@ pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), Callbac
     Ok(())
 }
 
-/// True when the transcript accepted the inbox reply, or the Supervisor reply that reached the
-/// transcript after the asking process ended.
+/// True when the transcript accepted the inbox reply, or the Supervisor answer that reached the
+/// transcript after the asking process ended. An escalation leaves the question open.
 fn has_reply(accepted: &std::collections::HashSet<JsString>, session_id: &JsString, request: &JsString) -> bool {
-    let supervisor_reply = js_format!("supervisor_response:{}:main:{}:", session_id, request);
+    let supervisor_answer = js_format!("supervisor_response:{}:main:{}:answer", session_id, request);
     accepted.contains(&(JsString::from(QUEUED_ANSWER_MESSAGE_ID_PREFIX) + request))
-        || accepted.iter().any(|id| id.starts_with(&supervisor_reply))
+        || accepted.iter().any(|id| id.starts_with(&supervisor_answer))
 }
 
 /// Reads the parameters back from a queued `ask_questions` tool result.

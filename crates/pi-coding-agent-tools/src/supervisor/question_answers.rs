@@ -10,7 +10,9 @@ use pi_coding_agent_storage::core::supervisor_mail::supervisor_route_key;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
-use crate::supervisor::{mail::send_supervisor_reply, request_wake::notify_supervisor_request};
+use crate::supervisor::{
+    request_evaluation::reply_to_finished_supervisor_request, request_wake::notify_supervisor_request,
+};
 
 /// Answers one escalated question for the user and notifies the asking runtime.
 pub fn answer_question_as_user(
@@ -23,19 +25,7 @@ pub fn answer_question_as_user(
     let Some(request) = answer_escalated_question(control_db_path, request_id, answers, images)? else {
         return Ok(None);
     };
-    let (Some(response), Some(reply_to)) = (request.response.as_ref(), request.reply_to.as_ref()) else {
-        return Ok(None);
-    };
-    let route: SupervisorReplyRoute =
-        js_json::from_value(reply_to).map_err(|error| ControlDbError::new(error.to_string()))?;
-    let mut reply = JsObject::new();
-    reply.insert(
-        "requestKind".into(),
-        js_json::to_value(&request.kind).map_err(|error| ControlDbError::new(error.to_string()))?,
-    );
-    reply.insert("response".into(), response.clone());
-    reply.insert("answeredBy".into(), JsValue::String("user".into()));
-    send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply)?;
+    reply_to_finished_supervisor_request(control_db_path, request.id, supervisor_session_id)?;
     notify_supervisor_request(control_db_path);
     Ok(Some(request))
 }

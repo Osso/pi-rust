@@ -401,6 +401,21 @@ pub(super) fn configure_supervisor_fixture(fixture: &RealDaemonFixture, host: &s
     std::fs::write(path, settings.to_string()).unwrap();
 }
 
+/// Escalates the next question to the user as the fixture's Supervisor does.
+pub(super) fn escalate_next_question(
+    fixture: &RealDaemonFixture,
+) -> pi_coding_agent::core::session_control_db::SupervisorRequest {
+    use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
+    use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+    let db = fixture.db();
+    let claim = "test-claim".into();
+    let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+    let escalation = serde_json::json!({"kind":"escalate","reason":"Ask the user"}).into();
+    complete_supervisor_request(&db, request.id, &claim, &escalation).unwrap();
+    reply_to_finished_supervisor_request(&db, request.id, &"fixture-supervisor".into()).unwrap();
+    request
+}
+
 pub(super) async fn assert_escalated_dialog_is_the_only_listed_question(
     fixture: &RealDaemonFixture,
     inbox: &mut tokio::io::BufReader<UnixStream>,
@@ -409,32 +424,9 @@ pub(super) async fn assert_escalated_dialog_is_the_only_listed_question(
     direct_id: &serde_json::Value,
     dialog_id: &serde_json::Value,
 ) {
-    use pi_coding_agent::core::session_control_db::{
-        SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
-    };
-    use pi_coding_agent::supervisor::mail::send_supervisor_reply;
     use serde_json::json;
-    let db = fixture.db();
-    let claim = "test-claim".into();
-    let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+    let request = escalate_next_question(fixture);
     assert!(request.payload.get("inbox").is_none());
-    complete_supervisor_request(
-        &db,
-        request.id,
-        &claim,
-        &json!({"kind":"escalate","reason":"Ask the user"}).into(),
-    )
-    .unwrap();
-    let reply_to = request.reply_to.as_ref().expect("question stores its reply route");
-    let route: SupervisorReplyRoute = pi_js_compat::js_json::from_value(reply_to).expect("decode question reply route");
-    let reply = pi_js_compat::js_json::parse_lossless(
-        json!({"requestKind":"question","response":{"kind":"escalate","reason":"Ask the user"}}).to_string(),
-    )
-    .expect("serialize Supervisor reply")
-    .as_object()
-    .expect("Supervisor reply is an object")
-    .clone();
-    send_supervisor_reply(&db, &"fixture-supervisor".into(), &route, &reply).unwrap();
 
     let update = tokio::time::timeout(
         Duration::from_secs(10),

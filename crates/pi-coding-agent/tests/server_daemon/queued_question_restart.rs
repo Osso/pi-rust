@@ -116,6 +116,95 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     fixture.stop(&mut server).await;
 }
 
+/// Polls `list_questions` until the only listed question is the session's own escalated dialog for `toolCallId`.
+async fn wait_for_only_escalated_dialog(client: &mut tokio::io::BufReader<UnixStream>, tool_call_id: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let list = daemon_data(daemon_request(client, json!({"id":"list","type":"list_questions"})).await);
+            if let [question] = list["questions"].as_array().unwrap().as_slice()
+                && question["toolCallId"] == tool_call_id
+                && question["review"] == "escalated"
+                && question["questionId"] != "a1"
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the escalated question is the only listed question")
+}
+
+fn stored_question_statuses(fixture: &RealDaemonFixture) -> Vec<String> {
+    let db = rusqlite::Connection::open(fixture.db().to_utf8().unwrap()).unwrap();
+    let mut statement = db
+        .prepare("SELECT status FROM supervisor_requests WHERE kind = 'question' ORDER BY id")
+        .unwrap();
+    let rows = statement.query_map([], |row| row.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+#[tokio::test]
+async fn an_escalated_question_keeps_one_stored_entry_across_restarts() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    super::questions::configure_supervisor_fixture(&fixture, "local");
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let prompt = json!({"type":"prompt","message":"Queue a question."});
+    worker_rpc(&mut client, &session, prompt).await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"blocking":false,"questions":[{"question":QUESTION}]});
+    reply_with_tool(request, "escalated-question", "ask_questions", arguments, None).await;
+    let (request, _) = provider.request().await;
+    let end = json!({"reason":"queued"});
+    reply_with_tool(request, "queued", "end_turn", end, Some("Queued.")).await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while stored_question_statuses(&fixture) != ["pending"] {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the question reaches the Supervisor's store");
+    super::questions::escalate_next_question(&fixture);
+    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+
+    let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
+    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+    drop(client);
+    let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &restored).await;
+    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+    assert_eq!(stored_question_statuses(&fixture), ["escalated"]);
+
+    // The user answers the stored entry while the session is down.
+    drop(client);
+    fixture.stop(&mut server).await;
+    let answers = pi_js_compat::js_json::JsObject::from([(QUESTION.into(), json!("Yes").into())]);
+    let supervisor = "fixture-supervisor".into();
+    let answered =
+        pi_coding_agent::core::question_answers::answer_question_as_user(&fixture.db(), &supervisor, 1, &answers, &[]);
+    assert!(answered.unwrap().is_some());
+    let (mut server, mut client) = fixture.start().await;
+    attach_restored_session(&mut client, &restored).await;
+    let (request, context) = provider.request().await;
+    let answers = context.to_string().matches("Yes").count();
+    assert_eq!(answers, 1, "{context}");
+    let end = json!({"reason":"answered"});
+    reply_with_tool(request, "answered", "end_turn", end, Some("Answered.")).await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"], json!([]));
+    assert_eq!(stored_question_statuses(&fixture), ["completed"]);
+    let late = json!({"id":"late","type":"answer_question","questionId":"a1","answers":{QUESTION:"No"}});
+    assert_eq!(
+        daemon_request(&mut client, late).await["error"]["code"],
+        "already_resolved"
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// Replies to the next model request with one `manage_questions` call and returns the tool result text.
 async fn manage_questions(provider: &MockProvider, call_id: &str, arguments: serde_json::Value) -> String {
     let (request, _) = provider.request().await;

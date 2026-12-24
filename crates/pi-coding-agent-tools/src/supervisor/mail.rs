@@ -16,9 +16,11 @@ use crate::core::session_control_db::mark_runtime_mailbox_signal_keepalive_insta
 use crate::core::session_control_db::{
     ControlDbError, PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, SupervisorReplyRoute,
     SupervisorRequestKind, cancel_supervisor_request_by_route, deliver_runtime_mailbox_message,
-    post_supervisor_request, read_runtime_mailbox_message_for_delivery, take_runtime_mailbox_messages_for_delivery,
+    post_supervisor_request, read_question_by_route, read_runtime_mailbox_message_for_delivery,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::supervisor_mail as store;
+use crate::supervisor::request_evaluation::send_stored_response;
 use crate::supervisor::request_wake::notify_supervisor_request;
 
 pub const STORE_PATH: &str = "supervisor-mail";
@@ -72,6 +74,8 @@ struct ReplyWaiterRegistry {
 
 static REPLY_WAITERS: OnceLock<Mutex<ReplyWaiterRegistry>> = OnceLock::new();
 static LOCALLY_ANSWERED_QUESTIONS: OnceLock<Mutex<HashSet<JsString>>> = OnceLock::new();
+/// Questions whose Supervisor answer reached its waiting caller; the Supervisor can send it again.
+static DELIVERED_ANSWERS: OnceLock<Mutex<HashSet<JsString>>> = OnceLock::new();
 static NEXT_WAITER_ID: AtomicU64 = AtomicU64::new(1);
 
 fn reply_waiters() -> &'static Mutex<ReplyWaiterRegistry> {
@@ -80,6 +84,10 @@ fn reply_waiters() -> &'static Mutex<ReplyWaiterRegistry> {
 
 fn locally_answered_questions() -> &'static Mutex<HashSet<JsString>> {
     LOCALLY_ANSWERED_QUESTIONS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn delivered_answers() -> &'static Mutex<HashSet<JsString>> {
+    DELIVERED_ANSWERS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -164,8 +172,10 @@ pub fn submit_supervisor_request(
         return Ok(());
     }
     let reply_to = js_json::to_value(&request.reply_to).map_err(|error| ControlDbError::new(error.to_string()))?;
-    post_supervisor_request(
+    post_routed_request(
         control_db_path,
+        &supervisor.session_id,
+        &request.reply_to,
         &PostSupervisorRequestInput {
             sender_session_id: request.reply_to.session_id.clone(),
             project_id: request.project_id.clone(),
@@ -174,7 +184,23 @@ pub fn submit_supervisor_request(
             reply_to: Some(reply_to),
             deadline_at: request.deadline_at.clone(),
         },
-    )?;
+    )
+}
+
+/// Stores a request for the local Supervisor. A question that its session asks again keeps its stored
+/// entry; a review or an answer that the entry already has is sent again.
+fn post_routed_request(
+    control_db_path: &JsString,
+    supervisor_session_id: &JsString,
+    route: &SupervisorReplyRoute,
+    input: &PostSupervisorRequestInput,
+) -> Result<(), ControlDbError> {
+    if input.kind == SupervisorRequestKind::Question
+        && let Some(existing) = read_question_by_route(control_db_path, route)?
+    {
+        return send_stored_response(control_db_path, existing, supervisor_session_id);
+    }
+    post_supervisor_request(control_db_path, input)?;
     notify_supervisor_request(control_db_path);
     Ok(())
 }
@@ -281,15 +307,14 @@ fn ingest_supervisor_request_message(
         return Ok(true);
     }
     let input = PostSupervisorRequestInput {
-        sender_session_id: route.session_id,
+        sender_session_id: route.session_id.clone(),
         project_id,
         kind: js_json::from_value(kind).map_err(|_| malformed_mail(message_id))?,
         payload: payload.clone(),
         reply_to: Some(JsValue::Object(reply_to)),
         deadline_at,
     };
-    post_supervisor_request(control_db_path, &input)?;
-    notify_supervisor_request(control_db_path);
+    post_routed_request(control_db_path, &message.recipient.session_id, &route, &input)?;
     Ok(true)
 }
 
@@ -385,6 +410,9 @@ pub fn deliver_supervisor_mail(message: &RuntimeMailboxMessage) -> Result<bool, 
         .map(|waiter| (waiter.route.clone(), waiter.sender.clone()));
     if let Some((route, sender)) = waiter {
         let reply = read_reply(message, &route)?;
+        if response_kind(&reply).is_some_and(|kind| kind == "answer") {
+            lock(delivered_answers()).insert(key);
+        }
         let _ = sender.send(reply);
         return Ok(true);
     }
@@ -396,13 +424,15 @@ pub fn deliver_supervisor_mail(message: &RuntimeMailboxMessage) -> Result<bool, 
     if request_kind.is_none_or(|kind| kind != "question") {
         return Ok(true);
     }
-    let is_escalation = reply
-        .get("response")
-        .and_then(JsValue::as_object)
-        .and_then(|response| response.get("kind"))
-        .and_then(JsValue::as_string)
-        .is_some_and(|kind| kind == "escalate");
-    Ok(is_escalation && lock(locally_answered_questions()).contains(&key))
+    let is_escalation = response_kind(&reply).is_some_and(|kind| kind == "escalate");
+    Ok(
+        lock(delivered_answers()).contains(&key)
+            || (is_escalation && lock(locally_answered_questions()).contains(&key)),
+    )
+}
+
+fn response_kind(reply: &JsObject) -> Option<&JsString> {
+    reply.get("response")?.as_object()?.get("kind")?.as_string()
 }
 
 fn read_mail_key(message: &RuntimeMailboxMessage) -> Option<JsString> {

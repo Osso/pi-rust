@@ -9,7 +9,7 @@ use pi_ai::types::{AssistantContent, StopReason};
 use pi_coding_agent_core::config::get_agent_dir;
 use pi_coding_agent_core::core::session_control_db::{
     ControlDbError, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, claim_next_supervisor_request,
-    has_pending_supervisor_approval_request, list_question_requests, read_supervisor_request,
+    close_repeated_questions, has_pending_supervisor_approval_request, list_question_requests, read_supervisor_request,
     recover_supervisor_requests,
 };
 use pi_coding_agent_core::core::session_manager::{KnownSessionEntry, SessionEntry};
@@ -173,6 +173,7 @@ impl SupervisorSessionServer {
         wake_server: Arc<SupervisorRequestWakeServer>,
         signal: AbortSignal,
     ) -> Result<(), HandlerError> {
+        close_repeated_questions(control_db_path.clone()).map_err(control_db_error)?;
         let expired = recover_supervisor_requests(control_db_path.clone()).map_err(control_db_error)?;
         let session_id = context.session_manager()?.get_session_id();
         for request_id in expired {

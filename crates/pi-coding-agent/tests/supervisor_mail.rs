@@ -360,3 +360,185 @@ async fn remote_session_name_lookup_filters_and_cleans_temporary_route() {
             .all(|listener| listener.session_id != route.session_id || listener.agent_id != route.agent_id)
     );
 }
+
+/// Takes the one reply that waits for `host`, as the relay link does.
+fn relay_reply(path: &JsString, host: &JsString) -> RuntimeMailboxMessage {
+    use pi_coding_agent::core::host_relay_store::{ack_relay_mailbox, next_relay_mailbox};
+    let mut replies = list_runtime_mailbox_messages(path).unwrap();
+    assert_eq!(replies.len(), 1, "one reply waits for the asking host");
+    let relay = next_relay_mailbox(path, host, None).unwrap().unwrap();
+    ack_relay_mailbox(path, &relay).unwrap();
+    replies.remove(0)
+}
+
+#[tokio::test]
+async fn a_remote_question_asked_again_keeps_its_entry_and_delivers_one_answer() {
+    use pi_coding_agent::core::question_answers::answer_question_as_user;
+    use pi_coding_agent::core::session_control_db::{claim_next_supervisor_request, complete_supervisor_request};
+    use pi_coding_agent::supervisor::mail::{ingest_supervisor_request_mail, watch_supervisor_replies};
+    use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+
+    let _watcher_guard = REPLY_WATCHER_TEST_LOCK.lock().await;
+    let directory = tempfile::tempdir().unwrap();
+    let asker_db = JsString::from(database(&directory, "asker.sqlite"));
+    let hub_db = JsString::from(database(&directory, "hub.sqlite"));
+    let asker_host = JsString::from("asker-host");
+    let supervisor = JsString::from("supervisor");
+    queue_legacy_then_question(&asker_db, "9999-12-31T23:59:59.999Z");
+    let mut question = list_runtime_mailbox_messages(&asker_db).unwrap().remove(1);
+    question.sender_host = Some(asker_host.clone());
+
+    assert!(ingest_supervisor_request_mail(&hub_db, &question).unwrap());
+    let claim = JsString::from("claim");
+    let id = claim_next_supervisor_request(&hub_db, &claim).unwrap().unwrap().id;
+    let escalation = js_json::parse_lossless(r#"{"kind":"escalate","reason":"Ask the user"}"#).unwrap();
+    complete_supervisor_request(&hub_db, id, &claim, &escalation).unwrap();
+    reply_to_finished_supervisor_request(&hub_db, id, &supervisor).unwrap();
+    let escalated = relay_reply(&hub_db, &asker_host);
+
+    for _restart in 0..2 {
+        assert!(ingest_supervisor_request_mail(&hub_db, &question).unwrap());
+        assert_eq!(relay_reply(&hub_db, &asker_host).body, escalated.body);
+        assert!(claim_next_supervisor_request(&hub_db, &claim).unwrap().is_none());
+    }
+
+    let answers = JsObject::from([("Which format?".into(), JsValue::String("JSONL".into()))]);
+    let answered = answer_question_as_user(&hub_db, &supervisor, id, &answers, &[]).unwrap();
+    assert!(answered.is_some());
+    let first = relay_reply(&hub_db, &asker_host);
+    assert!(ingest_supervisor_request_mail(&hub_db, &question).unwrap());
+    let again = relay_reply(&hub_db, &asker_host);
+    assert_eq!(again.body, first.body);
+    assert!(claim_next_supervisor_request(&hub_db, &claim).unwrap().is_none());
+
+    let route = SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: Some("worker".into()),
+        request_id: "question-8".into(),
+        host: None,
+    };
+    let mut watcher = watch_supervisor_replies(&asker_db, &route).unwrap();
+    assert!(deliver_supervisor_mail(&first).unwrap());
+    let reply = watcher.recv().await.unwrap();
+    assert_eq!(reply.get("answeredBy"), Some(&JsValue::String("user".into())));
+    drop(watcher);
+    assert!(
+        deliver_supervisor_mail(&again).unwrap(),
+        "the repeated answer must not become a message to the model"
+    );
+}
+
+#[test]
+fn closing_repeated_questions_keeps_the_last_entry_of_each_open_question() {
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorRequestStatus as Status, cancel_supervisor_request_by_route, close_repeated_questions,
+        read_supervisor_request,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let db = JsString::from(database(&directory, "control.sqlite"));
+    let route = |request: &str| SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: None,
+        request_id: request.into(),
+        host: None,
+    };
+    let answers = JsObject::from([("Which format?".into(), JsValue::String("JSONL".into()))]);
+    let withdrawn = post_question(&db, &route("withdrawn-then-open"));
+    cancel_supervisor_request_by_route(&db, &route("withdrawn-then-open"), &"withdrawn".into(), None, &[]).unwrap();
+    let reopened = post_question(&db, &route("withdrawn-then-open"));
+    let answered = post_question(&db, &route("answered"));
+    cancel_supervisor_request_by_route(&db, &route("answered"), &"answered".into(), Some(&answers), &[]).unwrap();
+    let copy_of_answered = post_question(&db, &route("answered"));
+    let repeated: Vec<_> = (0..3).map(|_| post_question(&db, &route("repeated"))).collect();
+    let single = post_question(&db, &route("single"));
+
+    assert_eq!(close_repeated_questions(&db).unwrap(), 3);
+    let status = |id| read_supervisor_request(&db, id).unwrap().unwrap().status;
+    for closed in [withdrawn, answered, copy_of_answered, repeated[0], repeated[1]] {
+        assert_eq!(status(closed), Status::Cancelled, "entry {closed}");
+    }
+    for open in [reopened, repeated[2], single] {
+        assert_eq!(status(open), Status::Pending, "entry {open}");
+    }
+    assert_eq!(close_repeated_questions(&db).unwrap(), 0);
+}
+
+#[test]
+fn an_answer_closes_every_other_entry_of_the_question_and_refuses_a_second_answer() {
+    use pi_coding_agent::core::question_answers::answer_question_as_user;
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorRequestStatus as Status, claim_next_supervisor_request, complete_supervisor_request,
+        read_supervisor_request,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let db = JsString::from(database(&directory, "control.sqlite"));
+    let supervisor = JsString::from("supervisor");
+    let route = |request: &str| SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: None,
+        request_id: request.into(),
+        host: None,
+    };
+    let ids = ["merge", "merge", "merge", "other"].map(|request| post_question(&db, &route(request)));
+    let claim = JsString::from("claim");
+    let escalation = js_json::parse_lossless(r#"{"kind":"escalate","reason":"Ask the user"}"#).unwrap();
+    for id in ids {
+        assert_eq!(claim_next_supervisor_request(&db, &claim).unwrap().unwrap().id, id);
+        complete_supervisor_request(&db, id, &claim, &escalation).unwrap();
+    }
+
+    let answer = |id, text: &str| {
+        let answers = JsObject::from([("Which format?".into(), JsValue::String(text.into()))]);
+        answer_question_as_user(&db, &supervisor, id, &answers, &[]).unwrap()
+    };
+    assert!(answer(ids[1], "Why this format?").is_some());
+    let statuses = ids.map(|id| read_supervisor_request(&db, id).unwrap().unwrap().status);
+    assert_eq!(
+        statuses,
+        [
+            Status::Cancelled,
+            Status::Completed,
+            Status::Cancelled,
+            Status::Escalated
+        ]
+    );
+    for id in [ids[0], ids[1], ids[2]] {
+        assert!(answer(id, "yes").is_none(), "entry {id} accepts no second answer");
+    }
+    let replies = list_runtime_mailbox_messages(&db).unwrap();
+    assert_eq!(replies.len(), 1, "the asking session gets one answer");
+    assert!(replies[0].body.to_utf8().unwrap().contains("Why this format?"));
+}
+
+#[test]
+fn a_question_answered_in_its_own_dialog_does_not_open_again() {
+    use pi_coding_agent::core::session_control_db::{
+        cancel_supervisor_request_by_route, claim_next_supervisor_request,
+    };
+    use pi_coding_agent::supervisor::mail::ingest_supervisor_request_mail;
+    let directory = tempfile::tempdir().unwrap();
+    let asker_db = JsString::from(database(&directory, "asker.sqlite"));
+    let hub_db = JsString::from(database(&directory, "hub.sqlite"));
+    let asker_host = JsString::from("asker-host");
+    queue_legacy_then_question(&asker_db, "9999-12-31T23:59:59.999Z");
+    let mut question = list_runtime_mailbox_messages(&asker_db).unwrap().remove(1);
+    question.sender_host = Some(asker_host.clone());
+    ingest_supervisor_request_mail(&hub_db, &question).unwrap();
+    let route = SupervisorReplyRoute {
+        session_id: "asker".into(),
+        agent_id: Some("worker".into()),
+        request_id: "question-8".into(),
+        host: None,
+    };
+    let answers = JsObject::from([("Which format?".into(), JsValue::String("JSONL".into()))]);
+    cancel_supervisor_request_by_route(&hub_db, &route, &"answered".into(), Some(&answers), &[]).unwrap();
+
+    ingest_supervisor_request_mail(&hub_db, &question).unwrap();
+    assert!(
+        claim_next_supervisor_request(&hub_db, &"claim".into())
+            .unwrap()
+            .is_none()
+    );
+    let reply = relay_reply(&hub_db, &asker_host);
+    assert!(reply.body.to_utf8().unwrap().contains("JSONL"));
+}

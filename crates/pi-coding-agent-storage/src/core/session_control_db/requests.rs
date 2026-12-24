@@ -360,6 +360,55 @@ pub(super) fn read_request(db: &Connection, request_id: i64) -> Result<Option<Su
     row.map(supervisor_request_from_row).transpose()
 }
 
+/// The open or answered question that this route already asked. A restarted session asks its unsettled
+/// questions again under the same route.
+pub fn read_question_by_route(
+    control_db_path: impl Into<JsString>,
+    route: &SupervisorReplyRoute,
+) -> Result<Option<SupervisorRequest>, ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        let row = db
+            .query_row(
+                &format!(
+                    "SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests
+                     WHERE kind = 'question' AND sender_session_id = ? AND json_extract(reply_to_json, '$.requestId') = ?
+                       AND (status IN ('pending', 'claimed', 'escalated')
+                            OR json_extract(response_json, '$.kind') = 'answer')
+                     ORDER BY +id DESC LIMIT 1"
+                ),
+                params![route.session_id, route.request_id],
+                query_supervisor_request_row,
+            )
+            .optional()?;
+        row.map(supervisor_request_from_row).transpose()
+    })
+}
+
+/// Cancels each open question that has a newer open copy or an answered copy with the same route.
+/// Versions before 2026-12-25 stored such a copy at every restart of the asking session. Remove this
+/// once those copies are past the question retention.
+pub fn close_repeated_questions(control_db_path: impl Into<JsString>) -> Result<usize, ControlDbError> {
+    with_control_db(&control_db_path.into(), close_repeated_question_rows)
+}
+
+fn close_repeated_question_rows(db: &Connection) -> Result<usize, ControlDbError> {
+    let response = js_json::stringify_lossless(&pi_js_compat::js_json!({
+        "kind": "error",
+        "reason": "Repeated copy of the same question",
+    }));
+    Ok(db.execute(
+        "UPDATE supervisor_requests SET status = 'cancelled', completed_at = ?, claim_token = NULL, response_json = ?
+             WHERE kind = 'question' AND status IN ('pending', 'claimed', 'escalated') AND EXISTS (
+                 SELECT 1 FROM supervisor_requests AS other
+                 WHERE other.kind = 'question' AND other.sender_session_id = supervisor_requests.sender_session_id
+                   AND json_extract(other.reply_to_json, '$.requestId')
+                       = json_extract(supervisor_requests.reply_to_json, '$.requestId')
+                   AND ((other.id > supervisor_requests.id AND other.status IN ('pending', 'claimed', 'escalated'))
+                        OR json_extract(other.response_json, '$.kind') = 'answer'))",
+        params![crate::utils::iso_time::now_iso_string(), response],
+    )?)
+}
+
 /// IDs of the agent questions created after `cutoff`, newest first.
 pub(super) fn read_question_ids(db: &Connection, cutoff: &str) -> Result<Vec<i64>, ControlDbError> {
     // `+id` keeps SQLite on the question index, as in `list_question_requests`.
@@ -400,18 +449,23 @@ pub fn answer_escalated_question(
     let response_json = question_answer_response_json(answers, images, QuestionAnswerSource::User, None)?;
     let completed_at = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
-        let row = db
-            .query_row(
-                &format!(
-                    "UPDATE supervisor_requests SET status = 'completed', completed_at = ?, response_json = ?
+        with_immediate_transaction(db, |db| {
+            let row = db
+                .query_row(
+                    &format!(
+                        "UPDATE supervisor_requests SET status = 'completed', completed_at = ?, response_json = ?
                      WHERE id = ? AND kind = 'question' AND status = 'escalated'
                      RETURNING {SUPERVISOR_REQUEST_COLUMNS}"
-                ),
-                params![completed_at, response_json, request_id],
-                query_supervisor_request_row,
-            )
-            .optional()?;
-        row.map(supervisor_request_from_row).transpose()
+                    ),
+                    params![completed_at, response_json, request_id],
+                    query_supervisor_request_row,
+                )
+                .optional()?;
+            if row.is_some() {
+                close_repeated_question_rows(db)?;
+            }
+            row.map(supervisor_request_from_row).transpose()
+        })
     })
 }
 

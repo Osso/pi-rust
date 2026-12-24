@@ -172,10 +172,11 @@ pub use requests::{
     QuestionAnswerSource, SupervisorQuestionAnswer, SupervisorReplyRoute, SupervisorRequest, SupervisorRequestKind,
     SupervisorRequestStatus, SupervisorResponse, answer_escalated_question, cancel_supervisor_request,
     cancel_supervisor_request_by_route, claim_next_supervisor_request, claim_pending_architect_requests,
-    complete_architect_request, complete_supervisor_request, has_pending_supervisor_approval_request,
-    has_pending_supervisor_requests, list_pending_architect_requests, list_question_requests, post_architect_request,
-    post_supervisor_request, read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims,
-    requeue_supervisor_request, revise_question_answer,
+    close_repeated_questions, complete_architect_request, complete_supervisor_request,
+    has_pending_supervisor_approval_request, has_pending_supervisor_requests, list_pending_architect_requests,
+    list_question_requests, post_architect_request, post_supervisor_request, read_question_by_route,
+    read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims, requeue_supervisor_request,
+    revise_question_answer,
 };
 pub(crate) use sessions::list_session_metadata_paths;
 pub use sessions::{

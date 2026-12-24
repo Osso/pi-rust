@@ -420,21 +420,34 @@ pub fn reply_to_finished_supervisor_request(
     let Some(completed) = read_supervisor_request(control_db_path, request_id)? else {
         return Ok(());
     };
-    let (Some(response), Some(reply_to)) = (completed.response, completed.reply_to) else {
-        return Ok(());
-    };
     if !matches!(
         completed.status,
         SupervisorRequestStatus::Completed | SupervisorRequestStatus::Escalated
     ) {
         return Ok(());
     }
+    send_stored_response(control_db_path, completed, supervisor_session_id)
+}
+
+/// Sends the response that a request already has to the runtime that asked, if it has a route.
+pub(super) fn send_stored_response(
+    control_db_path: &JsString,
+    request: SupervisorRequest,
+    supervisor_session_id: &JsString,
+) -> Result<(), ControlDbError> {
+    let (Some(response), Some(reply_to)) = (request.response, request.reply_to) else {
+        return Ok(());
+    };
     let route = js_json::from_value::<SupervisorReplyRoute>(&reply_to)
         .map_err(|error| ControlDbError::new(error.to_string()))?;
-    let request_kind = js_json::to_value(&completed.kind).map_err(|error| ControlDbError::new(error.to_string()))?;
+    let request_kind = js_json::to_value(&request.kind).map_err(|error| ControlDbError::new(error.to_string()))?;
+    let answered_by = response.get("answeredBy").cloned();
     let mut reply = JsObject::new();
     reply.insert("requestKind".into(), request_kind);
     reply.insert("response".into(), response);
+    if let Some(answered_by) = answered_by {
+        reply.insert("answeredBy".into(), answered_by);
+    }
     send_supervisor_reply(control_db_path, supervisor_session_id, &route, &reply)?;
     Ok(())
 }
