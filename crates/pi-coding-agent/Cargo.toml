@@ -230,6 +230,11 @@ name = "browser_cli_availability"
 path = "tests/browser_cli_availability.rs"
 
 [[test]]
+# Sets the process-wide runner command to test the real extension registration.
+name = "pyrun_runner_guide"
+path = "tests/pyrun_runner_guide.rs"
+
+[[test]]
 name = "suite_extensions"
 path = "tests/suite_extensions.rs"
 

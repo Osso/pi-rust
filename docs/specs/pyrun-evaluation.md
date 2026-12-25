@@ -5,6 +5,7 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 ## What it must do
 
 - [x] Tell agents not to import `json`, `Path`, `os`, `re`, `sys`, `time`, or `collections` because the Pyrun runner preloads them.
+- [x] When the configured runner's file name is `pyrun-rs-jsonl`, give the model the text of `<runner> --guide` in place of the lines on the pyrun-jsonl helpers: pyrun-rs is not CPython. Read it once when the extension registers. If it fails or is empty, registration fails with an error and `pyrun_eval` is absent; the pyrun-jsonl text is never used for pyrun-rs. The text for other runners does not change. The guide describes the local runner only, not the runner of a `host=` call (`pyrun_runner_guide`).
 - [x] The result text for the model has the output, value or error, without the submitted source: the model has it in its tool call. `details.executed` keeps the source for the views. A result without output is `(no output)`. The terminal view still hides the source in results that were saved with it. Tests: `pyrun_extension::part_2::the_model_text_has_the_output_without_the_source`, `lossless_tests::result_renderer_strips_executed_units_without_repairing_remaining_output`.
 - [x] Reject `pi.commands.run("grants", ...)` before opening the interactive grant selector. Leave the user’s `/grants` command available.
 

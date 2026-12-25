@@ -46,26 +46,59 @@ use pi_requests::{
 };
 
 const PYRUN_PROMPT_SNIPPET: &str = "Evaluate Python through the canonical Pyrun JSONL runtime adapter";
-const PYRUN_PROMPT_GUIDELINES: [&str; 19] = [
-    "Use host to run Pyrun on another pi server machine; cwd can select its working directory.",
-    "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file.",
-    "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
-    "Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary.",
-    "Use pi.footer.snapshot() to read the current Pi footer snapshot inside Pyrun.",
-    "Use pi.compact(...) to trigger Pi session compaction from Pyrun.",
-    "Use pi.restart(...) to restart Pi and resume the same session from Pyrun.",
-    "Use pi.sessions.resume({ path | id | name }) to switch Pi to a target session from Pyrun.",
-    "Use pi.models.scoped() to list the current session scoped models for model cycling and pi.models.set(provider, model_id, thinking_level=None) to switch the current session model.",
-    "Use pi.tools.call(name, params) to call active Pi tools from Pyrun, and pi.web_search(query) as a web_search shortcut.",
-    "Use pi.commands.list() to list slash commands and pi.commands.run(name, args=\"\") to run registered slash commands from Pyrun.",
-    "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them.",
-    "When a bwrap sandbox profile is active, Pyrun executes inside that sandbox and Pi bridge helpers are unavailable.",
-    "run.<program>(*args) executes immediately, sends stdout/stderr to the tool output by default, and returns ONLY the exit code (int). Example: `exit_code = run.git('status')`.",
-    "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `result = cli.git('status').capture().run()`.",
-    "Use tools.ssh({ host, user, port, password }) for SSH commands that need password auth; it wraps sshpass automatically.",
-    "run.* and cli.*.run() display output through the tool result and return only the exit code. Use cli.*.capture().run() for captured stdout/stderr and structured command results.",
-    "Agents MUST NOT rerun the same command only to recover logs; inspect the saved CommandResult/full logs instead.",
-    "Do not compose shell strings for Pyrun command helpers; call argv-style helpers instead.",
+const PYRUN_RS_RUNNER: &str = "pyrun-rs-jsonl";
+
+enum PyrunGuideline {
+    AnyRunner(&'static str),
+    /// Describes the pyrun-jsonl helpers; pyrun-rs documents its own in `--guide`.
+    PyrunJsonl(&'static str),
+}
+use PyrunGuideline::{AnyRunner, PyrunJsonl};
+
+const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 19] = [
+    AnyRunner("Use host to run Pyrun on another pi server machine; cwd can select its working directory."),
+    AnyRunner(
+        "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file.",
+    ),
+    AnyRunner(
+        "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
+    ),
+    AnyRunner("Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary."),
+    AnyRunner("Use pi.footer.snapshot() to read the current Pi footer snapshot inside Pyrun."),
+    AnyRunner("Use pi.compact(...) to trigger Pi session compaction from Pyrun."),
+    AnyRunner("Use pi.restart(...) to restart Pi and resume the same session from Pyrun."),
+    AnyRunner("Use pi.sessions.resume({ path | id | name }) to switch Pi to a target session from Pyrun."),
+    AnyRunner(
+        "Use pi.models.scoped() to list the current session scoped models for model cycling and pi.models.set(provider, model_id, thinking_level=None) to switch the current session model.",
+    ),
+    AnyRunner(
+        "Use pi.tools.call(name, params) to call active Pi tools from Pyrun, and pi.web_search(query) as a web_search shortcut.",
+    ),
+    AnyRunner(
+        "Use pi.commands.list() to list slash commands and pi.commands.run(name, args=\"\") to run registered slash commands from Pyrun.",
+    ),
+    PyrunJsonl(
+        "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them.",
+    ),
+    AnyRunner(
+        "When a bwrap sandbox profile is active, Pyrun executes inside that sandbox and Pi bridge helpers are unavailable.",
+    ),
+    PyrunJsonl(
+        "run.<program>(*args) executes immediately, sends stdout/stderr to the tool output by default, and returns ONLY the exit code (int). Example: `exit_code = run.git('status')`.",
+    ),
+    PyrunJsonl(
+        "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `result = cli.git('status').capture().run()`.",
+    ),
+    PyrunJsonl(
+        "Use tools.ssh({ host, user, port, password }) for SSH commands that need password auth; it wraps sshpass automatically.",
+    ),
+    PyrunJsonl(
+        "run.* and cli.*.run() display output through the tool result and return only the exit code. Use cli.*.capture().run() for captured stdout/stderr and structured command results.",
+    ),
+    AnyRunner(
+        "Agents MUST NOT rerun the same command only to recover logs; inspect the saved CommandResult/full logs instead.",
+    ),
+    PyrunJsonl("Do not compose shell strings for Pyrun command helpers; call argv-style helpers instead."),
 ];
 
 pub const PYRUN_PROMPT_GUIDELINE_COUNT: usize = PYRUN_PROMPT_GUIDELINES.len();
@@ -335,7 +368,53 @@ fn parse_pyrun_eval_params(params: &Value) -> PyrunEvalParams {
 }
 
 fn default_prompt_guidelines() -> Vec<JsString> {
-    PYRUN_PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect()
+    PYRUN_PROMPT_GUIDELINES
+        .iter()
+        .map(|guideline| match guideline {
+            AnyRunner(line) | PyrunJsonl(line) => (*line).into(),
+        })
+        .collect()
+}
+
+/// The guidelines for the configured runner. pyrun-rs is not CPython, so its own language guide
+/// replaces the pyrun-jsonl helper lines.
+fn runner_prompt_guidelines(command: &JsString) -> Result<Vec<JsString>, HandlerError> {
+    let executable = encode_node_utf8(command);
+    if Path::new(&executable).file_name() != Some(PYRUN_RS_RUNNER.as_ref()) {
+        return Ok(default_prompt_guidelines());
+    }
+    let guide = read_runner_guide(command)?;
+    let shared = PYRUN_PROMPT_GUIDELINES.iter().filter_map(|guideline| match guideline {
+        AnyRunner(line) => Some((*line).into()),
+        PyrunJsonl(_) => None,
+    });
+    let guide = js_format!(
+        "pyrun_eval code runs in pyrun-rs, not CPython. Follow its language guide:\n<pyrun-guide>\n{}\n</pyrun-guide>",
+        guide
+    );
+    Ok(shared.chain([guide]).collect())
+}
+
+fn read_runner_guide(command: &JsString) -> Result<JsString, HandlerError> {
+    let failure =
+        |reason: String| HandlerError::new(js_format!("Cannot read the language guide of {}: {}", command, reason));
+    let output = std::process::Command::new(encode_node_utf8(command))
+        .arg("--guide")
+        .env_clear()
+        .envs(pi_js_compat::process_env::vars())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| failure(error.to_string()))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(failure(format!("{}: {}", output.status, stderr.trim())));
+    }
+    let guide = String::from_utf8(output.stdout).map_err(|error| failure(error.to_string()))?;
+    let guide = guide.trim();
+    if guide.is_empty() {
+        return Err(failure("--guide printed nothing".into()));
+    }
+    Ok(guide.into())
 }
 
 async fn evaluate_remote_pyrun(
@@ -444,7 +523,13 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
         Box::pin(async move { evaluate_pyrun(dispatch, &options, &bwrap_command, call).await })
             as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
-    pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, Default::default()), Some(resume))?;
+    let definition_options = PyrunToolDefinitionOptions {
+        prompt_guidelines: Some(runner_prompt_guidelines(&super::runner::resolve_pyrun_runner_command(
+            None,
+        ))?),
+        ..Default::default()
+    };
+    pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, definition_options), Some(resume))?;
     register_pyrun_shutdown(pi, options)?;
     Ok(())
 }
