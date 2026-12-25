@@ -643,3 +643,31 @@ fn session_directory_is_rejected_with_its_path_before_creating_a_session() {
     assert_eq!(std::fs::read_dir(&target).expect("target directory").count(), 0);
     assert_eq!(std::fs::read_dir(&session_dir).expect("session directory").count(), 0);
 }
+
+/// Maintenance report 2026-12-25: the job cleanup ran before the session start and for `--help`.
+#[test]
+fn expired_job_directories_are_pruned_by_a_session_and_not_by_help() {
+    let fixture = fixture();
+    let expired = fixture.agent_dir.join("detached-jobs/deleted-session/bash_1");
+    std::fs::create_dir_all(&expired).expect("job directory");
+    let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    std::fs::File::open(&expired)
+        .and_then(|directory| directory.set_modified(two_days_ago))
+        .expect("expired job directory");
+
+    let help = run_rust(&fixture, &["--help"]);
+    assert_eq!(help.code, 0, "{}", help.stderr);
+    assert!(expired.exists(), "--help must not clean up job directories");
+
+    let mut rpc = spawn_rpc(&fixture, &[]);
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    rpc.response("state");
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    while expired.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !expired.exists(),
+        "a started session must clean up expired job directories"
+    );
+}

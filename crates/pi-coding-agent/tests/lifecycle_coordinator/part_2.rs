@@ -385,8 +385,7 @@ fn steering_commands_require_registered_sender_and_recipient_listeners() {
 #[test]
 fn dead_runtime_reconciliation_is_a_noop_without_candidates() {
     let (_directory, db) = temp_db();
-    let count =
-        LifecycleCoordinator::reconcile_dead_detached_runtimes(&JsString::from(&db), NOW, None).expect("reconcile");
+    let count = LifecycleCoordinator::reconcile_dead_detached_runtimes(&JsString::from(&db), NOW).expect("reconcile");
     assert_eq!(count, 0);
 }
 

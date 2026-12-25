@@ -134,25 +134,14 @@ pub struct LifecycleCoordinator {
 }
 
 impl LifecycleCoordinator {
-    pub fn reconcile_dead_detached_runtimes(
-        control_db_path: &JsString,
-        now_iso: &str,
-        artifact_root: Option<&JsString>,
-    ) -> Result<i64, ControlDbError> {
+    pub fn reconcile_dead_detached_runtimes(control_db_path: &JsString, now_iso: &str) -> Result<i64, ControlDbError> {
         match reconcile_dead_detached_agent_runtimes(control_db_path, now_iso) {
             Ok(reconciled) => {
                 clear_dead_detached_reconciliation_retry(control_db_path);
-                if reconciled > 0 {
-                    crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup(
-                        control_db_path,
-                        artifact_root,
-                        Some(pi_js_compat::date::date_parse(now_iso)),
-                    )?;
-                }
                 Ok(reconciled)
             }
             Err(error) if error.is_contention() => {
-                schedule_dead_detached_reconciliation_retry(control_db_path, artifact_root);
+                schedule_dead_detached_reconciliation_retry(control_db_path);
                 Ok(0)
             }
             Err(error) => Err(error),
@@ -722,7 +711,7 @@ mod tests {
         let (capture, captured) = mpsc::channel();
         CAPTURE_NEXT_RETRY.set(Some(capture));
         let reconcile =
-            || LifecycleCoordinator::reconcile_dead_detached_runtimes(&db, &iso_time::now_iso_string(), None).unwrap();
+            || LifecycleCoordinator::reconcile_dead_detached_runtimes(&db, &iso_time::now_iso_string()).unwrap();
         assert_eq!(reconcile(), 0, "contention schedules a retry");
         let paused = captured.try_recv().expect("retry must be scheduled under contention");
         writer.execute_batch("ROLLBACK").unwrap();

@@ -1,6 +1,6 @@
 //! Detached artifact cleanup (`core/detached-job-cleanup.ts`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ pub fn cleanup_detached_job_artifacts(
 fn collect_artifact_inventory(
     control_db_path: &JsString,
     artifact_root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     now: f64,
     errors: &mut Vec<JsString>,
 ) -> Result<TerminalArtifactInventory, JsString> {
@@ -231,7 +231,7 @@ fn quarantine_selected_artifact_directories(
 fn delete_quarantined_artifact_directories(
     quarantined: Vec<QuarantinedDirectory>,
     candidates_by_path: &ArtifactCandidatesByPath<'_>,
-    process_references: Option<&HashSet<JsString>>,
+    process_references: Option<&BTreeSet<JsString>>,
     errors: &mut Vec<JsString>,
 ) -> (Vec<JsString>, f64) {
     let mut deleted_directories = Vec::new();
@@ -312,7 +312,7 @@ fn validate_artifact_directory_for_quarantine(directory: &JsString, errors: &mut
 
 fn delete_quarantined_directory(
     directory: &QuarantinedDirectory,
-    process_references: Option<&HashSet<JsString>>,
+    process_references: Option<&BTreeSet<JsString>>,
     errors: &mut Vec<JsString>,
 ) -> bool {
     let Some(process_references) = process_references else {
@@ -339,7 +339,7 @@ fn delete_quarantined_directory(
 
 fn remove_quarantined_directory_if_unreferenced(
     directory: &QuarantinedDirectory,
-    process_references: &HashSet<JsString>,
+    process_references: &BTreeSet<JsString>,
 ) -> io::Result<bool> {
     let canonical = fs::canonicalize(encode_node_utf8(&directory.quarantine_path))?;
     let canonical = filesystem_path_text(&canonical);
@@ -377,7 +377,7 @@ struct TerminalArtifactInventory {
 fn collect_terminal_artifact_candidates(
     control_db_path: &JsString,
     artifact_root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     errors: &mut Vec<JsString>,
     expired_at: f64,
 ) -> Result<TerminalArtifactInventory, JsString> {
@@ -402,7 +402,7 @@ fn record_terminal_artifact_owner(
     agent: &AgentSnapshot,
     session_path: &JsString,
     artifact_root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     expired_at: f64,
     errors: &mut Vec<JsString>,
     inventory: &mut TerminalArtifactInventory,
@@ -455,7 +455,7 @@ struct OrphanJobPolicy {
 
 fn collect_foreground_artifact_candidates(
     artifact_root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     errors: &mut Vec<JsString>,
     orphans: &OrphanJobPolicy,
 ) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
@@ -505,7 +505,7 @@ fn list_child_directories(directory: &JsString) -> Result<Vec<JsString>, JsStrin
 
 fn foreground_artifact_candidate(
     directory: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     errors: &mut Vec<JsString>,
     orphan_cutoff: Option<f64>,
 ) -> Option<DetachedArtifactRetentionCandidate> {
@@ -576,7 +576,7 @@ fn terminal_artifact_candidate(
     agent: &AgentSnapshot,
     session_path: &JsString,
     artifact_root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     errors: &mut Vec<JsString>,
 ) -> Result<Option<DetachedArtifactRetentionCandidate>, JsString> {
     if crate::core::multi_agent_store::is_active_lifecycle(agent.lifecycle) {

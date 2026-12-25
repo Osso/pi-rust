@@ -51,6 +51,9 @@ pub(super) async fn run_started_main(
     }
     time(&"createAgentSession".into(), TimingLabel::Main);
 
+    if parsed.no_supervisor != Some(true) {
+        runtime.start_storage_maintenance();
+    }
     dispatch_main_mode(
         started,
         parsed,

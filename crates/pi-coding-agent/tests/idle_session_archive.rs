@@ -65,9 +65,8 @@ async fn idle_archive_logs_top_level_scandir_error_properties() {
         let unreadable = file.parent().unwrap();
         let original_mode = unreadable.metadata().unwrap().permissions();
         std::fs::set_permissions(unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let result = pi_coding_agent::core::session_archive_storage::run_idle_session_archive(&db, &agent, None).await;
+        pi_coding_agent::core::session_archive_storage::run_idle_session_archive(&db, &agent, None).await;
         std::fs::set_permissions(unreadable, original_mode).unwrap();
-        result.expect("the archive task logs the failure and returns normally");
         return;
     }
 

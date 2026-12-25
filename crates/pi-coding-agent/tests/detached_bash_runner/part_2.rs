@@ -408,7 +408,6 @@ fn recovering_a_killed_runner_stops_its_payload_before_reporting_lost_runtime() 
     let recovered = LifecycleCoordinator::reconcile_dead_detached_runtimes(
         &fixture.control_db_path.clone().into(),
         &pi_coding_agent::utils::iso_time::now_iso_string(),
-        None,
     )
     .expect("reconcile");
     assert_eq!(recovered, 1);

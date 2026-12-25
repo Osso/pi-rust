@@ -13,18 +13,6 @@ pub async fn create_agent_session_runtime(
         return Err("Standalone worker requires an in-memory session".into());
     }
     assert_session_cwd_exists(&session_manager, cwd)?;
-    let startup_archive = if no_supervisor != Some(true)
-        && let Some(control_db_path) = session_manager.get_metadata_control_db_path()
-    {
-        crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup(control_db_path, Some(agent_dir), None)?;
-        Some(crate::core::session_archive_storage::run_idle_session_archive(
-            control_db_path,
-            agent_dir,
-            session_manager.get_session_file(),
-        ))
-    } else {
-        None
-    };
     let result = create_runtime(CreateAgentSessionRuntimeOptions {
         project_trust_context: None,
         no_supervisor,
@@ -34,15 +22,13 @@ pub async fn create_agent_session_runtime(
         session_start_event,
     })
     .await?;
-    let runtime = AgentSessionRuntime::new(
+    Ok(AgentSessionRuntime::new(
         result.session,
         result.services,
         create_runtime,
         result.diagnostics,
         result.model_fallback_message,
-    );
-    *lock(&runtime.inner.startup_archive) = startup_archive;
-    Ok(runtime)
+    ))
 }
 
 /// Convenience factory that creates services and a session for one cwd.

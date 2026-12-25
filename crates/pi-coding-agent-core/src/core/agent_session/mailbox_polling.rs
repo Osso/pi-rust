@@ -100,7 +100,6 @@ impl AgentSession {
             crate::core::lifecycle_coordinator::LifecycleCoordinator::reconcile_dead_detached_runtimes(
                 &control_db_path,
                 &crate::utils::iso_time::now_iso_string(),
-                Some(&self.inner.agent_dir),
             )
         });
         if let Err(error) = recovered {

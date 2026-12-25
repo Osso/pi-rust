@@ -41,7 +41,7 @@ pub(super) async fn stop_background_jobs(db: &JsString, paths: &[JsString]) -> R
         }
     }
     if dead_runner {
-        LifecycleCoordinator::reconcile_dead_detached_runtimes(db, &now_iso_string(), None)
+        LifecycleCoordinator::reconcile_dead_detached_runtimes(db, &now_iso_string())
             .map_err(|error| js_format!("Cannot stop orphaned background jobs: {}", error.message()))?;
     }
     wait_for_runner_exits(&stopping).await

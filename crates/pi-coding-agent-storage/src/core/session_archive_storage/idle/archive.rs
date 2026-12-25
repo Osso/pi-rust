@@ -1,5 +1,6 @@
 //! Unix transcript compression, publication and recovery for the idle archive pass.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -89,7 +90,7 @@ fn realpath(path: &JsString) -> Result<JsString, CallbackError> {
 /// Removes temp files left by a killed archive or restore: old enough and open in no process.
 fn remove_abandoned_archive_temps(
     root: &JsString,
-    references: &HashSet<JsString>,
+    references: &BTreeSet<JsString>,
     now: f64,
     result: &mut IdleSessionArchiveResult,
 ) -> Result<(), CallbackError> {

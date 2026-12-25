@@ -157,27 +157,20 @@ fn release_archive_claim(guard: LockGuard) -> Result<(), CallbackError> {
     guard.release().map_err(|error| CallbackError::new(error.message))
 }
 
-/// Starts the archive without blocking runtime creation and returns its task for disposal to await.
-pub fn run_idle_session_archive(
-    db: &JsString,
-    agent_dir: &JsString,
-    current: Option<&JsString>,
-) -> tokio::task::JoinHandle<()> {
-    let db = db.clone();
+/// Runs one archive pass and reports its errors on stderr.
+pub async fn run_idle_session_archive(db: &JsString, agent_dir: &JsString, current: Option<&JsString>) {
     let options = IdleSessionArchiveOptions {
         agent_dir: Some(agent_dir.clone()),
         current_session_path: current.cloned(),
         now: None,
     };
-    tokio::spawn(async move {
-        match archive_idle_session_transcripts(&db, options).await {
-            Ok(result) => report_archive_errors(result),
-            Err(error) => eprintln!(
-                "Idle session archive failed: {}",
-                encode_node_utf8(&crate::utils::uncaught::format_console_error(&error))
-            ),
-        }
-    })
+    match archive_idle_session_transcripts(db, options).await {
+        Ok(result) => report_archive_errors(result),
+        Err(error) => eprintln!(
+            "Idle session archive failed: {}",
+            encode_node_utf8(&crate::utils::uncaught::format_console_error(&error))
+        ),
+    }
 }
 
 fn report_archive_errors(result: IdleSessionArchiveResult) {

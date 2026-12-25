@@ -73,7 +73,7 @@ async fn bound_runtime_actions_relocate_through_the_extension_context() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "current_thread")]
-async fn dispose_waits_for_startup_archive_after_teardown_fails() {
+async fn dispose_waits_for_storage_maintenance_after_teardown_fails() {
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());
     let session_dir = JsString::from(temp.path().join("sessions").to_str().unwrap());
@@ -140,6 +140,7 @@ async fn dispose_waits_for_startup_archive_after_teardown_fails() {
     let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
         .await
         .unwrap();
+    runtime.start_storage_maintenance();
     runtime.set_before_session_invalidate(Some(Arc::new(|| {
         Err(pi_ai::request::CallbackError::new("fixture teardown failure"))
     })));
@@ -157,7 +158,7 @@ async fn dispose_waits_for_startup_archive_after_teardown_fails() {
     };
     assert!(
         !completed_before_release,
-        "dispose must wait for the startup archive even after teardown fails"
+        "dispose must wait for the storage maintenance even after teardown fails"
     );
     assert_eq!(
         encode_node_utf8(&result.unwrap_err().message),

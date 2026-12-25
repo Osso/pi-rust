@@ -94,7 +94,6 @@ while True:
     let recovered = LifecycleCoordinator::reconcile_dead_detached_runtimes(
         &fixture.control_db_path.clone().into(),
         &pi_coding_agent::utils::iso_time::now_iso_string(),
-        None,
     );
     let deadline = Instant::now() + Duration::from_secs(2);
     while is_process_identity_alive(&payload) && Instant::now() < deadline {

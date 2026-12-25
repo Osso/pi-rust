@@ -15,6 +15,7 @@ pub use crate::core::agent_session_services::{
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
 };
 use crate::core::desktop_notification::{DesktopNotificationSession, set_desktop_notification_session_provider};
+use crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup;
 use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
@@ -24,6 +25,7 @@ use crate::core::extensions::types::{
     SessionStartReason, SessionSwitchReason,
 };
 use crate::core::sdk::CreateAgentSessionResult;
+use crate::core::session_archive_storage::run_idle_session_archive;
 use crate::core::session_control_db::assert_main_session_runtime_available;
 use crate::core::session_cwd::{assert_session_cwd_exists, find_nearest_existing_cwd};
 pub use crate::core::session_errors::SessionImportFileNotFoundError;
@@ -159,7 +161,7 @@ struct RuntimeInner {
     reported_diagnostics: Mutex<std::collections::HashSet<AgentSessionRuntimeDiagnostic>>,
     create_runtime: CreateAgentSessionRuntimeFactory,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
-    startup_archive: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    storage_maintenance: Mutex<Option<tokio::task::JoinHandle<()>>>,
     prepared_tool_result_relocation: Mutex<Option<PreparedToolResultRelocation>>,
 }
 
@@ -250,7 +252,7 @@ impl AgentSessionRuntime {
                 reported_diagnostics: Mutex::new(std::collections::HashSet::new()),
                 create_runtime,
                 lifecycle: Arc::new(tokio::sync::Mutex::new(())),
-                startup_archive: Mutex::new(None),
+                storage_maintenance: Mutex::new(None),
                 prepared_tool_result_relocation: Mutex::new(None),
             }),
         };
@@ -546,13 +548,41 @@ impl AgentSessionRuntime {
         Ok(())
     }
 
-    fn take_startup_archive(&self) -> Option<tokio::task::JoinHandle<()>> {
-        lock(&self.inner.startup_archive).take()
+    /// Removes old job directories and archives idle transcripts in the background, so that neither
+    /// delays the session. Disposal waits for the task. A session without a control DB does neither.
+    pub fn start_storage_maintenance(&self) {
+        let session = self.session();
+        let Some(control_db_path) = session.session_manager().get_metadata_control_db_path().cloned() else {
+            return;
+        };
+        let agent_dir = self.services().agent_dir;
+        let current_session = session.session_manager().get_session_file().cloned();
+        let maintenance = tokio::spawn(async move {
+            let (cleanup_db, cleanup_root) = (control_db_path.clone(), agent_dir.clone());
+            let cleanup = tokio::task::spawn_blocking(move || {
+                run_detached_job_artifact_cleanup(&cleanup_db, Some(&cleanup_root), None)
+            });
+            let cleaned = cleanup
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(|result| result.map_err(|error| error.to_string()));
+            if let Err(error) = cleaned {
+                eprintln!("Detached artifact cleanup failed: {error}");
+            }
+            run_idle_session_archive(&control_db_path, &agent_dir, current_session.as_ref()).await;
+        });
+        *lock(&self.inner.storage_maintenance) = Some(maintenance);
     }
 
-    async fn await_startup_archive(&self) -> Result<(), CallbackError> {
-        if let Some(archive) = self.take_startup_archive() {
-            archive.await.map_err(|error| CallbackError::new(error.to_string()))?;
+    fn take_storage_maintenance(&self) -> Option<tokio::task::JoinHandle<()>> {
+        lock(&self.inner.storage_maintenance).take()
+    }
+
+    async fn await_storage_maintenance(&self) -> Result<(), CallbackError> {
+        if let Some(maintenance) = self.take_storage_maintenance() {
+            maintenance
+                .await
+                .map_err(|error| CallbackError::new(error.to_string()))?;
         }
         Ok(())
     }
@@ -564,7 +594,7 @@ impl AgentSessionRuntime {
             runtime
                 .run_lifecycle_transition(async {
                     let teardown = runtime.teardown_current(SessionShutdownReason::Quit, None).await;
-                    runtime.await_startup_archive().await?;
+                    runtime.await_storage_maintenance().await?;
                     teardown
                 })
                 .await
