@@ -6,8 +6,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Registers the extension with a runner script and returns the tool's guidelines or the load error.
-async fn register_with_runner(dir: &Path, name: &str, script: &str) -> Result<Vec<String>, String> {
+/// Registers the extension with a runner script and returns the tool's guidelines.
+async fn register_with_runner(dir: &Path, name: &str, script: &str) -> Vec<String> {
     let runner = dir.join(name);
     std::fs::write(&runner, format!("#!/bin/sh\n{script}\n")).unwrap();
     std::fs::set_permissions(&runner, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -23,10 +23,10 @@ async fn register_with_runner(dir: &Path, name: &str, script: &str) -> Result<Ve
         &"<first-party:pyrun>".into(),
     )
     .await
-    .map_err(|error| error.to_string())?;
+    .expect("extension");
     let extension = extension.read();
     let guidelines = extension.tools["pyrun_eval"].definition.prompt_guidelines.clone();
-    Ok(guidelines.unwrap().iter().map(|line| line.to_utf8().unwrap()).collect())
+    guidelines.unwrap().iter().map(|line| line.to_utf8().unwrap()).collect()
 }
 
 #[tokio::test]
@@ -34,15 +34,11 @@ async fn the_model_gets_the_language_guide_of_pyrun_rs_only() {
     let dir = tempfile::tempdir().unwrap();
     let print_guide = r#"[ "$1" = --guide ] && printf '# Guide\n\n| a | b |\n'"#;
 
-    let cpython = register_with_runner(dir.path(), "pyrun-jsonl", print_guide)
-        .await
-        .unwrap();
+    let cpython = register_with_runner(dir.path(), "pyrun-jsonl", print_guide).await;
     assert_eq!(cpython.len(), 19);
     assert!(!cpython.iter().any(|line| line.contains("# Guide")));
 
-    let pyrun_rs = register_with_runner(dir.path(), "pyrun-rs-jsonl", print_guide)
-        .await
-        .unwrap();
+    let pyrun_rs = register_with_runner(dir.path(), "pyrun-rs-jsonl", print_guide).await;
     let (guide, shared) = pyrun_rs.split_last().unwrap();
     assert!(
         guide.ends_with("<pyrun-guide>\n# Guide\n\n| a | b |\n</pyrun-guide>"),
@@ -62,9 +58,7 @@ async fn the_model_gets_the_language_guide_of_pyrun_rs_only() {
         .collect();
     assert_eq!(shared, without_helpers);
 
-    let error = register_with_runner(dir.path(), "pyrun-rs-jsonl", "echo no guide >&2; exit 3")
-        .await
-        .unwrap_err();
-    assert!(error.contains("Cannot read the language guide of"), "{error}");
-    assert!(error.contains("exit status: 3: no guide"), "{error}");
+    let broken = register_with_runner(dir.path(), "pyrun-rs-jsonl", "echo no guide >&2; exit 3").await;
+    assert_eq!(broken.len(), 1, "no guidelines of another runner: {broken:?}");
+    assert!(broken[0].contains("exit status: 3: no guide"), "{broken:?}");
 }

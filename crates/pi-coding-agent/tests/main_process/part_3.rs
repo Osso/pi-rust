@@ -424,6 +424,30 @@ fn direct_rpc_pyrun_calls_keep_no_state_and_reject_a_session_id() {
     }
 }
 
+/// A runner problem is limited to pyrun_eval: Pi starts, and each local call reports the reason.
+#[test]
+fn an_unusable_configured_pyrun_runner_fails_only_its_calls() {
+    let fixture = fixture();
+    write_isolated_tool_settings(&fixture);
+    let missing = fixture.work.join("missing-runner");
+    let guideless = fixture.work.join("pyrun-rs-jsonl");
+    crate::shared_executable_script::write_executable_script(&guideless, "#!/bin/sh\necho no guide >&2\nexit 3\n");
+    for (runner, reason) in [
+        (missing, "is not an available executable"),
+        (guideless, "exit status: 3: no guide"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+        command
+            .args(["--mode", "rpc", "--offline", "--no-session"])
+            .env("PI_PYRUN_RUNNER_COMMAND", &runner);
+        let mut rpc = spawn_rpc_command(&fixture, command);
+        let response = rpc_pyrun(&mut rpc, "call", serde_json::json!({"code": "1"}));
+        let text = response.to_string();
+        assert!(text.contains(reason), "{response}");
+        assert!(text.contains(runner.to_str().unwrap()), "{response}");
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn an_orderly_shutdown_ends_a_foreground_evaluation_without_a_session_file() {

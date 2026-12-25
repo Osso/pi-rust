@@ -143,9 +143,13 @@ fn lookup_runner_environment(env: Option<&[(JsString, JsString)]>, key: &str) ->
 
 /// Command availability does not parse the runner's arguments.
 pub fn resolve_pyrun_runner_command(env: Option<&[(JsString, JsString)]>) -> JsString {
+    configured_pyrun_runner_command(env).unwrap_or_else(|| "pyrun-jsonl".into())
+}
+
+/// The runner that the environment names, if any.
+pub fn configured_pyrun_runner_command(env: Option<&[(JsString, JsString)]>) -> Option<JsString> {
     lookup_runner_environment(env, "PI_PYRUN_RUNNER_COMMAND")
         .or_else(|| lookup_runner_environment(env, "PI_PYRUN_RUNNER"))
-        .unwrap_or_else(|| "pyrun-jsonl".into())
 }
 
 /// `resolvePyrunRunnerOptions`.

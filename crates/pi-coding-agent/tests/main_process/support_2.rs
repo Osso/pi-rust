@@ -125,19 +125,16 @@ pub(super) fn run_extensions_with_optional_executables(fixture: &Fixture, missin
     if missing != Some("browser-cli") {
         std::os::unix::fs::symlink("/bin/true", bin.join("browser-cli")).expect("browser-cli fixture");
     }
-    let configured_command = |name| {
-        if Some(name) == missing {
-            bin.join(name)
-        } else {
-            PathBuf::from("/bin/true")
-        }
-    };
+    if missing != Some("pyrun") {
+        std::os::unix::fs::symlink("/bin/true", bin.join("pyrun-jsonl")).expect("pyrun-jsonl fixture");
+    }
     let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
     command
         .arg("extensions")
         .current_dir(&fixture.work)
         .env("PATH", &bin)
-        .env("PI_PYRUN_RUNNER_COMMAND", configured_command("pyrun"));
+        .env_remove("PI_PYRUN_RUNNER_COMMAND")
+        .env_remove("PI_PYRUN_RUNNER");
     run(&mut command, &environment(fixture, &fixture.package_dir))
 }
 

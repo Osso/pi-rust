@@ -378,7 +378,7 @@ fn default_prompt_guidelines() -> Vec<JsString> {
 
 /// The guidelines for the configured runner. pyrun-rs is not CPython, so its own language guide
 /// replaces the pyrun-jsonl helper lines.
-fn runner_prompt_guidelines(command: &JsString) -> Result<Vec<JsString>, HandlerError> {
+fn runner_prompt_guidelines(command: &JsString) -> Result<Vec<JsString>, JsString> {
     let executable = encode_node_utf8(command);
     if Path::new(&executable).file_name() != Some(PYRUN_RS_RUNNER.as_ref()) {
         return Ok(default_prompt_guidelines());
@@ -395,9 +395,8 @@ fn runner_prompt_guidelines(command: &JsString) -> Result<Vec<JsString>, Handler
     Ok(shared.chain([guide]).collect())
 }
 
-fn read_runner_guide(command: &JsString) -> Result<JsString, HandlerError> {
-    let failure =
-        |reason: String| HandlerError::new(js_format!("Cannot read the language guide of {}: {}", command, reason));
+fn read_runner_guide(command: &JsString) -> Result<JsString, JsString> {
+    let failure = |reason: String| js_format!("Cannot read the language guide of {}: {}", command, reason);
     let output = std::process::Command::new(encode_node_utf8(command))
         .arg("--guide")
         .env_clear()
@@ -499,9 +498,9 @@ fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> 
 
 /// `pyrunExtension`.
 pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions) -> Result<(), HandlerError> {
-    if !is_pyrun_runner_available()? {
+    let Some(RunnerSetup { guidelines, problem }) = inspect_runner()? else {
         return Ok(());
-    }
+    };
     let dispatch_pi_request = create_pyrun_pi_dispatcher(pi, &options);
     register_detached_pyrun_bridge(pi, dispatch_pi_request.clone())?;
     let bwrap_command = resolve_bwrap_command(&options);
@@ -510,6 +509,9 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     let options_for_evaluate = options.clone();
     let bwrap_for_evaluate = bwrap_command.clone();
     let evaluate: PyrunEvaluate = Arc::new(move |params, ctx, on_update, signal, tool_call_id| {
+        if let Some(problem) = problem.clone().filter(|_| params.host.is_none()) {
+            return Box::pin(async move { Err(HandlerError::new(problem)) });
+        }
         let dispatch = Arc::clone(&dispatch_for_evaluate);
         let options = options_for_evaluate.clone();
         let bwrap_command = bwrap_for_evaluate.clone();
@@ -524,9 +526,7 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
     let definition_options = PyrunToolDefinitionOptions {
-        prompt_guidelines: Some(runner_prompt_guidelines(&super::runner::resolve_pyrun_runner_command(
-            None,
-        ))?),
+        prompt_guidelines: Some(guidelines),
         ..Default::default()
     };
     pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, definition_options), Some(resume))?;
@@ -534,10 +534,38 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     Ok(())
 }
 
-fn is_pyrun_runner_available() -> Result<bool, HandlerError> {
+/// What the model is told about the runner, and why local calls cannot run, if they cannot.
+struct RunnerSetup {
+    guidelines: Vec<JsString>,
+    problem: Option<JsString>,
+}
+
+/// `None` when Pyrun, which is optional, is neither configured nor installed. A problem with a
+/// configured runner is not a load error, because Pi does not start with a failed extension.
+fn inspect_runner() -> Result<Option<RunnerSetup>, HandlerError> {
     let command = super::runner::resolve_pyrun_runner_command(None);
-    crate::utils::executable::is_executable_available(&command, &Default::default())
-        .map_err(|error| HandlerError::new(error.message.clone()))
+    let available = crate::utils::executable::is_executable_available(&command, &Default::default())
+        .map_err(|error| HandlerError::new(error.message.clone()))?;
+    let guidelines = if available {
+        runner_prompt_guidelines(&command)
+    } else if super::runner::configured_pyrun_runner_command(None).is_some() {
+        Err(js_format!(
+            "The configured Pyrun runner {} is not an available executable. Check PI_PYRUN_RUNNER_COMMAND or PI_PYRUN_RUNNER.",
+            command
+        ))
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(match guidelines {
+        Ok(guidelines) => RunnerSetup {
+            guidelines,
+            problem: None,
+        },
+        Err(problem) => RunnerSetup {
+            guidelines: vec![js_format!("pyrun_eval cannot run code on this machine: {}", problem)],
+            problem: Some(problem),
+        },
+    }))
 }
 
 /// The configured bwrap command, then `PI_BWRAP_COMMAND`, then `bwrap`.

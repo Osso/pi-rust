@@ -166,6 +166,8 @@ fn first_party_factory_is_enabled(name: &str, orchestration_enabled: bool) -> Re
             return Ok(orchestration_enabled);
         }
         "browser-cli" => name.into(),
+        // The extension reports a configured runner that is missing.
+        "pyrun" if pyrun::runner::configured_pyrun_runner_command(None).is_some() => return Ok(true),
         "pyrun" => pyrun::runner::resolve_pyrun_runner_command(None),
         _ => return Ok(true),
     };
