@@ -39,7 +39,7 @@ fn session_root_reference_survives_metadata_refresh_and_archive() {
     // Reopen a v15 database without the additive identity columns.
     connection
         .execute_batch(
-            "DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
+            "DROP TRIGGER authsudo_archive_foreign_root; DROP TRIGGER authsudo_delete_foreign_root; DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
         DROP INDEX session_metadata_unset_root_idx; ALTER TABLE session_metadata DROP COLUMN root_ref;
         ALTER TABLE session_metadata DROP COLUMN server_managed;",
         )
@@ -118,7 +118,7 @@ fn an_old_control_db_gains_the_tool_session_column() {
     let connection = rusqlite::Connection::open(&db).unwrap();
     connection
         .execute_batch(
-            "DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
+            "DROP TRIGGER authsudo_archive_foreign_root; DROP TRIGGER authsudo_delete_foreign_root; DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
             ALTER TABLE session_metadata DROP COLUMN tool_session;",
         )
         .unwrap();
@@ -153,18 +153,32 @@ fn an_old_control_db_gains_the_tool_session_column() {
 fn foreign_root_state_follows_the_local_sessions_of_the_tree() {
     let (_directory, db) = temp_db();
     let state = || dbops::read_foreign_root_state(&db.as_str().into(), "remote/root").unwrap();
-    assert_eq!(state(), "deleted");
-    for (path, id) in [("/a.jsonl", "a"), ("/b.jsonl", "b")] {
+    assert_eq!(state(), ("deleted", 0));
+    let add = |path: &str, id: &str| {
         let mut child = metadata(path, id, None);
         child.is_subagent = Some(true);
         child.parent_session_path = Some("pi-host://remote/root/agent".into());
         write_session_metadata(db.as_str(), &child).unwrap();
-    }
-    assert_eq!(state(), "active");
+    };
+    add("/a.jsonl", "a");
+    add("/b.jsonl", "b");
+    assert_eq!(state(), ("active", 0));
     archive_session(db.as_str(), "/a.jsonl").unwrap();
-    assert_eq!(state(), "active");
+    assert_eq!(state(), ("active", 0));
     archive_session(db.as_str(), "/b.jsonl").unwrap();
-    assert_eq!(state(), "archived");
+    assert_eq!(state(), ("archived", 1));
+    add("/c.jsonl", "c");
+    assert_eq!(state(), ("active", 1), "a new session does not get the old generation");
+    remove_session_metadata(db.as_str(), "/c.jsonl").unwrap();
+    add("/tool.jsonl", "tool");
+    dbops::register_server_session(&db.as_str().into(), &"/tool.jsonl".into(), None, true, None).unwrap();
+    remove_session_metadata(db.as_str(), "/tool.jsonl").unwrap();
+    add("/d.jsonl", "d");
+    assert_eq!(
+        state(),
+        ("active", 2),
+        "deleting the last active session ends the approval too"
+    );
 }
 
 #[test]

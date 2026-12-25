@@ -361,8 +361,7 @@ async fn attested_session(
     };
     let db = approver.db.clone();
     let workers = Arc::clone(&approver.workers);
-    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
-    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &host, &workers))
+    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &workers))
         .await
         .map_err(|_| json!({"status":"error"}))?;
     if authsudo && attested["status"] == "known" {

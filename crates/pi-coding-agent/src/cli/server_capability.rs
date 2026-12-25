@@ -316,8 +316,8 @@ async fn attest(
             .await
             .map_err(|error| error.to_string());
     }
-    let (db, host) = (signer.db.clone(), signer.host.clone());
-    let reply = tokio::task::spawn_blocking(move || resolve_process(request, &db, &host, &workers))
+    let db = signer.db.clone();
+    let reply = tokio::task::spawn_blocking(move || resolve_process(request, &db, &workers))
         .await
         .map_err(|error| error.to_string())?;
     if reply["status"] == "error" {

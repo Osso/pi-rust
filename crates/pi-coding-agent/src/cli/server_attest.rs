@@ -254,7 +254,7 @@ pub(super) async fn origin_local_network(origin: &HubRequest, host: &str, root_h
 fn resolve(request: Request, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
     match request {
         Request::Root(request) => resolve_root(&request.root_ref, db, host),
-        Request::Process(request) => resolve_process(request, db, host, workers),
+        Request::Process(request) => resolve_process(request, db, workers),
     }
 }
 
@@ -269,7 +269,7 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
     if root_host != host {
         return match read_foreign_root_state(db, root_ref) {
             // Only a main session of this host can sign a deployment.
-            Ok(state) => root_reply(state, 0, false, |_| false),
+            Ok((state, generation)) => root_reply(state, generation, false, |_| false),
             Err(error) => database_error(error),
         };
     }
@@ -367,7 +367,7 @@ fn read_registered_processes(
     Ok(registered)
 }
 
-pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
+pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
     let registered = match read_registered_processes(db, workers) {
         Ok(registered) => registered,
         Err(error) => return database_error(error),
@@ -379,11 +379,7 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str
         Ok(Some(identity)) if chain_is_live(&chain) => {
             let mut reply = serde_json::to_value(&identity).expect("session identity is serializable");
             if identity.state == "active" {
-                let local = identity
-                    .root_ref
-                    .split_once('/')
-                    .is_some_and(|(owner, _)| owner == host);
-                reply["authsudoGeneration"] = json!(if local { identity.authsudo_generation } else { 0 });
+                reply["authsudoGeneration"] = json!(identity.authsudo_generation);
                 for flag in ATTESTED_FLAGS {
                     match read_session_capability(db, flag, identity.session_path.as_str()) {
                         Ok(enabled) => reply[flag.field()] = json!(enabled),
@@ -597,6 +593,10 @@ mod tests {
         register_server_session(&db, &"/child.jsonl".into(), Some("foreign/root"), false, None).unwrap();
         assert_eq!(call(&name, b"{\"rootRef\":\"foreign/root\"}\n").await, active(0));
         assert_eq!(attest(&name, pid, start).await["authsudoGeneration"], 0);
+        archive_session(&db, "/child.jsonl").unwrap();
+        unarchive_session(&db, "/child.jsonl").unwrap();
+        assert_eq!(call(&name, b"{\"rootRef\":\"foreign/root\"}\n").await, active(1));
+        assert_eq!(attest(&name, pid, start).await["authsudoGeneration"], 1);
         task.abort();
     }
 
@@ -607,7 +607,7 @@ mod tests {
         seed_session(&db, "root");
         with_control_db(&db, |conn| {
             conn.execute_batch(
-                "DROP TRIGGER IF EXISTS authsudo_archive_root;
+                "DROP TRIGGER authsudo_archive_foreign_root; DROP TRIGGER authsudo_delete_foreign_root; DROP TRIGGER IF EXISTS authsudo_archive_root;
                                 DROP TABLE IF EXISTS authsudo_root_generations;
                                 UPDATE session_metadata SET archived_at='2026-12-01' WHERE id='root';",
             )?;
@@ -814,12 +814,12 @@ mod tests {
         };
         let live: WorkerSnapshot = Arc::new(move || vec![(identity.clone(), "owner".into())]);
         assert_eq!(
-            resolve_process(request(), &db, "test-host", &live)["sessionId"],
+            resolve_process(request(), &db, &live)["sessionId"],
             "owner",
             "tool session: {tool_session}"
         );
         worker.kill().await.unwrap();
-        assert_eq!(resolve_process(request(), &db, "test-host", &live)["status"], "unknown");
+        assert_eq!(resolve_process(request(), &db, &live)["status"], "unknown");
     }
 
     #[tokio::test]

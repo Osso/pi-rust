@@ -363,6 +363,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     add_missing_session_metadata_columns(db)?;
     super::session_roots::migrate_session_roots(db)?;
     migrate_authsudo_generations(db)?;
+    migrate_foreign_root_generations(db)?;
     db.execute_batch(SESSION_METADATA_INDEXES_SQL)?;
     migrate_legacy_session_names(db, self_restart_process_id)?;
     add_missing_coordination_columns(db)?;
@@ -453,6 +454,41 @@ fn migrate_authsudo_generations(db: &Connection) -> Result<(), ControlDbError> {
     })
 }
 
+/// A root without its own session here lives on another host. Its generation advances when its last
+/// active local session is archived or deleted, so an approval does not return with a later session.
+/// The removal of a tool session does not count: it ends with its worker, not with the root.
+fn migrate_foreign_root_generations(db: &Connection) -> Result<(), ControlDbError> {
+    if schema_object_exists(db, "trigger", "authsudo_archive_foreign_root")? {
+        return Ok(());
+    }
+    let advance_unless_active = |row: &str| {
+        format!(
+            "INSERT INTO authsudo_root_generations(root_ref, generation)
+             SELECT {row}.root_ref, 1 WHERE NOT EXISTS (
+                SELECT 1 FROM session_metadata WHERE root_ref = {row}.root_ref
+                  AND (archived_at IS NULL OR id = substr(root_ref, instr(root_ref, '/') + 1)))
+             ON CONFLICT(root_ref) DO UPDATE SET generation = generation + 1;"
+        )
+    };
+    with_immediate_transaction(db, |db| {
+        db.execute_batch(&format!(
+            "INSERT OR IGNORE INTO authsudo_root_generations(root_ref, generation)
+             SELECT root_ref, 1 FROM session_metadata WHERE root_ref IS NOT NULL
+             GROUP BY root_ref HAVING COUNT(*) FILTER (WHERE archived_at IS NULL) = 0;
+             CREATE TRIGGER IF NOT EXISTS authsudo_archive_foreign_root AFTER UPDATE OF archived_at ON session_metadata
+             WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL
+             BEGIN {} END;
+             CREATE TRIGGER IF NOT EXISTS authsudo_delete_foreign_root AFTER DELETE ON session_metadata
+             WHEN OLD.archived_at IS NULL AND OLD.tool_session = 0
+               AND substr(OLD.root_ref, instr(OLD.root_ref, '/') + 1) != OLD.id
+             BEGIN {} END;",
+            advance_unless_active("NEW"),
+            advance_unless_active("OLD"),
+        ))?;
+        Ok(())
+    })
+}
+
 fn add_missing_coordination_columns(db: &Connection) -> Result<(), ControlDbError> {
     add_missing_runtime_mailbox_listener_columns(db)?;
     add_missing_architect_request_columns(db)?;
@@ -476,10 +512,14 @@ fn assert_supported_control_db_schema_version(db: &Connection) -> Result<(), Con
 }
 
 fn table_exists(db: &Connection, name: &str) -> Result<bool, ControlDbError> {
+    schema_object_exists(db, "table", name)
+}
+
+fn schema_object_exists(db: &Connection, kind: &str, name: &str) -> Result<bool, ControlDbError> {
     Ok(db
         .query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-            params![name],
+            "SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?",
+            params![kind, name],
             |_| Ok(()),
         )
         .optional()?

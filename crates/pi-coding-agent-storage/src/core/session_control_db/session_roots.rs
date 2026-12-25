@@ -183,21 +183,24 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
     })
 }
 
-/// State of a root session that lives on another host, as seen from its local descendants:
-/// `active` while any local session of the tree is not archived, `archived` when all are,
-/// and `deleted` when this host has no session of the tree.
-pub fn read_foreign_root_state(db_path: &JsString, root_ref: &str) -> Result<&'static str, ControlDbError> {
+/// State and approval generation of a root session that lives on another host, as seen from its
+/// local descendants: `active` while any local session of the tree is not archived, `archived`
+/// when all are, and `deleted` when this host has no session of the tree.
+pub fn read_foreign_root_state(db_path: &JsString, root_ref: &str) -> Result<(&'static str, u64), ControlDbError> {
     with_control_db(db_path, |db| {
-        let (sessions, active): (u64, u64) = db.query_row(
-            "SELECT COUNT(*), COUNT(*) FILTER (WHERE archived_at IS NULL) FROM session_metadata WHERE root_ref = ?",
+        let (sessions, active, generation): (u64, u64, u64) = db.query_row(
+            "SELECT COUNT(*), COUNT(*) FILTER (WHERE archived_at IS NULL),
+                COALESCE((SELECT generation FROM authsudo_root_generations WHERE root_ref = ?1), 0)
+             FROM session_metadata WHERE root_ref = ?1",
             [root_ref],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
-        Ok(match (sessions, active) {
+        let state = match (sessions, active) {
             (0, _) => "deleted",
             (_, 0) => "archived",
             _ => "active",
-        })
+        };
+        Ok((state, generation))
     })
 }
 

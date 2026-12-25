@@ -53,14 +53,13 @@ pub(in crate::cli) fn classify_socket_peer(state: &Arc<ServerState>, pid: Option
 #[cfg(target_os = "linux")]
 fn attested_session_id(state: &Arc<ServerState>, pid: u32) -> Option<String> {
     let identity = crate::core::runtime_process::read_process_identity(pid).ok()?;
-    let host = server_host_id();
     let db = control_db_path().ok()?;
     let request = super::server_attest::ProcessRequest {
         pid,
         start_time: identity.start_time_ticks,
     };
     let workers = super::server_attest::worker_snapshot(Arc::clone(state));
-    let reply = super::server_attest::resolve_process(request, &db, &encode_node_utf8(&host), &workers);
+    let reply = super::server_attest::resolve_process(request, &db, &workers);
     (reply["status"] == "known")
         .then(|| reply["sessionId"].as_str().map(str::to_owned))
         .flatten()
