@@ -221,7 +221,7 @@ fn pyrun_parameters() -> serde_json::Value {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
             "code": {"type": "string", "description": "Python source to evaluate."},
-            "session_id": {"type": "string", "description": "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour."}
+            "session_id": {"type": "string", "description": "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour. Secrets Broker tools (for example mysql-gc) reject calls from a named session: run them without session_id."}
         },
         "required": ["code"]
     })
