@@ -671,3 +671,30 @@ fn expired_job_directories_are_pruned_by_a_session_and_not_by_help() {
         "a started session must clean up expired job directories"
     );
 }
+
+/// Maintenance report 2026-12-25: a session start waited 128 s for the job cleanup.
+#[test]
+fn a_session_answers_before_the_job_cleanup_is_finished() {
+    let fixture = fixture();
+    let jobs = fixture.agent_dir.join("detached-jobs/deleted-session");
+    let two_days_ago = std::time::SystemTime::now() - Duration::from_secs(48 * 60 * 60);
+    for index in 0..20_000 {
+        let job = jobs.join(format!("bash_{index}"));
+        std::fs::create_dir_all(&job).expect("job directory");
+        std::fs::File::open(&job)
+            .and_then(|directory| directory.set_modified(two_days_ago))
+            .expect("expired job directory");
+    }
+    let remaining = || std::fs::read_dir(&jobs).expect("job directories").count();
+
+    let mut rpc = spawn_rpc(&fixture, &[]);
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    rpc.response("state");
+    assert!(remaining() > 0, "the session start must not wait for the job cleanup");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while remaining() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(remaining(), 0, "the cleanup must finish in the background");
+}
