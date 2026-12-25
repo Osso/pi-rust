@@ -114,15 +114,19 @@ fn own_uid() -> u32 {
 
 impl Fixture {
     async fn ask(&self, pid: u32, start: u64, timeout_secs: u64) -> UnixStream {
-        let addr = SocketAddr::from_abstract_name(&self.name).unwrap();
-        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).unwrap();
-        stream.set_nonblocking(true).unwrap();
-        let mut stream = UnixStream::from_std(stream).unwrap();
         let request = json!({
             "pid":pid,"startTime":start,"title":"Secrets Broker","message":"Unlock mysql-gc:prod?",
             "detail":"Requested by mysql","options":["Allow once","Allow for this pi session","Deny"],
             "timeoutSecs":timeout_secs
         });
+        self.send(request).await
+    }
+
+    async fn send(&self, request: Value) -> UnixStream {
+        let addr = SocketAddr::from_abstract_name(&self.name).unwrap();
+        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let mut stream = UnixStream::from_std(stream).unwrap();
         // A refused peer may be closed before the request is written.
         if let Err(error) = stream.write_all(format!("{request}\n").as_bytes()).await {
             assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
@@ -179,20 +183,12 @@ impl Fixture {
 
     /// Connects like authd: an `Allow authsudo approval` prompt with the session-grant choices.
     async fn ask_authd(&self, pid: u32, start: u64, timeout_secs: u64) -> UnixStream {
-        let addr = SocketAddr::from_abstract_name(&self.name).unwrap();
-        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).unwrap();
-        stream.set_nonblocking(true).unwrap();
-        let mut stream = UnixStream::from_std(stream).unwrap();
         let request = json!({
             "pid":pid,"startTime":start,"title":"Allow authsudo approval","message":"Allow authsudo for this Pi session?",
             "detail":"Requested by authd","options":["Allow for this pi session","Deny"],
             "timeoutSecs":timeout_secs
         });
-        // A refused peer may be closed before the request is written.
-        if let Err(error) = stream.write_all(format!("{request}\n").as_bytes()).await {
-            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
-        }
-        stream
+        self.send(request).await
     }
 
     /// Answers like a signed authsudo approval: the frame carries `authsudoProof` over the decision.
@@ -522,9 +518,12 @@ async fn authsudo_cancel_requires_a_signed_proof() {
     assert!(fixture.listed().await.is_empty());
 }
 
-#[tokio::test]
-async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub() {
-    let key = Ed25519KeyPair::generate().unwrap();
+const FOREIGN_ROOT: &str = "origin-host/root-session";
+
+type HubFrames = Arc<Mutex<Vec<String>>>;
+
+/// A tool session of `FOREIGN_ROOT`, the hub frames sent for it, and its home host's authsudo grant.
+fn foreign_root_fixture(key: &Ed25519KeyPair) -> (Fixture, HubFrames, Arc<std::sync::atomic::AtomicBool>) {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let (asked_hub, enabled_hub) = (Arc::clone(&asked), Arc::clone(&enabled));
@@ -547,20 +546,26 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
         Some(STANDARD.encode(key.public_key().as_ref())),
         Some(hub),
     );
-    let root = "origin-host/root-session";
     let db = JsString::from(fixture._dir.path().join("control.sqlite").to_str().unwrap());
     with_control_db(&db, |conn| {
         conn.execute(
             "UPDATE session_metadata SET tool_session = 1, root_ref = ? WHERE id = ?",
-            [root, fixture.session.as_str()],
+            [FOREIGN_ROOT, fixture.session.as_str()],
         )?;
         Ok(())
     })
     .unwrap();
+    (fixture, asked, enabled)
+}
+
+#[tokio::test]
+async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let (fixture, asked, enabled) = foreign_root_fixture(&key);
     let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
     let question = fixture.wait_listed(1).await.remove(0);
     assert_eq!(question["authsudo"], true);
-    assert_eq!(question["rootRef"], root);
+    assert_eq!(question["rootRef"], FOREIGN_ROOT);
     let frames = asked.lock().unwrap().clone();
     let frame: serde_json::Value = serde_json::from_str(&frames[0]).unwrap();
     assert_eq!(frame["type"], "check_remote_authsudo");
@@ -585,4 +590,43 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
     let mut refused = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
     assert_eq!(reply_line(&mut refused).await, Some(json!({"status":"error"})));
     assert!(fixture.wait_listed(0).await.is_empty());
+}
+
+/// Incident 2026-12-23: a config-guard file question of an agent-server root needed an authsudo
+/// grant on aso, so it was refused without a prompt.
+#[tokio::test]
+async fn file_question_of_a_foreign_root_needs_no_authsudo_grant() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let (fixture, asked, enabled) = foreign_root_fixture(&key);
+    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let request = |kind: &str| {
+        json!({
+            "kind":kind,"pid":std::process::id(),"startTime":fixture.start,"title":"File access",
+            "message":"Allow rg to read portals.conf?","detail":"Requested by config-guard",
+            "options":["Allow once","Deny"],"timeoutSecs":60
+        })
+    };
+    for kind in ["authsudo", "other"] {
+        let mut refused = fixture.send(request(kind)).await;
+        assert_eq!(
+            reply_line(&mut refused).await,
+            Some(json!({"status":"error"})),
+            "{kind}"
+        );
+    }
+    asked.lock().unwrap().clear();
+
+    let mut authd = fixture.send(request("file")).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    assert_eq!(question["rootRef"], FOREIGN_ROOT);
+    assert!(asked.lock().unwrap().is_empty());
+    let answer = json!({"answers":{"Allow rg to read portals.conf?\n\nRequested by config-guard":"Allow once"}});
+    let unsigned = fixture.answer(&question, answer.clone()).await;
+    assert_eq!(unsigned["success"], false, "{unsigned}");
+    let answered = fixture.answer_signed(&question, answer, &key, [5; 16]).await;
+    assert_eq!(answered["success"], true, "{answered}");
+    assert_eq!(
+        reply_line(&mut authd).await,
+        Some(json!({"status":"answered","choice":"Allow once"}))
+    );
 }
