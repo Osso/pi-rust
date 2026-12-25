@@ -122,21 +122,15 @@ async fn pyrun_gets_computer_use_only_while_the_session_flag_is_on() {
                 install_pyrun_extension(api, PyrunExtensionOptions::default()).unwrap();
             })
             .await;
-        // A named session: a toggle must not reuse the Python started with the old environment.
-        let probe = serde_json::json!({
-            "code": "import os\nprint(os.environ.get('PI_COMPUTER_USE', 'absent'), ctx.get('runner', 'new'))\nctx['runner'] = 'reused'",
-            "session_id": "probe",
-        });
-        let first = run_tool(&tool, &harness, probe.clone()).await;
-        assert_eq!(first, "absent new", "{profile}: off");
-        session.set_computer_use(true);
-        let enabled = run_tool(&tool, &harness, probe.clone()).await;
-        assert_eq!(enabled, "1 new", "{profile}: on, in a new runner");
-        session.set_computer_use(false);
-        let disabled = run_tool(&tool, &harness, probe).await;
+        let probe = serde_json::json!({"code": "import os\nprint(os.environ.get('PI_COMPUTER_USE', 'absent'))"});
         assert_eq!(
-            disabled, "absent reused",
-            "{profile}: off again, back in the first runner"
+            run_tool(&tool, &harness, probe.clone()).await,
+            "absent",
+            "{profile}: off"
         );
+        session.set_computer_use(true);
+        assert_eq!(run_tool(&tool, &harness, probe.clone()).await, "1", "{profile}: on");
+        session.set_computer_use(false);
+        assert_eq!(run_tool(&tool, &harness, probe).await, "absent", "{profile}: off again");
     }
 }

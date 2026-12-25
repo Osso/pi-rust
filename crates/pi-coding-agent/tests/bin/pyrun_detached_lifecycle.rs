@@ -6,7 +6,6 @@ use pi_coding_agent::bundled_extensions::pyrun::{
     detached_runner::run_detached_pyrun_runner,
     eval_tool::PyrunEvalParams,
     runner::PyrunRunnerOptions,
-    session_proxy::{PYRUN_SESSION_PROXY_MODE, run_pyrun_session_proxy},
 };
 use pi_coding_agent::core::{
     extensions::create_extension_runtime,
@@ -41,13 +40,6 @@ fn main() {
     }
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {
-        if let Err(error) = run_pyrun_session_proxy() {
-            eprintln!("{}", json::encode_node_utf8(&error));
-            std::process::exit(1);
-        }
-        return;
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -62,9 +54,8 @@ fn main() {
         run_fresh_evaluation(FreshRun::Foreground).await;
         run_fresh_evaluation(FreshRun::Detached).await;
         run_fresh_evaluation(FreshRun::DetachedCompletesBeforeObserved).await;
-        run_named_evaluations().await;
     });
-    println!("PASS: fresh and named Pyrun evaluations complete through the real runner");
+    println!("PASS: Pyrun evaluations complete through the real runner");
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,7 +105,6 @@ async fn run_fresh_evaluation(run: FreshRun) {
         })),
         params: PyrunEvalParams {
             code: if detach { "detached" } else { "foreground" }.into(),
-            session_id: None,
             ..Default::default()
         },
         pi_bridge_enabled: false,
@@ -196,112 +186,6 @@ async fn create_pyrun_lifecycle_harness(
     options.session_manager = Arc::new(Mutex::new(session));
     let harness = bundled::Harness::new(Vec::new(), create_extension_runtime(), options).await;
     (session_path, store, harness)
-}
-
-async fn run_named_evaluations() {
-    let directory = tempfile::tempdir().unwrap();
-    let cwd = directory.path().to_str().unwrap();
-    let control_path: JsString = directory.path().join("control.sqlite").to_str().unwrap().into();
-    let (session_path, store, harness) = create_pyrun_lifecycle_harness(cwd, &control_path).await;
-    let registry = Arc::new(ToolDetachRegistry::new());
-    let runner_path = directory.path().join("runner.py");
-    std::fs::write(
-        &runner_path,
-        r#"
-import json, os, sys
-ctx = globals().setdefault("ctx", {})
-for line in sys.stdin:
-    request = json.loads(line)
-    session = request.get("session_id") or "unnamed"
-    ctx["calls"] = ctx.get("calls", 0) + 1
-    value = {"calls":ctx["calls"],"cwd":os.getcwd(),"pid":os.getpid(),"session":session}
-    if request["code"].startswith("bridge"):
-        print(json.dumps({"type":"pi_request","id":1,"method":"echo","params":{"ok":True}}), flush=True)
-        value["bridge"] = json.loads(sys.stdin.readline())
-    print(json.dumps({"type":"completed","value":value}), flush=True)
-"#,
-    )
-    .unwrap();
-    let runner_options = PyrunRunnerOptions {
-        command: Some("python3".into()),
-        args: Some(vec![runner_path.to_str().unwrap().into()]),
-        ..Default::default()
-    };
-    let script_root = std::path::Path::new(&json::encode_node_utf8(&session_path))
-        .file_stem()
-        .unwrap()
-        .to_owned();
-    let job_root = directory.path().join("detached-jobs").join(script_root);
-    let mut named_pid = None;
-    let mut unnamed_pid = None;
-    for (agent_id, session_id, expected_calls) in [
-        ("pyrun_5", Some(""), 1),
-        ("pyrun_1", Some("work"), 1),
-        ("pyrun_2", None, 1),
-        ("pyrun_3", Some("work"), 2),
-        ("pyrun_4", Some("work"), 3),
-    ] {
-        let mut ctx = harness.context();
-        ctx.tool_execution_started_at = Some(pi_js_compat::date::js_now_millis());
-        let result = run_durable_detachable_pyrun_evaluation(DurablePyrunEvaluationInput {
-            agent_id: Some(agent_id.into()),
-            ctx,
-            detach_registry: registry.clone(),
-            dispatch_pi_request: Arc::new(|_, _, _, _| Box::pin(async { Ok(Some(json!({"ok": true}))) })),
-            on_update: None,
-            params: PyrunEvalParams {
-                code: if agent_id == "pyrun_4" {
-                    format!("bridge {agent_id}")
-                } else {
-                    format!("probe {agent_id}")
-                }
-                .into(),
-                session_id: session_id.map(JsString::from),
-                ..Default::default()
-            },
-            pi_bridge_enabled: false,
-            tool_call_id: Some(format!("call-{agent_id}").into()),
-            runner_options: runner_options.clone(),
-            signal: None,
-            store: store.clone(),
-        })
-        .await
-        .unwrap();
-        let value = result.details.unwrap()["value"].clone();
-        assert_eq!(value["calls"], json!(expected_calls));
-        assert_eq!(value["cwd"], json!(cwd));
-        let named_session = session_id.filter(|id| !id.is_empty());
-        assert_eq!(value["session"], json!(named_session.unwrap_or("unnamed")));
-        if agent_id == "pyrun_4" {
-            assert_eq!(value["bridge"], json!({"id": 1, "result": {"ok": true}}));
-        }
-        assert_session_manifest(&job_root.join(agent_id), session_id);
-        let pid = value["pid"].as_u64().unwrap();
-        if named_session.is_some() {
-            if let Some(previous) = named_pid {
-                assert_eq!(pid, previous);
-            }
-            named_pid = Some(pid);
-        } else {
-            unnamed_pid = Some(pid);
-        }
-    }
-    assert_ne!(named_pid, unnamed_pid);
-    assert!(!registry.has_running());
-}
-
-fn assert_session_manifest(job_directory: &std::path::Path, session_id: Option<&str>) {
-    use pi_coding_agent::bundled_extensions::pyrun::detached_runner::read_detached_pyrun_launch_manifest;
-
-    let path = job_directory.join("launch.json");
-    let manifest = read_detached_pyrun_launch_manifest(&path.to_str().unwrap().into()).unwrap();
-    assert_eq!(manifest.data.params.session_id, session_id.map(JsString::from));
-    let expects_socket = session_id.is_some_and(|id| !id.is_empty());
-    assert_eq!(
-        manifest.data.session_socket_path.is_some(),
-        expects_socket,
-        "session {session_id:?}: the launch manifest must omit the proxy socket for unnamed calls"
-    );
 }
 
 fn block_until_job_completed(control: &JsString, session: &JsString) {

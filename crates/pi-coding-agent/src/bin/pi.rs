@@ -11,10 +11,10 @@ use pi_coding_agent::bundled_extensions::pyrun::detached_runner::run_detached_py
 use pi_coding_agent::cli_entry::{CliMain, run_cli_entry};
 use pi_coding_agent::core::detached_bash_runner::run_detached_bash_runner;
 use pi_coding_agent::core::self_restart::capture_process_executable;
-use pi_coding_agent::internal_runner::{DetachedRunnerHost, PYRUN_SESSION_PROXY_MODE};
+use pi_coding_agent::internal_runner::DetachedRunnerHost;
 use pi_coding_agent::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use pi_coding_agent::utils::chalk::Chalk;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::JsString;
 
 /// Internal runner host backed by the ported detached bash runner.
 struct CliDetachedRunnerHost;
@@ -78,19 +78,6 @@ fn main() -> ExitCode {
             Ok(service) => exit_code(pi_coding_agent::cli::windows_service::system::run_service(service)),
             Err(usage) => {
                 console_error(Chalk::stdout().red(format!("Error: {usage}")));
-                exit_code(1)
-            }
-        };
-    }
-    if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {
-        return match pi_coding_agent::internal_runner::run_internal_pyrun_session_proxy(&args) {
-            Some(Ok(())) => ExitCode::SUCCESS,
-            Some(Err(error)) => {
-                console_error(Chalk::stdout().red(format!("Error: {}", encode_node_utf8(&error))));
-                exit_code(1)
-            }
-            None => {
-                console_error(Chalk::stdout().red("Error: Pyrun session proxy dispatch failed".to_owned()));
                 exit_code(1)
             }
         };

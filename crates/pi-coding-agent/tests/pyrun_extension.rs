@@ -19,7 +19,7 @@ use pi_coding_agent::bundled_extensions::pyrun::index::{
 };
 use pi_coding_agent::bundled_extensions::pyrun::runner::{
     CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate,
-    PiRequest, PyrunProgressCallback, PyrunRunnerClient, PyrunRunnerOptions, resolve_pyrun_runner_options,
+    PiRequest, PyrunProgressCallback, PyrunRunner, PyrunRunnerOptions, resolve_pyrun_runner_options,
 };
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
@@ -50,8 +50,8 @@ fn write_runner(dir: &str, name: &str, body: &str) -> String {
     path.display().to_string()
 }
 
-fn runner_for(dir: &str) -> PyrunRunnerClient {
-    PyrunRunnerClient::new(PyrunRunnerOptions {
+fn runner_for(dir: &str) -> PyrunRunner {
+    PyrunRunner::new(PyrunRunnerOptions {
         command: Some(format!("{dir}/fake-pyrun").into()),
         args: Some(Vec::new()),
         env: Some(
@@ -73,7 +73,6 @@ fn params(code: &str) -> CanonicalPyrunEvalParams {
         code: code.into(),
         pi: None,
         pi_bridge: Some(false),
-        session_id: None,
         stream_console: Some(true),
     }
 }

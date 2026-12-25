@@ -100,7 +100,6 @@ Proof: `/tmp/pi-rust-repin2/ext-b/pyrun-detached-evaluation-tests.log`.
 | fresh detach, real ownership/activation, one terminal result, finalization and runner exit | same harness-free executable; checks completed revision 2 and registry cleanup |
 | concurrent detach (auto-detach timer plus explicit detach) registers once | `detach_state_fn` holds the ownership slot across check and register; `js_value_tests::concurrent_detach_calls_register_the_job_once` fails without it with `Could not own detached pyrun job: agent_exists` (`0d604779d`). Gap (OS fault): frozen stores ownership before the activation write and keeps it when the write fails; Rust stores it only after a successful write. Both KILL the runner and return false. |
 | foreground bridge claim/reply and detached lifetime | real runner bridge/process tests; activated detachment stops handling tool-call abort |
-| named proxy selection, manifest cwd/socket and fresh unnamed launch | `pyrun_detached_lifecycle` runs real named/unnamed detached evaluations through production dispatch |
 | restored-call identity ignores only volatile `params.pi` | native restore tests preserve collision rejection for every other parameter |
 | foreground bridge requests do not block observation; abandoned waits stop | real bridge tests plus the pinned evaluation-settled polling boundary |
 
@@ -114,7 +113,7 @@ failure-injection API was added.
 Re-pin `e731bb033`: commits `db3cc5876`, `6e01d873a`, `9896dc862`, `f6a242203`,
 `910da3f8c` and `84cee2faf` preserve streamed console in final/error results,
 reconstruct it during durable replay unless a canonical result follows truncation,
-reject an already-aborted call before runner launch, share the named-session proxy,
+reject an already-aborted call before runner launch, 
 and create the reported output file before returning a detached reference or
 settling cancellation. Proof: `streamed_console_is_preserved_in_final_results_and_runner_errors`,
 `replays_a_complete_terminal_result_without_launching_replacement_code`,
@@ -170,10 +169,7 @@ and the detached replay tests pass.
 
 Manifest version 4, optional `sessionSocketPath`, canonical checksum/JS number
 formatting, activation atomic write/read and invalid-manifest errors are compared
-bidirectionally with frozen in `differential_pyrun_detached`. Re-pin commit
-`9896dc862` adds the named session cwd to the detached client request; Rust reads it
-from the launch manifest's runner options. `pyrun_detached_lifecycle` proves the
-real named launch uses the session cwd. Invocation modes and launch errors retain
+bidirectionally with frozen in `differential_pyrun_detached`. Invocation modes and launch errors retain
 their existing focused tests. The compiled entry uses the production internal mode.
 
 Runner settlement races evaluation with the frozen one-second control poll,
@@ -200,11 +196,10 @@ entry's own frozen diagnostic, as mapped in `internal-runner`.
 | command/legacy environment resolution and JSON string-array arguments | native resolution tests; command-only registration does not parse arguments |
 | resolved option persistence; unset properties omitted | actual frozen resolver differential |
 | spawn, inherited/isolated/current overlay environment, explicit overrides | actual TS/native child environment differential |
-| process generation reuse, FIFO JSONL, final result tags and progress | real canonical Pyrun differential; scripted runner tests |
-| runner cwd, serialized startup and one in-flight request per generation | queue/cwd behavioral test exercises both cwd values and FIFO progress order |
+| JSONL, final result tags and progress | real canonical Pyrun differential; scripted runner tests |
+| runner cwd; one process per evaluation | `each_evaluation_has_its_own_process_that_ends_with_its_result` |
 | omitted versus explicit-null values and final-result key order | `pi_request_undefined_and_null_results_match_typescript_wire_format`; bidirectional `runnerWire` oracle cases |
-| two outstanding requests and callback failure isolation | actual frozen/native queued-request RED/GREEN; first rejects and second completes |
-| stdin/parse/abort rejection and generation exit rejection | request IDs model source object identity; abort/parse/spawn/stderr tests; `rejects_large_request_when_runner_exits_before_reading_stdin` closes the early-exit/EPIPE boundary |
+| stdin/parse/abort/exit rejection | abort/parse/spawn/stderr tests; `rejects_large_request_when_runner_exits_before_reading_stdin` closes the early-exit/EPIPE boundary |
 | pi_request handled null versus unhandled undefined | existing exact `{\"result\":null}` versus `{}` wire tests |
 | detached group / inherited group disposal and abort | real TS/native private parent/grandchild process-group differential; detached runner supplies its own PID |
 
@@ -213,45 +208,17 @@ exotic stdio/proc fault shapes and sorted native environment enumeration are
 repository-policy gaps. Native progress snapshots and owned return values follow
 the standing approvals.
 
-## session-proxy
+## session-proxy (removed 2026-12-25)
 
-One private Unix-socket proxy is keyed by persisted session path and runner
-command/arguments; the environment, name and cwd are not part of that key. The
-proxy hosts one Python interpreter per `session_id` and request cwd. Each client
-request carries cwd. Concurrent ensures share one startup; readiness is proven by
-a real connection before the socket path is returned.
-
-Re-pin `e731bb033`: `9896dc862` groups named sessions under one proxy and expires
-idle Python interpreters independently; `c6432ef6c` launches the proxy outside the
-Pi process tree and checks its reported PID during startup. Idle interpreters stop
-when their owner is gone, and the proxy removes its socket/log when no Python or
-connection remains.
-
-| Contract | Proof |
-| --- | --- |
-| one proxy for multiple names; separate Python `ctx` per name and cwd; cwd comes from each request | `one_proxy_hosts_named_sessions_and_separate_cwd_contexts` |
-| proxy is outside its owner's process tree | Linux process-parent assertion in `one_proxy_hosts_named_sessions_and_separate_cwd_contexts` |
-| unnamed calls stay fresh and use another Python PID | named/unnamed sequence in `pyrun_detached_lifecycle` |
-| detached named evaluation relays a Pi bridge request and reply | final named call in `pyrun_detached_lifecycle` |
-| busy rejection and socket-disconnect cancellation | `busy_named_session_rejects_immediately_and_disconnect_cancels_python` |
-| progress and Pi bridge relay, including null/undefined replies | `named_session_relays_progress_and_pi_bridge_replies`; runner wire tests |
-| idle cleanup, empty-context restart, and proxy exit after owner shutdown | `idle_named_session_exits_and_restarts_with_empty_context`; `proxy_exits_after_its_owner_is_gone_and_python_is_idle` |
-| owner transfer survives the original owner's exit | `a_new_owner_takes_over_a_named_session_before_the_old_owner_is_reaped` |
-| pre-abort does not connect; concurrent ensures share startup | `pre_aborted_named_session_does_not_connect`; `concurrent_ensures_share_one_proxy_start` |
-| socket basename matches frozen SHA-256 key construction | bidirectional `runnerWire` oracle and real proxy startup |
-| approved Rust-only fix 2026-12-05: an owner in a systemd user service starts the proxy through `runner_invocation_outside_service` (`systemd-run --user --scope`, as the detached runners do); frozen `session-proxy.ts:116` leaves it in the service cgroup, so each `pi-server` restart (`KillMode=control-group`) killed every proxy and failed running named evaluations with `Pyrun session proxy closed the connection` (3 production jobs, 2026-12-04/05) | live user-manager proof `named_context_and_running_evaluation_survive_owner_service_stop` (ignored in the sandbox, which has no user bus; run the `suite_extensions` binary with `--ignored --exact`): a transient service sets a named context, the service is stopped during a running evaluation, the evaluation returns the kept context. Without the fix it fails at the stop. |
+User decision: `pyrun_eval` has no `session_id` and no process that outlives its call. The frozen session proxy, its
+internal CLI mode, the queue of a reused runner and their tests are gone. See [Pyrun evaluations](../../specs/pyrun-evaluation.md).
 
 ### Restart proof boundaries (2026-12-12)
 
 | Boundary | Evidence | Limit |
 | --- | --- | --- |
-| Daemon SIGTERM | `server_daemon::owned_restore::daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session` checks an unnamed local evaluation's completion marker and a new worker runtime. | The fixture signals the daemon, not the whole systemd control group. It does not assert a launch count. |
-| Local child recovery | `main_process::child_pyrun_recovery::rpc_reopen_recovers_a_child_foreground_pyrun_result_once` checks a single launch and one result before the next model request. | Only a matching [durable local launch](../../specs/pyrun-sessions.md#detached-evaluation). This is not generic tool replay. |
-| Named context | `direct_rpc_pyrun_calls_follow_session_id_rules` observes a third call in the same context after `restart_self`. The user-service test above sends the second request from a surviving process **before** stopping the service. | A separate scope protects against service control-group termination. It does not prevent the proxy from expiring idle interpreters when the old owner exits. |
-
-The proxy is dispatched before the CLI Tokio runtime is built because it creates
-its own runtime. Library callers use the asynchronous entry point. The transport
-is Unix-only; Windows named pipes are outside this slice.
+| Daemon SIGTERM | `server_daemon::owned_restore::daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session` checks a local evaluation's completion marker and a new worker runtime. | The fixture signals the daemon, not the whole systemd control group. It does not assert a launch count. |
+| Local child recovery | `main_process::child_pyrun_recovery::rpc_reopen_recovers_a_child_foreground_pyrun_result_once` checks a single launch and one result before the next model request. | Only a matching [durable local launch](../../specs/pyrun-evaluation.md#detached-evaluation). This is not generic tool replay. |
 
 ## index
 
@@ -260,24 +227,19 @@ normalizers, session ID/name/path matching, scoped models/model selection, tool/
 command dispatch, compaction, restart, enqueue, custom handlers, executor caching,
 sandbox selection, background routing, mailbox handling and shutdown.
 
-Re-pin `e731bb033` updates the `session_id` schema and prompt guideline: use it
-only when a later call must reuse `ctx`; do not use it as a call label because
-named Python processes can remain alive for up to an hour. The pinned
-`registers pyrun_eval` test now checks the exact schema description and guidance.
-
-`pyrun_registration` proves exact frozen prompt definition, including the fresh
-unnamed versus persistent named `ctx` guidance, missing/present command
+`pyrun_registration` proves exact frozen prompt definition, including
+missing/present command
 registration, delayed argument parsing, non-persisted foreground execution,
 standalone/active-tool guards, custom prompt overrides (including empty values),
 custom handler disposal, metadata-only session names in a nondefault context DB,
-empty-string rendering and queued/inherited runner behavior. Existing
+empty-string rendering and inherited runner behavior. Existing
 `pyrun_extension` tests cover dispatcher outputs and validation failures.
 
 Mailbox handling parses and validates ownership before dispatch, forwards the
 original toolCallId/signal and persists result/undefined or exact error text.
 Real process bridge tests prove the underlying routing and ownership boundary.
 `PyrunPiRequestHandler` carries the source callable plus optional dispose property;
-shutdown disposes the runner before handlers, with errors propagated.
+shutdown disposes the handlers, with errors propagated.
 
 The `!ctx.switchSession` branch is **frozen-unreachable with the frozen runner**:
 `runner.ts:946–949` always installs the wrapper and print/RPC/interactive hosts bind
@@ -297,8 +259,6 @@ status failures continue through the shared CallbackError carrier.
 | Proof scope | Saved evidence |
 | --- | --- |
 | 23 core-1 + 5 core-2 + 20 extension Pyrun tests | `/tmp/bundled3-pyrun-integration2.log` |
-| named-session lifecycle, FIFO/cwd and JSON wire behavior after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-focused-final.log` |
-| real named/unnamed detached launch after re-pin | `/tmp/pi-rust-repin2/ext-b/pyrun-named-lifecycle.log` |
 | bidirectional version-4 manifest, runner wire and socket key | `/tmp/pi-rust-repin2/ext-b/pyrun-final-differential.log` |
 | real `pyrun-jsonl` differential | `/tmp/pi-rust-repin2/ext-b/pyrun-final-real-runner-differential.log` |
 | installed Pyrun launcher starts inside the test sandbox | `/tmp/pi-rust-repin2/ext-b/pyrun-sandbox-launcher-test.log` |
@@ -335,21 +295,17 @@ Delta audit 2026-11-29: tool text keeps an existing `Error:` prefix instead of d
 
 Bug hunt 2026-11-29: ported the frozen `agents.send_message`/`agents.steer` bridge (d28669073, in pin). It calls `send_agent_message`/`steer_agent`, throws the joined text on an error or a failed message status, and otherwise returns the details. Proof: `pyrun_agent_messages_call_the_messaging_tools_like_frozen` and the standalone guard case in `pyrun_dispatcher_supervisor_and_active_tool_guards_match_frozen`.
 
-Bug hunt 2026-11-29: the session proxy treats an empty XDG_RUNTIME_DIR as unset and falls back to Node `tmpdir()`. `PI_PYRUN_SESSION_IDLE_MS` uses JS `Number(value) || default` (so `1e3` means one second). Proof: `idle_env_tests`. Unit tests cover the pure helpers. The old forms were integer parse only and an empty-directory join.
-
-Bug hunt 2026-11-29: a failed or aborted session evaluation shuts down the socket write half, like frozen `fail` destroying the socket. A pending Pi reply no longer keeps the connection open, so the proxy cancels the Python evaluation. Proof: `abort_closes_the_connection_while_a_pi_request_is_pending`.
-Gap 2026-11-29: the canonical runner request carries only code/session_id/pi/pi_bridge/stream_console. The frozen `...params` spread also forwards host/cwd/detach fields. The pyrun-jsonl runner ignores them (it reads only code, session_id, pi, pi_bridge, stream_console).
+Gap 2026-11-29: the canonical runner request carries only code/pi/pi_bridge/stream_console. The frozen `...params` spread also forwards host/cwd/detach fields. The pyrun-jsonl runner ignores them (it reads only code, session_id, pi, pi_bridge, stream_console).
 
 ## W112 — frozen `0da55c1d3`
 
 | Finding | Frozen behavior | Regression |
 | --- | --- | --- |
 | 2 | `index.ts:658–662`: shutdown disposes the first-party multi-agent handler, which removes its lifecycle mirror subscription and clears its context. | `production_pyrun_handler_disposes_on_session_shutdown` reaches the real handler before shutdown and observes its disposed error after it. |
-| 3 | `detached-evaluation.ts:87–94`: an empty `session_id` bypasses the proxy; the canonical evaluation still receives the empty string. | `pyrun_detached_lifecycle` launches the blank ID as a separate evaluation with no socket in `launch.json`. |
 | 4 | `runner.ts:270–285`: child exit text uses Node's signal name. | `runner_reports_sigxcpu_by_name` exits a real child with `SIGXCPU`; Pyrun uses the shared Linux signal-name table. |
 | 5 | `index.ts:469–471`: a void command returns undefined; the bridge omits `result`, rather than writing JSON null. | `void_command_reply_omits_the_result` observes the command's effect and verifies the runner received `{}`. |
 | 6 | `detached-evaluation.ts:351–387`, `detached-runner.ts:68–80`: foreground paths come first, and `cwd` follows the base runner options. The hash uses the unsigned JSON in that order. | `manifests_and_activations_match_the_typescript_bytes` supplies order independently to the frozen writer and compares complete `launch.json` bytes, including the checksum, and read-back. |
-| 7 | `detached-evaluation.ts:607–621`: a foreground bridge error line writes `error` before `requestId`. | `foreground_bridge_ack_carries_current_observer_and_terminal_error` checks the accepting worker's identity in the claim and the exact error line. [Interrupted claims](../../specs/pyrun-sessions.md#detached-evaluation) gained optional observer identity on 2026-12-12. |
+| 7 | `detached-evaluation.ts:607–621`: a foreground bridge error line writes `error` before `requestId`. | `foreground_bridge_ack_carries_current_observer_and_terminal_error` checks the accepting worker's identity in the claim and the exact error line. [Interrupted claims](../../specs/pyrun-evaluation.md#detached-evaluation) gained optional observer identity on 2026-12-12. |
 | 8 | `detached-evaluation.ts:439–465`: foreground completion and failure markers are created with mode `0600`. | `resumes_a_live_runner_and_reports_its_terminal_result` and the live/restored `.runner-error` tests assert marker text and permissions with umask `022`. |
 
 RED and GREEN logs: `/tmp/pi-rust-fix-pyrun-w112-logs/`. Finding 1 is a shared TypeScript behavior and was not changed.

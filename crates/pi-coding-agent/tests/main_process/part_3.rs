@@ -416,27 +416,40 @@ fn rpc_pyrun_restart_request_is_answered_before_the_process_restarts() {
 }
 
 #[test]
-fn direct_rpc_pyrun_calls_follow_session_id_rules() {
-    let fixture = fixture();
-    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &[]);
-    assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
-
-    // A persisted session keeps named contexts in its proxy, so Pi restarted in place continues them.
-    rpc.send(serde_json::json!({"id": "restart", "type": "call_tool", "toolName": "restart_self", "params": {}}));
-    wait_for_rpc_restart(&mut rpc);
-    let third = rpc_pyrun(
-        &mut rpc,
-        "named-3",
-        serde_json::json!({"code": "count", "session_id": "work"}),
-    );
-    assert!(rpc_pyrun_text(&third).contains("calls=3"), "{third}");
+fn direct_rpc_pyrun_calls_keep_no_state_and_reject_a_session_id() {
+    for args in [&[][..], &["--no-session"]] {
+        let fixture = fixture();
+        let mut rpc = spawn_counting_pyrun_rpc(&fixture, args);
+        assert_direct_rpc_pyrun_calls_keep_no_state(&mut rpc, &fixture.work);
+    }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file() {
+fn an_orderly_shutdown_ends_a_foreground_evaluation_without_a_session_file() {
     let fixture = fixture();
     let mut rpc = spawn_counting_pyrun_rpc(&fixture, &["--no-session"]);
-    assert_direct_rpc_pyrun_session_id_rules(&fixture, &mut rpc);
+    let started = fixture.work.join("release.started");
+    let code = format!("wait:{}", fixture.work.join("release").display());
+    rpc.send(
+        serde_json::json!({"id": "wait", "type": "call_tool", "toolName": "pyrun_eval", "params": {"code": code}}),
+    );
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    let pid = loop {
+        if let Ok(text) = std::fs::read_to_string(&started)
+            && let Ok(pid) = text.trim().parse::<u32>()
+        {
+            break pid;
+        }
+        assert!(Instant::now() < deadline, "the evaluation did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    child_pyrun_recovery::shut_down(&mut rpc);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Path::new(&format!("/proc/{pid}")).exists() {
+        assert!(Instant::now() < deadline, "the evaluation outlived its Pi process");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]

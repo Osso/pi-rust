@@ -30,8 +30,8 @@ use crate::core::session_control_db::{
 
 use super::detached_bridge::{EnqueueDetachedPyrunBridgeRequestInput, enqueue_detached_pyrun_bridge_request};
 use super::runner::{
-    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunEvaluationTarget,
-    PyrunRunnerClient, PyrunRunnerOptions,
+    CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PyrunRunner, PyrunRunnerError,
+    PyrunRunnerOptions,
 };
 
 pub const DETACHED_PYRUN_RUNNER_MODE: &str = "--internal-detached-pyrun-runner";
@@ -172,16 +172,6 @@ struct PyrunSettlement {
     error: Option<JsString>,
 }
 
-fn session_cwd(manifest: &DetachedPyrunLaunchManifestData) -> Result<JsString, JsString> {
-    manifest
-        .runner_options
-        .cwd
-        .as_ref()
-        .filter(|cwd| !cwd.is_empty())
-        .cloned()
-        .ok_or_else(|| JsString::from("Detached Pyrun launch manifest has no cwd for its named session"))
-}
-
 /// `runDetachedPyrunRunner`.
 pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Option<i64>, JsString> {
     // Dead-runtime recovery cannot stop a Windows payload, so Windows never runs one detached.
@@ -194,30 +184,18 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
         inherited_process_group_id: Some(std::process::id()),
         ..manifest.data.runner_options.clone()
     };
-    let outcome = if let Some(socket_path) = &manifest.data.session_socket_path {
-        let client = super::session_proxy::PyrunSessionClient::new(
-            std::path::PathBuf::from(encode_node_utf8(socket_path)),
-            manifest.data.supervisor_process_identity.clone(),
-            session_cwd(&manifest.data)?,
-            manifest.data.runner_address.session_id.clone(),
-        );
-        run_detached_pyrun_settlement(&manifest, &client).await
-    } else {
-        let runner = PyrunRunnerClient::new(runner_options).with_payload_identity_path(node_join(
-            &manifest.data.artifacts.directory,
-            crate::core::runtime_process::PAYLOAD_IDENTITY_FILE,
-        ));
-        let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
-        runner.dispose();
-        outcome
-    };
+    let runner = PyrunRunner::new(runner_options).with_payload_identity_path(node_join(
+        &manifest.data.artifacts.directory,
+        crate::core::runtime_process::PAYLOAD_IDENTITY_FILE,
+    ));
+    let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
     release_control_db.release();
     outcome
 }
 
 async fn run_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &dyn PyrunEvaluationTarget,
+    runner: &PyrunRunner,
 ) -> Result<Option<i64>, JsString> {
     let output = Arc::new(Mutex::new(super::detached_output::PyrunArtifactWriter::new(
         manifest.data.artifacts.output_path.clone(),
@@ -252,7 +230,7 @@ async fn wait_for_detached_pyrun_launch_manifest(path: &JsString) -> Result<Deta
 
 async fn wait_for_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
-    runner: &dyn PyrunEvaluationTarget,
+    runner: &PyrunRunner,
     output: Arc<Mutex<super::detached_output::PyrunArtifactWriter>>,
 ) -> Result<PyrunSettlement, JsString> {
     let abort = AbortController::new();
@@ -267,7 +245,7 @@ async fn wait_for_detached_pyrun_settlement(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .append_progress(&update)
-                .map_err(super::runner::PyrunRunnerError::new)
+                .map_err(PyrunRunnerError::new)
         });
         let params = manifest.data.params.clone();
         let result = runner
@@ -306,12 +284,12 @@ fn load_activation_identity(
 
 fn settlement_from_result(
     control: &Mutex<ControlState>,
-    result: Result<CanonicalPyrunEvalResult, JsString>,
+    result: Result<CanonicalPyrunEvalResult, PyrunRunnerError>,
 ) -> PyrunSettlement {
     let control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (result, error) = match result {
         Ok(result) => (Some(result), None),
-        Err(error) => (None, Some(error)),
+        Err(error) => (None, Some(error.message().clone())),
     };
     PyrunSettlement {
         cancel: control.cancel.clone(),
@@ -430,8 +408,7 @@ fn record_detached_pyrun_cancel(
 
 /// Pyrun starts commands in their own sessions, so stopping the evaluation does not reach them.
 /// They descend from the recorded Pyrun process; once it exits they are orphaned and cannot be
-/// found, so they are stopped first. A named Pyrun session records no payload and is shared,
-/// so nothing is stopped for it.
+/// found, so they are stopped first.
 #[cfg(unix)]
 fn stop_evaluation_commands(artifacts_directory: &JsString) {
     use crate::core::runtime_process::{

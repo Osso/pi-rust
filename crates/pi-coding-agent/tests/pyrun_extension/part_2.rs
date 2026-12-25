@@ -99,16 +99,10 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
         line == "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them."
     }));
     assert!(guidelines.iter().any(|line| {
-        line == "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour."
+        line == "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file."
     }));
-    assert_eq!(
-        tool.parameters["properties"]["session_id"]["description"],
-        serde_json::json!(
-            "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour. Secrets Broker tools (for example mysql-gc) reject calls from a named session: run them without session_id."
-        )
-    );
     assert!(tool.parameters["properties"].get("code").is_some());
-    assert!(tool.parameters["properties"].get("session_id").is_some());
+    assert!(tool.parameters["properties"].get("session_id").is_none());
     assert_eq!(tool.parameters["required"], serde_json::json!(["code"]));
 }
 

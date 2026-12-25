@@ -9,7 +9,7 @@ Frozen `293fea626`; re-pin delta `fd7eed296` treats the local server host ID as 
 | `startRemoteToolSession`, `callRemoteToolOnSession`, `stopRemoteToolSession` | matching native functions using `toolSession: true`, control attachment and nested `call_tool` | `server_remote` exercises native and frozen peers, actual tool output, hidden worker summaries and shutdown. |
 | Cache key and acquisition | `remote_tool_session_key`, `acquire_remote_tool_session`, shared pending open; `(session, multiAgentAgentId or main, host, cwd)` | browser tab identity, direct and model-turn Pyrun context reuse across calls. |
 | Spawn host selection and `runRemoteTool` | `spawn_attach_runtime::require_spawn_agent_params` and `run_remote_tool` share `remote_host_target`; local host IDs select the local child/tool path, while other IDs use the hub | local-host spawn plus inherited-context test; `server_remote` mixed peers, local Bash branch, cancellation and cleanup. |
-| `stopRemoteToolSessions` | `stop_remote_tool_sessions`, main-only extension shutdown hook | private machine session directory has no live workers after stopping the caller; abort closes the worker and a subsequent named Pyrun call starts with fresh context. |
+| `stopRemoteToolSessions` | `stop_remote_tool_sessions`, main-only extension shutdown hook | private machine session directory has no live workers after stopping the caller; abort closes the worker and a subsequent Pyrun call starts a new worker. |
 
 Approved deviation (2026-12-04): Rust tool starts include the initiating Linux process identity and host as optional `toolOwner` metadata; the exact grant frame proof accounts for that field only. See [server daemon](server-daemon.md).
 

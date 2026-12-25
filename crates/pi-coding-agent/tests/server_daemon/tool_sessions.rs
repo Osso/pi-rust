@@ -239,7 +239,7 @@ async fn start_called_tool_session(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "requires pyrun-jsonl and sole use of the sandbox network namespace's abstract attestation socket"]
-async fn named_pyrun_retains_its_attested_session() {
+async fn pyrun_is_attested_to_its_session() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = fixture.start().await;
     let tool = start_called_tool_session(&fixture, &mut client).await;
@@ -248,15 +248,15 @@ async fn named_pyrun_retains_its_attested_session() {
     let attach = json!({"id":"attach","type":"attach_session","sessionId":main["sessionId"],"mode":"control"});
     daemon_data(daemon_request(&mut client, attach).await);
     for session in [&tool, &main] {
-        assert_named_pyrun_is_attested(&mut client, session).await;
+        assert_pyrun_is_attested(&mut client, session).await;
     }
     drop(client);
     fixture.stop(&mut server).await;
 }
 
-/// Two calls with one `session_id` reach the same Python process, attested to `session`.
+/// The Python process of a call is attested to `session`.
 #[cfg(target_os = "linux")]
-async fn assert_named_pyrun_is_attested(client: &mut tokio::io::BufReader<UnixStream>, session: &serde_json::Value) {
+async fn assert_pyrun_is_attested(client: &mut tokio::io::BufReader<UnixStream>, session: &serde_json::Value) {
     let code = r#"import socket
 pid = os.getpid()
 start = int(Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19])
@@ -265,22 +265,13 @@ with socket.socket(socket.AF_UNIX) as s:
     s.sendall((json.dumps(dict(pid=pid, startTime=start)) + '\n').encode())
     reply = json.loads(s.makefile().readline())
 print('identity:', pid, reply.get('sessionId'), reply['status'])"#;
-    let mut identities = Vec::new();
-    for _ in 0..2 {
-        let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":code,"session_id":"liveaddr"}});
-        let result = worker_rpc(client, session, call).await;
-        let text = result["result"]["content"][0]["text"].as_str().unwrap();
-        identities.push(
-            text.lines()
-                .find(|line| line.starts_with("identity:"))
-                .unwrap_or(text)
-                .to_owned(),
-        );
-    }
-    assert_eq!(identities[0], identities[1]);
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":code}});
+    let result = worker_rpc(client, session, call).await;
+    let text = result["result"]["content"][0]["text"].as_str().unwrap();
+    let identity = text.lines().find(|line| line.starts_with("identity:")).unwrap_or(text);
     assert!(
-        identities[0].ends_with(&format!(" {} known", session["sessionId"].as_str().unwrap())),
-        "{identities:?}"
+        identity.ends_with(&format!(" {} known", session["sessionId"].as_str().unwrap())),
+        "{identity}"
     );
 }
 

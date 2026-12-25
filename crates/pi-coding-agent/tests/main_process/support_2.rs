@@ -263,51 +263,22 @@ pub(super) fn spawn_counting_pyrun_rpc(fixture: &Fixture, args: &[&str]) -> RpcP
     spawn_rpc_command(fixture, command)
 }
 
-/// Unnamed calls get a fresh `ctx`, a name keeps its `ctx`, and a busy name rejects a second call.
-pub(super) fn assert_direct_rpc_pyrun_session_id_rules(fixture: &Fixture, rpc: &mut RpcProcess) {
-    for id in ["unnamed-1", "unnamed-2"] {
+/// Calls keep nothing for later calls, and a call that names a session fails without running.
+pub(super) fn assert_direct_rpc_pyrun_calls_keep_no_state(rpc: &mut RpcProcess, work: &Path) {
+    for id in ["call-1", "call-2"] {
         let response = rpc_pyrun(rpc, id, serde_json::json!({"code": "count"}));
         assert!(rpc_pyrun_text(&response).contains("calls=1"), "{response}");
     }
-    let first = rpc_pyrun(
+    let release = work.join("named");
+    let named = rpc_pyrun(
         rpc,
-        "named-1",
-        serde_json::json!({"code": "count", "session_id": "work"}),
+        "named",
+        serde_json::json!({"code": format!("wait:{}", release.display()), "session_id": "work"}),
     );
-    let second = rpc_pyrun(
-        rpc,
-        "named-2",
-        serde_json::json!({"code": "count", "session_id": "work"}),
-    );
-    assert!(rpc_pyrun_text(&first).contains("calls=1"), "{first}");
-    assert!(rpc_pyrun_text(&second).contains("calls=2"), "{second}");
-
-    let release = fixture.work.join("release");
-    let started = fixture.work.join("release.started");
-    let wait_code = format!("wait:{}", release.display());
-    rpc.send(
-        serde_json::json!({"id": "busy-1", "type": "call_tool", "toolName": "pyrun_eval",
-        "params": {"code": wait_code, "session_id": "busy"}}),
-    );
-    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
-    while !started.exists() {
-        assert!(Instant::now() < deadline, "first evaluation did not start");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let rejected = rpc_pyrun(
-        rpc,
-        "busy-2",
-        serde_json::json!({"code": "count", "session_id": "busy"}),
-    );
-    std::fs::write(&release, "").expect("release the first evaluation");
-    let finished = rpc.response("busy-1");
-    assert!(
-        rejected
-            .to_string()
-            .contains("Pyrun session busy is busy with another evaluation"),
-        "{rejected}"
-    );
-    assert!(rpc_pyrun_text(&finished).contains("calls=1"), "{finished}");
+    let text = named.to_string();
+    assert!(text.contains("Pyrun sessions were removed"), "{named}");
+    assert!(text.contains("in a file"), "{named}");
+    assert!(!work.join("named.started").exists(), "the rejected call ran");
 }
 
 pub(super) fn pyrun_tool_call_sse(tool_call_id: &str, code: &str) -> String {

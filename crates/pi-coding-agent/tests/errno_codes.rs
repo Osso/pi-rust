@@ -13,9 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use pi_coding_agent::bundled_extensions::bwrap::backend::run_bwrap_availability_check;
-use pi_coding_agent::bundled_extensions::pyrun::runner::{
-    CanonicalPyrunEvalParams, PyrunRunnerClient, PyrunRunnerOptions,
-};
+use pi_coding_agent::bundled_extensions::pyrun::runner::{CanonicalPyrunEvalParams, PyrunRunner, PyrunRunnerOptions};
 use pi_coding_agent::core::tools::node_fs::node_fs_error;
 use pi_coding_agent::utils::child_process::{node_error_code, node_spawn_error_message};
 
@@ -134,7 +132,7 @@ async fn reports_etxtbsy_for_the_pyrun_runner_spawn() {
     let dir = temp_dir();
     let path = script(dir.path(), "fake-pyrun", 0o755);
     let _open_for_writing = fs::OpenOptions::new().write(true).open(&path).expect("open for write");
-    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
+    let runner = PyrunRunner::new(PyrunRunnerOptions {
         command: Some(JsString::from(path.display().to_string())),
         args: Some(Vec::new()),
         detached: Some(false),
@@ -147,7 +145,6 @@ async fn reports_etxtbsy_for_the_pyrun_runner_spawn() {
                 code: JsString::from("print(1)"),
                 pi: None,
                 pi_bridge: Some(false),
-                session_id: None,
                 stream_console: Some(true),
             },
             None,

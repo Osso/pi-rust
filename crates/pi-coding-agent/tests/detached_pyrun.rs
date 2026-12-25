@@ -70,7 +70,6 @@ fn manifest(dir: &str) -> DetachedPyrunLaunchManifestData {
             code: "1 + 1".into(),
             pi: None,
             pi_bridge: Some(false),
-            session_id: None,
             stream_console: Some(true),
         },
         runner_address: pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
@@ -80,7 +79,6 @@ fn manifest(dir: &str) -> DetachedPyrunLaunchManifestData {
         runner_options: runner_options(dir),
         runner_process_identity: serde_json::from_str(r#"{"pid":43,"startTimeTicks":101}"#).unwrap(),
         session_path: format!("{dir}/session.jsonl").into(),
-        session_socket_path: Some(format!("{dir}/session.sock").into()),
         started_at: 1_700_000_000_000.0,
         supervisor_process_identity: identity().process_identity,
         tool_call_id: Some("call-1".into()),

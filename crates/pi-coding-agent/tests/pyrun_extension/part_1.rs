@@ -1,63 +1,103 @@
 use super::*;
 
-#[tokio::test]
-async fn runner_queues_requests_until_the_previous_result_and_uses_its_working_directory() {
-    let dir = temp_dir("runner-queue-cwd");
-    let working_directory = std::path::Path::new(&dir).join("workspace");
+fn process_exists(pid: u64) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_exit(pids: &[u64]) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while pids.iter().any(|pid| process_exists(*pid)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("a process of {pids:?} still runs"));
+}
+
+/// A runner in `directory/workspace` that starts a `sleep` in its process group, reports both PIDs
+/// and then waits for another request (`wait`) or completes.
+#[cfg(target_os = "linux")]
+fn runner_with_a_command(directory: &str) -> PyrunRunner {
+    let working_directory = std::path::Path::new(directory).join("workspace");
     std::fs::create_dir_all(&working_directory).unwrap();
-    let script = concat!(
-        "import json, os, sys, time\n",
-        "for raw in sys.stdin:\n",
-        "    request = json.loads(raw)\n",
-        "    print(json.dumps({'type': 'progress', 'text': request['code']}), flush=True)\n",
-        "    time.sleep(0.25)\n",
-        "    print(json.dumps({'type': 'completed', 'executed': request['code'], 'value': os.getcwd()}), flush=True)\n",
-    )
-    .to_owned();
-    write_runner(&dir, "fake-pyrun", &script);
-    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
-        command: Some(format!("{dir}/fake-pyrun").into()),
+    write_runner(
+        directory,
+        "fake-pyrun",
+        r#"
+import json, os, subprocess, sys
+for raw in sys.stdin:
+    code = json.loads(raw)["code"]
+    command = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pids = [os.getpid(), command.pid]
+    print(json.dumps({"type": "progress", "pids": pids}), flush=True)
+    if code != "wait":
+        print(json.dumps({"type": "completed", "executed": code, "value": {"cwd": os.getcwd(), "pids": pids}}), flush=True)
+"#,
+    );
+    PyrunRunner::new(PyrunRunnerOptions {
+        command: Some(format!("{directory}/fake-pyrun").into()),
         args: Some(Vec::new()),
         cwd: Some(working_directory.to_str().unwrap().into()),
-        detached: Some(false),
-        env: Some(
-            [(
-                "PATH".into(),
-                format!("{dir}:{}", std::env::var("PATH").unwrap_or_default()).into(),
-            )]
-            .into(),
-        ),
-        inherit_env: Some(false),
         ..Default::default()
-    });
-    let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+    })
+}
+
+fn pids(value: &Value) -> Vec<u64> {
+    value["pids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pid| pid.as_u64().unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn each_evaluation_has_its_own_process_that_ends_with_its_result() {
+    let dir = temp_dir("one-process-per-call");
+    let runner = runner_with_a_command(&dir);
+    let (first, second) = tokio::join!(
+        runner.evaluate(params("first"), None, None, None),
+        runner.evaluate(params("second"), None, None, None),
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_eq!(first.executed, Some(JsString::from("first")));
+    assert_eq!(second.executed, Some(JsString::from("second")));
+    let (first, second) = (first.value.unwrap(), second.value.unwrap());
+    assert_eq!(first["cwd"], json!(format!("{dir}/workspace")));
+    let (first, second) = (pids(&first), pids(&second));
+    assert_ne!(first[0], second[0]);
+    wait_for_exit(&[first, second].concat()).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_aborted_evaluation_ends_its_process_and_the_command_it_started() {
+    let dir = temp_dir("abort-command");
+    let runner = runner_with_a_command(&dir);
+    let abort = pi_js_compat::abort::AbortController::new();
+    let (started, mut start) = tokio::sync::mpsc::unbounded_channel();
     let progress: PyrunProgressCallback = Arc::new(move |update: CanonicalPyrunProgressUpdate| {
-        let _ = progress_tx.send(update.text().expect("progress text").to_utf8_lossy());
+        started.send(pids(&update.raw)).unwrap();
         Ok(())
     });
-    let first = runner.evaluate(params("first"), Some(Arc::clone(&progress)), None, None);
-    tokio::pin!(first);
-    let first_progress = tokio::select! {
-        progress = progress_rx.recv() => progress.expect("first progress"),
-        result = &mut first => panic!("first evaluation ended before progress: {result:?}"),
+    let evaluation = runner.evaluate(params("wait"), Some(progress), Some(abort.signal()), None);
+    let stop = async {
+        let pids = start.recv().await.expect("the evaluation reports its processes");
+        assert!(pids.iter().all(|pid| process_exists(*pid)), "{pids:?}");
+        abort.abort(None);
+        pids
     };
-    assert_eq!(first_progress, "first");
-    let second = runner.evaluate(params("second"), Some(Arc::clone(&progress)), None, None);
-    let (first, second) = tokio::join!(first, second);
-    let first = first.unwrap();
-    let second = second.unwrap();
-    assert_eq!(first.executed, Some(JsString::from("first")));
-    assert_eq!(first.value, Some(json!(working_directory.to_str().unwrap())));
-    assert_eq!(second.executed, Some(JsString::from("second")));
-    assert_eq!(second.value, Some(json!(working_directory.to_str().unwrap())));
-    assert_eq!(progress_rx.recv().await.as_deref(), Some("second"));
-    runner.dispose();
+    let (result, pids) = tokio::join!(evaluation, stop);
+    assert_eq!(result.unwrap_err().to_string(), "Pyrun evaluation aborted");
+    wait_for_exit(&pids).await;
 }
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn runner_reports_sigxcpu_by_name() {
-    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
+    let runner = PyrunRunner::new(PyrunRunnerOptions {
         command: Some("/usr/bin/python3".into()),
         args: Some(vec![
             "-c".into(),
@@ -207,6 +247,48 @@ print(json.dumps({"type": "completed", "executed": "x", "value": response}), flu
 }
 
 #[tokio::test]
+async fn concurrent_pi_requests_are_answered_by_id_in_any_order() {
+    let dir = temp_dir("concurrent-pi-requests");
+    write_runner(
+        &dir,
+        "fake-pyrun",
+        r#"
+import json, sys
+sys.stdin.readline()
+for request_id, method in ((1, "slow"), (2, "fast")):
+    print(json.dumps({"type": "pi_request", "id": request_id, "method": method, "params": {}}), flush=True)
+replies = [json.loads(sys.stdin.readline()) for _ in range(2)]
+print(json.dumps({"type": "completed", "value": replies}), flush=True)
+"#,
+    );
+    let fast_answered = Arc::new(tokio::sync::Notify::new());
+    let handler = Arc::new(move |request: PiRequest| {
+        let fast_answered = Arc::clone(&fast_answered);
+        Box::pin(async move {
+            if request.method == "slow" {
+                fast_answered.notified().await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            } else {
+                fast_answered.notify_one();
+            }
+            Ok(Some(json!(request.method)))
+        })
+            as pi_coding_agent::core::extensions::types::BoxFuture<
+                'static,
+                Result<Option<Value>, pi_coding_agent::core::extensions::types::HandlerError>,
+            >
+    });
+    let result = runner_for(&dir)
+        .evaluate(params("x"), None, None, Some(handler))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.value,
+        Some(json!([{"id": 2, "result": "fast"}, {"id": 1, "result": "slow"}]))
+    );
+}
+
+#[tokio::test]
 async fn reports_runner_exit_status_and_stderr() {
     let dir = temp_dir("exit");
     write_runner(
@@ -259,11 +341,10 @@ for line in sys.stdin:
 "#,
     );
     let runner = runner_for(&dir);
-    let evaluator = create_pyrun_eval_executor(std::sync::Arc::new(runner), None, PyrunEvalExecutorOptions::default());
+    let evaluator = create_pyrun_eval_executor(runner, None, PyrunEvalExecutorOptions::default());
     let harness = harness().await;
     let params = PyrunEvalParams {
         code: "a = []; a.append(a)".into(),
-        session_id: None,
         ..Default::default()
     };
     let result = evaluator(params.clone(), harness.runner.create_context(), None, None, None)
@@ -282,7 +363,6 @@ for line in sys.stdin:
     let exit = evaluator(
         PyrunEvalParams {
             code: "runner-exits".into(),
-            session_id: None,
             ..Default::default()
         },
         harness.runner.create_context(),
@@ -300,39 +380,12 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn reports_missing_runner_with_node_spawn_text() {
-    let runner = PyrunRunnerClient::new(PyrunRunnerOptions {
+    let runner = PyrunRunner::new(PyrunRunnerOptions {
         command: Some("definitely-missing-pyrun".into()),
         ..Default::default()
     });
     let error = runner.evaluate(params("x"), None, None, None).await.unwrap_err();
     assert_eq!(error.to_string(), "spawn definitely-missing-pyrun ENOENT");
-}
-
-#[tokio::test]
-async fn aborting_an_evaluation_kills_the_runner_and_rejects() {
-    let dir = temp_dir("abort");
-    write_runner(
-        &dir,
-        "fake-pyrun",
-        r"
-import sys, time
-sys.stdin.readline()
-time.sleep(30)
-",
-    );
-    let runner = runner_for(&dir);
-    let controller_signal = pi_js_compat::abort::AbortController::new();
-    let signal = controller_signal.signal();
-    let controller_signal_for_task = controller_signal.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        controller_signal_for_task.abort(None);
-    });
-    let error = runner
-        .evaluate(params("x"), None, Some(signal), None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.to_string(), "Pyrun evaluation aborted");
 }
 
 #[test]

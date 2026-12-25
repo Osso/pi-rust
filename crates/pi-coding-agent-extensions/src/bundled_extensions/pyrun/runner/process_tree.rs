@@ -81,22 +81,3 @@ fn signal_inherited_process_group_members(group: u32) -> Result<(), PyrunRunnerE
     }
     Ok(())
 }
-
-pub(super) fn terminate_generation(
-    state: &Arc<Mutex<RunnerState>>,
-    generation: u64,
-    pid: Option<u32>,
-    detached: bool,
-    inherited_group: Option<u32>,
-) {
-    let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if state
-        .process
-        .as_ref()
-        .is_some_and(|process| process.generation == generation)
-    {
-        state.process = None;
-    }
-    drop(state);
-    terminate_process(pid, detached, inherited_group);
-}

@@ -3,7 +3,7 @@
 
 use pi_js_compat::js_format;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
 use pi_agent_core::harness::types::ThinkingLevel;
@@ -33,12 +33,12 @@ use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
 
 use super::eval_tool::{PyrunEvalParams, PyrunPiRequestDispatcher, create_pyrun_eval_executor};
-use super::runner::{PiRequest, PyrunRunnerClient, PyrunRunnerOptions, resolve_pyrun_runner_options};
+use super::runner::{PiRequest, PyrunRunner, PyrunRunnerOptions, resolve_pyrun_runner_options};
 
 mod executor;
 mod mailbox_bridge;
 mod pi_requests;
-use executor::{ExecutorSlot, ForegroundCall, dispose_executor, evaluate_in_foreground, runner_config};
+use executor::{ForegroundCall, evaluate_in_foreground, runner_config};
 use mailbox_bridge::register_detached_pyrun_bridge;
 use pi_requests::{
     agent_message_result, agent_message_tool, dispatch_builtin_pyrun_request, normalize_command_run_params,
@@ -48,7 +48,7 @@ use pi_requests::{
 const PYRUN_PROMPT_SNIPPET: &str = "Evaluate Python through the canonical Pyrun JSONL runtime adapter";
 const PYRUN_PROMPT_GUIDELINES: [&str; 19] = [
     "Use host to run Pyrun on another pi server machine; cwd can select its working directory.",
-    "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour.",
+    "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file.",
     "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
     "Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary.",
     "Use pi.footer.snapshot() to read the current Pi footer snapshot inside Pyrun.",
@@ -220,8 +220,7 @@ fn pyrun_parameters() -> serde_json::Value {
         "properties": {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
-            "code": {"type": "string", "description": "Python source to evaluate."},
-            "session_id": {"type": "string", "description": "Name of a Pyrun session whose Python process and ctx persist across calls in this Pi session; other globals start empty on each call, so keep values in ctx. Omit unless a later call reuses this ctx: it is not a label, and each name keeps a Python process for up to an hour. Secrets Broker tools (for example mysql-gc) reject calls from a named session: run them without session_id."}
+            "code": {"type": "string", "description": "Python source to evaluate."}
         },
         "required": ["code"]
     })
@@ -238,13 +237,6 @@ fn update_existing_text(context: &ToolRenderContext, text: JsString) -> Option<C
 }
 
 fn render_call(args: &Value, theme: &Theme, context: &ToolRenderContext) -> Result<ComponentRef, HandlerError> {
-    let session_id = read_string_arg(args, "session_id");
-    let label = match session_id {
-        Some(session_id) if !session_id.is_empty() && session_id != "default" => {
-            js_format!("pyrun_eval({})", session_id)
-        }
-        _ => "pyrun_eval".into(),
-    };
     let code = read_string_arg(args, "code");
     let highlighted = code
         .as_ref()
@@ -252,8 +244,8 @@ fn render_call(args: &Value, theme: &Theme, context: &ToolRenderContext) -> Resu
         .map(|code| highlight_code(code, Some(&"python".into())).map(|lines| JsString::join(lines, "\n")))
         .transpose()?;
     let text = match highlighted {
-        Some(highlighted) => js_format!("{}\n{}", theme.bold(&label), highlighted),
-        None => theme.bold(&label),
+        Some(highlighted) => js_format!("{}\n{}", theme.bold("pyrun_eval"), highlighted),
+        None => theme.bold("pyrun_eval"),
     };
     if let Some(component) = update_existing_text(context, text.clone()) {
         return Ok(component);
@@ -291,6 +283,7 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
             let evaluate = Arc::clone(&evaluate);
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+                reject_session_id(&params)?;
                 let params = parse_pyrun_eval_params(&params);
                 evaluate(params, ctx, on_update, signal, Some(_tool_call_id)).await
             }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
@@ -319,11 +312,23 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
     }
 }
 
+/// A call that expects kept state must not run without it.
+fn reject_session_id(params: &Value) -> Result<(), HandlerError> {
+    let has_session_id = params
+        .get("session_id")
+        .is_some_and(|session_id| !session_id.is_null() && session_id.as_string().is_none_or(|name| !name.is_empty()));
+    if has_session_id {
+        return Err(HandlerError::new(
+            "Pyrun sessions were removed: pyrun_eval no longer accepts session_id, and nothing was run. Each call uses a new Python process. Save the state that a later call needs in a file and read it there, then call again without session_id.",
+        ));
+    }
+    Ok(())
+}
+
 fn parse_pyrun_eval_params(params: &Value) -> PyrunEvalParams {
     let string_param = |name: &str| params.get(name).and_then(Value::as_string).cloned();
     PyrunEvalParams {
         code: string_param("code").unwrap_or_default(),
-        session_id: string_param("session_id"),
         host: string_param("host"),
         cwd: string_param("cwd"),
     }
@@ -344,11 +349,7 @@ async fn evaluate_remote_pyrun(
         None => ctx.cwd()?,
     };
     let host = params.host.clone().map(Value::String);
-    let mut forwarded = Map::from([("code".into(), Value::String(params.code.clone()))]);
-    if let Some(session_id) = params.session_id.as_ref().filter(|session_id| !session_id.is_empty()) {
-        forwarded.insert("session_id".into(), Value::String(session_id.clone()));
-    }
-    let forwarded = Value::Object(forwarded);
+    let forwarded = Value::Object(Map::from([("code".into(), Value::String(params.code.clone()))]));
     run_detachable_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", forwarded, signal, detach).await
 }
 
@@ -383,7 +384,7 @@ fn remote_pyrun_detach(
 /// an RPC `call_tool`) can detach to a durable background job; anything else runs in the foreground.
 enum EvaluationOwner {
     Durable(DurableOwner),
-    Foreground { session_path: Option<JsString> },
+    Foreground,
 }
 
 struct DurableOwner {
@@ -405,19 +406,15 @@ fn jobs_store(
 fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> Result<EvaluationOwner, HandlerError> {
     let store = jobs_store(options, ctx)?;
     let detach_registry = resolve_detach_registry(options, ctx)?;
-    let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
+    let persisted = store.filter(|store| store.get_persistence_target().is_some());
     let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
     Ok(match (persisted, detach_registry, agent_id) {
-        (Some((store, _)), Some(detach_registry), Some(agent_id)) if cfg!(unix) => {
-            EvaluationOwner::Durable(DurableOwner {
-                store,
-                detach_registry,
-                agent_id,
-            })
-        }
-        (persisted, _, _) => EvaluationOwner::Foreground {
-            session_path: persisted.map(|(_, target)| target.session_path),
-        },
+        (Some(store), Some(detach_registry), Some(agent_id)) if cfg!(unix) => EvaluationOwner::Durable(DurableOwner {
+            store,
+            detach_registry,
+            agent_id,
+        }),
+        _ => EvaluationOwner::Foreground,
     })
 }
 
@@ -429,14 +426,11 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     let dispatch_pi_request = create_pyrun_pi_dispatcher(pi, &options);
     register_detached_pyrun_bridge(pi, dispatch_pi_request.clone())?;
     let bwrap_command = resolve_bwrap_command(&options);
-    let slot = Arc::new(ExecutorSlot::new());
-    let slot_for_evaluate = Arc::clone(&slot);
     let resume = child_observer(Arc::clone(&dispatch_pi_request), options.clone());
     let dispatch_for_evaluate = dispatch_pi_request;
     let options_for_evaluate = options.clone();
     let bwrap_for_evaluate = bwrap_command.clone();
     let evaluate: PyrunEvaluate = Arc::new(move |params, ctx, on_update, signal, tool_call_id| {
-        let slot = Arc::clone(&slot_for_evaluate);
         let dispatch = Arc::clone(&dispatch_for_evaluate);
         let options = options_for_evaluate.clone();
         let bwrap_command = bwrap_for_evaluate.clone();
@@ -447,11 +441,11 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
             signal,
             tool_call_id,
         };
-        Box::pin(async move { evaluate_pyrun(&slot, dispatch, &options, &bwrap_command, call).await })
+        Box::pin(async move { evaluate_pyrun(dispatch, &options, &bwrap_command, call).await })
             as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
     pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, Default::default()), Some(resume))?;
-    register_pyrun_shutdown(pi, &slot, &options, bwrap_command)?;
+    register_pyrun_shutdown(pi, options)?;
     Ok(())
 }
 
@@ -503,7 +497,6 @@ fn child_observer(dispatch: PyrunPiRequestDispatcher, options: PyrunExtensionOpt
 
 /// Runs one evaluation on a remote host, in the foreground, or as a durable detachable job.
 async fn evaluate_pyrun(
-    slot: &ExecutorSlot,
     dispatch: PyrunPiRequestDispatcher,
     options: &PyrunExtensionOptions,
     bwrap_command: &JsString,
@@ -519,9 +512,7 @@ async fn evaluate_pyrun(
             let input = durable_input(owner, dispatch, config, call);
             super::detached_evaluation::run_durable_detachable_pyrun_evaluation(input).await
         }
-        EvaluationOwner::Foreground { session_path } => {
-            evaluate_in_foreground(slot, config, session_path, &dispatch, call).await
-        }
+        EvaluationOwner::Foreground => evaluate_in_foreground(config, dispatch, call).await,
     }
 }
 
@@ -546,36 +537,22 @@ fn durable_input(
     }
 }
 
-fn register_pyrun_shutdown(
-    pi: &ExtensionApi,
-    slot: &Arc<ExecutorSlot>,
-    options: &PyrunExtensionOptions,
-    bwrap_command: JsString,
-) -> Result<(), HandlerError> {
-    let slot_for_shutdown = Arc::clone(slot);
-    let options = options.clone();
+fn register_pyrun_shutdown(pi: &ExtensionApi, options: PyrunExtensionOptions) -> Result<(), HandlerError> {
     pi.on_session_shutdown(
-        move |event: crate::core::extensions::types::SessionShutdownEvent, ctx| {
-            let slot = Arc::clone(&slot_for_shutdown);
+        move |event: crate::core::extensions::types::SessionShutdownEvent, _ctx| {
             let options = options.clone();
-            let bwrap_command = bwrap_command.clone();
             Box::pin(async move {
                 let answered = if event.reason == crate::core::extensions::types::SessionShutdownReason::Restart {
                     super::detached_evaluation::answer_pending_restart_requests()
                 } else {
                     Ok(())
                 };
-                dispose_executor(&slot);
-                let released = match jobs_store(&options, &ctx) {
-                    Ok(store) => executor::release_ended_sub_agent(store, &ctx, &bwrap_command).await,
-                    Err(error) => Err(error),
-                };
                 for handler in options.pi_request_handlers {
                     if let Some(dispose) = handler.dispose {
                         dispose()?;
                     }
                 }
-                answered.and(released).map(|()| None)
+                answered.map(|()| None)
             }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
         },
     )?;

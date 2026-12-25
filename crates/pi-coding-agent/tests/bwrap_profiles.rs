@@ -294,7 +294,7 @@ async fn network_disabled_session_bash_tool_runs_without_network() {
     }
 }
 
-/// Evaluates `code` in the named Pyrun session `probe` through the registered `pyrun_eval` tool.
+/// Evaluates `code` through the registered `pyrun_eval` tool.
 async fn evaluate_pyrun(
     tool: &pi_coding_agent::core::extensions::types::ToolDefinition,
     context: pi_coding_agent::core::extensions::ExtensionContext,
@@ -302,7 +302,7 @@ async fn evaluate_pyrun(
 ) -> String {
     let result = (tool.execute)(
         "call".into(),
-        serde_json::json!({"code": code, "session_id": "probe"}).into(),
+        serde_json::json!({"code": code}).into(),
         None,
         None,
         Some(context),
@@ -312,8 +312,7 @@ async fn evaluate_pyrun(
     serde_json::to_string(&result.content).unwrap()
 }
 
-/// A full-access session that turns network access off gets a different Pyrun runner: the named
-/// context from the networked runner is gone, the Pi bridge is off and a listener in the Pi
+/// A full-access session that turns network access off runs Pyrun without the Pi bridge and a listener in the Pi
 /// process's network namespace is unreachable.
 #[tokio::test]
 async fn network_disabled_session_pyrun_runs_sandboxed_without_bridge_or_network() {
@@ -335,16 +334,10 @@ async fn network_disabled_session_pyrun_runs_sandboxed_without_bridge_or_network
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let probe = format!(
-        "print('marker', ctx.get('marker'))\nprint('bridge', globals().get('pi') is not None)\nimport socket, errno\ntry:\n    socket.create_connection(('127.0.0.1', {port}), 1).close()\n    print('listener ok')\nexcept OSError as error:\n    print('listener', errno.errorcode.get(error.errno, error.errno))"
+        "print('bridge', globals().get('pi') is not None)\nimport socket, errno\ntry:\n    socket.create_connection(('127.0.0.1', {port}), 1).close()\n    print('listener ok')\nexcept OSError as error:\n    print('listener', errno.errorcode.get(error.errno, error.errno))"
     );
 
-    let enabled = evaluate_pyrun(
-        &tool,
-        harness.context(),
-        &format!("ctx['marker'] = 'networked'\n{probe}"),
-    )
-    .await;
-    assert!(enabled.contains("marker networked"), "{enabled}");
+    let enabled = evaluate_pyrun(&tool, harness.context(), &probe).await;
     assert!(enabled.contains("bridge True"), "{enabled}");
     assert!(enabled.contains("listener ok"), "{enabled}");
 
@@ -357,7 +350,6 @@ async fn network_disabled_session_pyrun_runs_sandboxed_without_bridge_or_network
         .unwrap()
         .disable_session_network();
     let disabled = evaluate_pyrun(&tool, context, &probe).await;
-    assert!(disabled.contains("marker None"), "networked runner reused: {disabled}");
     assert!(disabled.contains("bridge False"), "{disabled}");
     assert!(disabled.contains("listener ECONNREFUSED"), "{disabled}");
 }

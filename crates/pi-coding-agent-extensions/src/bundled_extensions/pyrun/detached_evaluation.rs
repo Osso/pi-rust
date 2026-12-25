@@ -184,7 +184,6 @@ fn launch_foreground_pyrun_runner(
     persistence: &PersistenceTarget,
     controller: &DetachedJobLifecycleController,
     started_at: f64,
-    session_socket_path: Option<JsString>,
 ) -> Result<LaunchedRunner, CallbackError> {
     let job_id = input.agent_id.clone().ok_or_else(missing_durable_agent_id)?;
     let session_id = input.ctx.session_manager()?.get_session_id();
@@ -211,14 +210,7 @@ fn launch_foreground_pyrun_runner(
         process_identity,
         script_path,
     };
-    let manifest = foreground_launch_manifest(
-        input,
-        persistence,
-        &launched,
-        session_id,
-        session_socket_path,
-        started_at,
-    )?;
+    let manifest = foreground_launch_manifest(input, persistence, &launched, session_id, started_at)?;
     write_detached_pyrun_launch_manifest(&launched.manifest_path, &manifest)?;
     Ok(launched)
 }
@@ -232,7 +224,6 @@ fn foreground_launch_manifest(
     persistence: &PersistenceTarget,
     launched: &LaunchedRunner,
     session_id: JsString,
-    session_socket_path: Option<JsString>,
     started_at: f64,
 ) -> Result<DetachedPyrunLaunchManifestData, CallbackError> {
     let eval_context = eval_context(&input.ctx).map_err(|error| error.message)?;
@@ -254,30 +245,10 @@ fn foreground_launch_manifest(
         runner_options,
         runner_process_identity: launched.process_identity.clone(),
         session_path: persistence.session_path.clone(),
-        session_socket_path,
         started_at,
         supervisor_process_identity: supervisor_identity,
         tool_call_id: input.tool_call_id.clone(),
     })
-}
-
-pub(crate) async fn ensure_pyrun_session_proxy(
-    input: &DurablePyrunEvaluationInput,
-) -> Result<Option<JsString>, HandlerError> {
-    if input.params.session_id.as_ref().is_none_or(JsString::is_empty) {
-        return Ok(None);
-    }
-    let socket_path = super::session_proxy::ensure_pyrun_session_proxy(super::session_proxy::PyrunSessionProxyTarget {
-        runner_options: input.runner_options.clone(),
-        session_path: input
-            .store
-            .get_persistence_target()
-            .map(|target| target.session_path)
-            .ok_or_else(|| HandlerError::new("Pyrun session proxy requires a persisted session"))?,
-    })
-    .await
-    .map_err(HandlerError::new)?;
-    Ok(Some(pi_js_compat::node_fs::decode_node_path(socket_path.as_os_str())))
 }
 
 struct DetachState {
@@ -650,14 +621,13 @@ pub(crate) async fn resume_child_evaluation(
     finish_restored_evaluation(input, controller, restored).await.map(Some)
 }
 
-/// Starts the session proxy, then launches a runner unless the call was aborted meanwhile.
+/// Launches a runner unless the call was aborted meanwhile.
 async fn launch_new_pyrun_runner(
     input: &DurablePyrunEvaluationInput,
     persistence: &PersistenceTarget,
     controller: &DetachedJobLifecycleController,
     started_at: f64,
 ) -> Result<LaunchedRunner, HandlerError> {
-    let socket_path = ensure_pyrun_session_proxy(input).await?;
     let aborted = input
         .signal
         .as_ref()
@@ -665,7 +635,7 @@ async fn launch_new_pyrun_runner(
     if aborted {
         return Err(HandlerError::new("Pyrun tool call aborted"));
     }
-    launch_foreground_pyrun_runner(input, persistence, controller, started_at, socket_path).map_err(HandlerError::from)
+    launch_foreground_pyrun_runner(input, persistence, controller, started_at).map_err(HandlerError::from)
 }
 
 #[cfg(test)]

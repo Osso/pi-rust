@@ -5,8 +5,6 @@ use super::*;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CanonicalPyrunEvalParams {
     pub code: JsString,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<JsString>,
     #[serde(
         default,
         deserialize_with = "deserialize_optional_value",
@@ -67,7 +65,7 @@ pub struct CanonicalPyrunEvalResult {
     pub executed: Option<JsString>,
     pub result_type: JsString,
     pub value: Option<Value>,
-    /// Original runner object. Final messages cross the proxy and artifact wire unchanged.
+    /// Original runner object. Final messages cross the artifact wire unchanged.
     pub raw: Option<Value>,
 }
 

@@ -29,14 +29,14 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
 - [x] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service (`windows_spoke`, `windows_subagent`).
 - Windows workers reject file-secret prompts and shared Claude account state when Unix file protections are unavailable. A requested Bubblewrap profile must not run unconfined.
-- On Windows, run local Bash and unnamed Pyrun calls in the foreground when Git Bash or a Pyrun JSONL runner is available. Keep permission and sandbox checks. Do not offer background handoff or promise restart survival. Persisted named Pyrun sessions and explicit detached evaluations must return errors.
+- On Windows, run local Bash and Pyrun calls in the foreground when Git Bash or a Pyrun JSONL runner is available. Keep permission and sandbox checks. Do not offer background handoff or promise restart survival. Explicit detached evaluations must return errors.
 - Windows file tools use native file handles. Detached payload launch must fail before execution when the runner cannot persist identity before releasing the payload.
 - [x] Use a named pipe derived from `LOCALAPPDATA` instead of a filesystem socket. Reject duplicate listeners and carry bytes in both directions for the same user (`windows_pipe`); keep the JSONL protocol (`windows_subagent`).
 - [ ] Limit pipe access to the owner, reject remote clients and use the same transport for Supervisor wake and the resident console. These cases lack Windows runtime proof.
 - [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
 - [x] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
 
-**Windows proof limits (2026-12-12).** `windows_spoke` exercises a routed tool worker. `windows_subagent` checks a child’s file write and its reply to the parent, and separately checks Git Bash and the unnamed Pyrun adapter. The adapter test uses a PowerShell JSONL fixture, not `pyrun-jsonl`. `windows_process` checks a real exit and a mismatched creation time, not forced PID reuse.
+**Windows proof limits (2026-12-12).** `windows_spoke` exercises a routed tool worker. `windows_subagent` checks a child’s file write and its reply to the parent, and separately checks Git Bash and the Pyrun adapter. The adapter test uses a PowerShell JSONL fixture, not `pyrun-jsonl`. `windows_process` checks a real exit and a mismatched creation time, not forced PID reuse.
 
 ### Session attestation socket
 

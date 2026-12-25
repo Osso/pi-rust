@@ -15,9 +15,6 @@ pub struct DetachedPyrunLaunchManifestData {
     pub runner_options: PyrunRunnerOptions,
     pub runner_process_identity: crate::core::runtime_process::ProcessIdentity,
     pub session_path: JsString,
-    /// Socket of the named Pyrun session's proxy; without it the runner starts its own Python.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_socket_path: Option<JsString>,
     #[serde(serialize_with = "serialize_js_number")]
     pub started_at: f64,
     pub supervisor_process_identity: crate::core::runtime_process::ProcessIdentity,
@@ -194,7 +191,6 @@ fn valid_launch_manifest_fields(object: &pi_js_compat::js_json::JsObject) -> boo
         && is_manifest_object(object.get("runnerOptions"), &[])
         && is_manifest_object(object.get("runnerProcessIdentity"), &[])
         && is_manifest_string(object.get("sessionPath"))
-        && object.get("sessionSocketPath").is_none_or(Value::is_string)
         && is_manifest_object(object.get("supervisorProcessIdentity"), &[])
         && object.get("toolCallId").is_none_or(Value::is_string)
 }
