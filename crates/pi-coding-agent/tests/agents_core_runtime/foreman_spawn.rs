@@ -99,6 +99,10 @@ async fn assert_refusals<F: Future<Output = SpawnResult>>(spawn: impl Fn(Value) 
         .await
         .unwrap_err();
     assert_eq!(spoof.message, "Spawned children must belong to the requesting agent.");
+    let model = spawn(json!({"agentType":"implement", "prompt":"work", "model":"proxy/other"}))
+        .await
+        .unwrap_err();
+    assert!(model.message.contains("unknown field `model`"), "{:?}", model.message);
 }
 
 async fn assert_ordinary_child_limits(test: &TestDir, store: &Arc<MultiAgentStore>, id: &JsString) {

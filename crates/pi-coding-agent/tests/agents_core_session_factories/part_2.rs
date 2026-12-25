@@ -293,8 +293,8 @@ async fn end_design_reports_the_exact_missing_api_key_error() {
 }
 
 #[tokio::test]
-async fn foreman_receives_goal_and_parent_reporting_guidance_and_can_answer_its_children() {
-    let env = test_env().await;
+async fn foreman_receives_goal_and_parent_reporting_guidance_and_tools_to_manage_its_children() {
+    let env = test_env_with_settings(Some(json!({"agents": {"foreman": {"tools": ["read"]}}}))).await;
     let captured = Arc::new(Captured::default());
     let factory = create_production_child_agent_session_factory(child_options(&env, Arc::clone(&captured), None, None));
     let mut agent = child_agent(&env, "agent_lead", "Lead");
@@ -306,7 +306,11 @@ async fn foreman_receives_goal_and_parent_reporting_guidance_and_can_answer_its_
     let options = captured.options.lock().unwrap();
     let options = options.as_ref().unwrap();
     let excluded = options.exclude_tools.as_ref().unwrap();
-    assert!(!excluded.iter().any(|name| name == "answer_question"));
+    let allowed = options.tools.as_ref().unwrap();
+    for name in ["answer_question", "set_agent_model"] {
+        assert!(!excluded.iter().any(|tool| tool == name));
+        assert!(allowed.iter().any(|tool| tool == name));
+    }
     for name in ["answer_user_question", "attach_session_agent", "manage_goal"] {
         assert!(excluded.iter().any(|tool| tool == name));
     }

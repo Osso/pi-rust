@@ -238,6 +238,40 @@ fn assert_effective_child_model(store: &MultiAgentStore) {
     );
 }
 
+#[tokio::test]
+async fn a_foreman_changes_the_model_of_its_own_child_only() {
+    let fixture = live_fixture().await;
+    let mut own = fixture.store.get_agent(&JsString::from("child")).unwrap();
+    own.parent_id = Some("lead".into());
+    own.revision += 1;
+    fixture.store.publish_lifecycle_coordinator_snapshot(&own).unwrap();
+    let extension = registered(MultiAgentExtensionOptions {
+        store: Some(fixture.store.clone()),
+        runtime_handles: Some(fixture.handles.clone()),
+        ..Default::default()
+    })
+    .await;
+    let definition = extension.read().tools["set_agent_model"].definition.clone();
+    let change_as = async |caller: &str| {
+        let mut options = bundled::HarnessOptions::new("/fixture");
+        options.multi_agent_agent_id = Some(caller.into());
+        options.multi_agent_requires_agent_id = true;
+        let harness = bundled::Harness::new(vec![], create_extension_runtime(), options).await;
+        let params = json!({"agentId":"child", "provider":"faux", "modelId":"new"});
+        let ctx = Some(harness.runner.create_context());
+        (definition.execute)("change".into(), params, None, None, ctx).await
+    };
+
+    let refused = change_as("other").await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "Could not change the model of child: not a direct child of this agent"
+    );
+    assert_eq!(fixture.child.model().id, "old");
+    change_as("lead").await.unwrap();
+    assert_eq!(fixture.child.model().id, "new");
+}
+
 type ObservedModelRequests = Arc<Mutex<Vec<(String, Option<pi_ai::types::ThinkingLevel>)>>>;
 
 fn live_model_response_steps(

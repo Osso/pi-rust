@@ -111,6 +111,9 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
 
 const GOAL_EXTENSION_PATH: &str = "<first-party:goal>";
 const BWRAP_EXTENSION_PATH: &str = "<first-party:bwrap>";
+/// Child-disabled tools that a foreman keeps to manage its own children.
+const FOREMAN_TOOL_NAMES: [&str; 2] = ["answer_question", "set_agent_model"];
+
 const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 6] = [
     "ask_questions",
     "contact_parent",
@@ -312,7 +315,7 @@ fn resolve_child_model(
 fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
     CHILD_DISABLED_AGENT_TOOL_NAMES
         .iter()
-        .filter(|name| agent.agent_type != "foreman" || **name != "answer_question")
+        .filter(|name| agent.agent_type != "foreman" || !FOREMAN_TOOL_NAMES.contains(name))
         .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
         .chain([
             &"change_working_directory",

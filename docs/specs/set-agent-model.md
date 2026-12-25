@@ -3,6 +3,7 @@
 Source: `packages/coding-agent/extensions/agents-core/src/agent-model-tool.ts` at `4f9e6f8a4c0065d81b10e7177b28d5082f0bc30d`.
 
 - Register `set_agent_model` without approval. Require string `agentId`; allow only optional string `provider`, `modelId`, and effort field `thinkingLevel` (`off|minimal|low|medium|high|xhigh|max|ultra`); reject additional properties.
+- [x] A main session can change any agent of its tree. A [foreman](foreman.md) can change only its direct children; other child agents do not have the tool (`set_agent_model::a_foreman_changes_the_model_of_its_own_child_only`, 2026-12-25).
 - Trim provider/model using JavaScript whitespace. Two blank/missing values request no model change. A single nonblank value fails before resolving the agent. Require at least a model pair or effort.
 - Resolve the explicit agent ID through the runtime's live child sessions. Reject absent agents, background agents, inactive lifecycle, missing live sessions and sessions without mutation support, in that order. Never select/view another agent.
 - A child spawned with `host` runs in a worker on that host. Send the change to that worker's own session over the existing hub attachment (RPC `set_model`, then `set_thinking_level`), and report the effective values from its `get_state`. The worker's model registry and clamping apply. Its store record has no model, so nothing is published locally.

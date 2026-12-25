@@ -63,7 +63,7 @@ const SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION: &str =
     "spawn_agent was interrupted while the child session was being built";
 
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SpawnAgentParams {
     pub agent_type: Option<JsString>,
     pub context: Option<String>,

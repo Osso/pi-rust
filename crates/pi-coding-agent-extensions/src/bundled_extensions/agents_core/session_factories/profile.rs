@@ -166,7 +166,12 @@ pub(super) fn resolve_child_agent_tools(agent: &AgentSnapshot, tools: Option<Vec
         tools
             .into_iter()
             .chain(CHILD_AGENT_CONTROL_TOOL_NAMES.iter().map(|name| (*name).to_owned()))
-            .chain((agent_type == "foreman").then(|| "answer_question".to_owned()))
+            .chain(
+                FOREMAN_TOOL_NAMES
+                    .iter()
+                    .filter(|_| agent_type == "foreman")
+                    .map(|name| (*name).to_owned()),
+            )
             .chain((agent_type == "browser").then(|| "read".to_owned()))
             .collect::<indexmap::IndexSet<_>>()
             .into_iter()

@@ -10,7 +10,9 @@ use pi_js_compat::string::js_trim;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::core::extensions::types::{ExtensionApi, HandlerError, ViewedSessionMutationTarget};
+use crate::core::extensions::types::{
+    ExtensionApi, ExtensionContext, HandlerError, ViewedSessionMutationTarget, require_extension_context,
+};
 use crate::core::multi_agent_store::{MultiAgentStore, format_inactive_agent_selection_message, is_active_lifecycle};
 
 use super::runtime::MultiAgentRuntimeHandles;
@@ -38,6 +40,25 @@ pub fn set_agent_model_schema() -> Value {
             }
         }
     })
+}
+
+/// A main session can change any agent of its tree; a foreman only its direct children.
+fn require_own_child(store: &MultiAgentStore, ctx: &ExtensionContext, agent_id: &JsString) -> Result<(), HandlerError> {
+    if !ctx.is_child_agent_runtime()? {
+        return Ok(());
+    }
+    let caller_id = ctx.multi_agent_agent_id()?;
+    let is_own_child = caller_id.is_some()
+        && store
+            .get_agent(agent_id)
+            .is_some_and(|agent| agent.parent_id == caller_id);
+    if is_own_child {
+        return Ok(());
+    }
+    Err(HandlerError::new(js_format!(
+        "Could not change the model of {}: not a direct child of this agent",
+        agent_id
+    )))
 }
 
 /// Resolve an explicit child ID, never the selected/viewed agent.
@@ -178,11 +199,13 @@ pub fn register_set_agent_model_tool(
         "Change a running child agent's model and/or reasoning effort by agent ID. The current model request is not interrupted; the change applies from the child's next model request.",
         Some(vec!["Use set_agent_model only when the user asks to change a running sub-agent's model or effort.".into()]),
         set_agent_model_schema(),
-        Arc::new(move |_tool_call_id, params, _signal, _on_update, _ctx| {
+        Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
             let store = Arc::clone(&store);
             let handles = handles.clone();
             Box::pin(async move {
-                let params = pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
+                let ctx = require_extension_context(ctx)?;
+                let params: SetAgentModelParams = pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
+                require_own_child(&store, &ctx, &params.agent_id)?;
                 set_agent_model(&store, &handles, params).await
             })
         }),
