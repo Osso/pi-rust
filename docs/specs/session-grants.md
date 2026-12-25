@@ -74,7 +74,7 @@ Implementation: `crates/pi-coding-agent/src/cli/server_authsudo_proof.rs` verifi
 
 ## Cross-host (agent-server)
 
-agent-server has no broker, authd, appfw or session-dialog. User decision 2026-12-09: the broker stays on aso and agent-server tools reach it through the pi hub link; no daemons are installed on agent-server.
+User decision 2026-12-09: the broker stays on aso and agent-server tools reach it through the pi hub link. agent-server runs authd, which answers `check_remote_authsudo` for its roots (verified: 2026-12-24).
 
 - [ ] agent-server pi server serves a local broker relay socket that speaks the broker client protocol. It identifies the caller from `SO_PEERCRED` and its own attestation (session, root ref); a caller-supplied root ref is ignored. An unattested caller is refused.
 - [ ] The request goes to aso's pi server over the hub link (`hostId` of the broker host from settings) with its own deadline. aso's pi server, a verified broker peer, sends a relayed operation carrying the remote host, root ref, session label, consumer executable path and the inner request. aso accepts only root refs whose host is the linked agent-server.
