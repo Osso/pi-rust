@@ -551,3 +551,41 @@ fn rpc_reload_clears_the_status_of_an_unloaded_extension() {
 
     assert!(state["data"]["extensionStatuses"].get("safe").is_none(), "{state}");
 }
+
+#[test]
+fn rpc_state_keeps_the_objective_of_a_paused_goal() {
+    use serde_json::json;
+
+    let fixture = fixture();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command.args(["--mode", "rpc", "--offline", "--no-session"]);
+    let mut rpc = spawn_rpc_command(&fixture, command);
+    let mut goal_after = |id: &str, message: &str| {
+        rpc.send(json!({"id": id, "type": "prompt", "message": message}));
+        rpc.response(id);
+        let state_id = format!("{id}-state");
+        rpc.send(json!({"id": state_id, "type": "get_state"}));
+        let state = rpc.response(&state_id);
+        (
+            state["data"]["goal"].clone(),
+            state["data"]["extensionStatuses"]["goal"].clone(),
+        )
+    };
+
+    let (goal, _) = goal_after("set", "/goal set Ship the release");
+    assert_eq!(
+        goal,
+        json!({"objective": "Ship the release", "paused": false, "mission": false})
+    );
+    let (goal, status) = goal_after("pause", "/goal pause");
+    assert_eq!(status, "goal paused: Paused by user.");
+    assert_eq!(
+        goal,
+        json!({
+            "objective": "Ship the release", "paused": true,
+            "pauseReason": "Paused by user.", "mission": false
+        })
+    );
+    let (goal, _) = goal_after("clear", "/goal clear");
+    assert!(goal.is_null(), "{goal}");
+}

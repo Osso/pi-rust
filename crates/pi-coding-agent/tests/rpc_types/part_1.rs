@@ -273,6 +273,7 @@ fn serializes_session_state_in_ts_field_order_and_omits_undefined_fields() {
         message_count: 3.0,
         pending_message_count: 2.0,
         extension_statuses: Default::default(),
+        goal: None,
     };
     let value: Value = serde_json::to_value(&full).expect("state must serialize");
     let keys: Vec<&str> = value

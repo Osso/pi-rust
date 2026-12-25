@@ -560,6 +560,21 @@ pub struct RpcSessionState {
         deserialize_with = "pi_js_compat::js_json::deserialize_object"
     )]
     pub extension_statuses: JsObject,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<RpcGoal>,
+}
+
+/// The session's active or paused goal. The objective is the stored text; the `goal` status is
+/// display text and shows only the pause reason of a paused goal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcGoal {
+    pub objective: JsString,
+    pub paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<JsString>,
+    /// The goal does the work of the session's mission.
+    pub mission: bool,
 }
 
 /// Event sent when a shared multi-agent snapshot changes.

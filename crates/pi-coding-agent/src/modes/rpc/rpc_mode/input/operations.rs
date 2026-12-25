@@ -91,7 +91,7 @@ pub(super) fn dispatch_query(
         "get_state" => {
             let statuses = lock(&state.extension_statuses).clone();
             let model_error = state.model_error(session);
-            js_json::to_value(&session_state(session, &statuses, model_error)).expect("state must serialize")
+            js_json::to_value(&session_state(session, &statuses, model_error)?).expect("state must serialize")
         }
         "get_session_stats" => js_json::to_value(&session.get_session_stats()).expect("stats must serialize"),
         "get_fork_messages" => {

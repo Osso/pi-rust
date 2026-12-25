@@ -29,6 +29,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, LocalSet};
 
+use crate::bundled_extensions::goal::goal_parsing::parse_goal_json;
 use crate::config::get_user_state_root;
 use crate::core::agent_session::{
     AgentSession, AgentSessionEvent, CycleDirection, ExecuteBashOptions, ExtensionBindings, NavigateTreeOptions,
@@ -56,7 +57,7 @@ use crate::modes::interactive::interactive_mode::SteerMultiAgent;
 use crate::modes::rpc::jsonl::{JsonlLineReader, attach_jsonl_line_reader_with_end, serialize_json_line};
 use crate::modes::rpc::rpc_types::{
     ExtensionUiRequestTag, RpcAgentUpdatedEvent, RpcExtensionUiDismiss, RpcExtensionUiRequest,
-    RpcExtensionUiRequestPayload, RpcExtensionUiUpdate, RpcResponse, RpcSessionState, RpcSlashCommand,
+    RpcExtensionUiRequestPayload, RpcExtensionUiUpdate, RpcGoal, RpcResponse, RpcSessionState, RpcSlashCommand,
     RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
@@ -362,8 +363,8 @@ fn session_state(
     session: &AgentSession,
     extension_statuses: &JsObject,
     model_error: Option<JsString>,
-) -> RpcSessionState {
-    RpcSessionState {
+) -> Result<RpcSessionState, CallbackError> {
+    Ok(RpcSessionState {
         model: model_error.is_none().then(|| session.model()),
         model_error,
         thinking_level: session.thinking_level(),
@@ -378,7 +379,21 @@ fn session_state(
         message_count: session.agent().message_count() as f64,
         pending_message_count: session.pending_message_count() as f64,
         extension_statuses: extension_statuses.clone(),
-    }
+        goal: unfinished_goal(session)?,
+    })
+}
+
+fn unfinished_goal(session: &AgentSession) -> Result<Option<RpcGoal>, CallbackError> {
+    let stored = session.session_manager().get_session_goal_json()?;
+    Ok(stored
+        .and_then(|json| parse_goal_json(&json))
+        .filter(|goal| goal.completed_at.is_none())
+        .map(|goal| RpcGoal {
+            objective: goal.objective,
+            paused: goal.paused_at.is_some(),
+            pause_reason: goal.pause_reason,
+            mission: goal.mission == Some(true),
+        }))
 }
 
 fn collect_commands(session: &AgentSession) -> Vec<RpcSlashCommand> {
