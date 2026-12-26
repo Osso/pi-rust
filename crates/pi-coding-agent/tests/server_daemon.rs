@@ -25,6 +25,8 @@ mod device_push;
 #[cfg(target_os = "linux")]
 #[path = "server_daemon/file_manager_pilot.rs"]
 mod file_manager_pilot;
+#[path = "server_daemon/health.rs"]
+mod health;
 #[cfg(target_os = "linux")]
 #[path = "server_daemon/host_deployments.rs"]
 mod host_deployments;

@@ -155,7 +155,11 @@ async fn run_server_mode(
             Ok(path) => run_stdio_connector(&path).await,
             Err(error) => Err(JsString::from(error.to_string())),
         },
-        _ => Err(JsString::from("Usage: pi server [--stdio|--link]")),
+        Some("health") => super::server_health::run(&args[2..])
+            .await
+            .map(|text| crate::main_runner::write_stdout(format!("{text}\n")))
+            .map_err(JsString::from),
+        _ => Err(JsString::from("Usage: pi server [--stdio|--link|health]")),
     }
 }
 

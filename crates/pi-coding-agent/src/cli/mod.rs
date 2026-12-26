@@ -42,6 +42,7 @@ mod server_device_push;
 mod server_devices;
 #[cfg(unix)]
 mod server_federation;
+mod server_health;
 pub mod server_hub;
 pub mod server_hub_requests;
 #[cfg(unix)]

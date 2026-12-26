@@ -49,6 +49,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Protocol and sessions
 - [x] Require protocol version 1 in `hello`; return the frozen host, home, instance, feature, and question-store fields.
+- [x] `pi server health` proves that the local server answers: it sends `hello` to the server socket, prints `ok <host id>` and exits 0 when a valid answer comes within 5 s. Otherwise it prints `pi server: <reason>` on stderr and exits 1. It needs no login, changes nothing, and starts no server and no session. During a server restart it fails, so an alert must need several failures in a row. Tests: `server_daemon::health`.
 - [x] Handle session start, stop and attach. Detach returns `{detached:true}`.
 - [x] Set and list the per-session computer use flag (`set_computer_use`, `list_computer_use`, `computerUse` in `list_sessions`). See [Computer use](computer-use.md). The same command shape serves `local_network`, `browser_use`, `warp_access`, `server_control` and `keep_open` (`localNetwork`, `browserUse`, `warpAccess`, `serverControl`, `keepOpen`): see [Local network](local-network.md), [Browser use](browser-use.md), [WARP access](warp-access.md), [Pi server control](server-control.md), [Idle session unload](idle-session-unload.md).
 - [x] Unload an idle main session after 5 minutes and wake it on message without losing work or mailbox items. See [Idle session unload](idle-session-unload.md).
