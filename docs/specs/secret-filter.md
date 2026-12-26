@@ -16,6 +16,7 @@ Secret values must not reach session files, tool logs or model requests through 
 - [x] Mask the text, details, errors and live updates of every tool before the output limit cuts them. A cut through a value would leave a part that no longer matches.
 - [x] Mask the text that `claude-memory enrich` adds to a prompt before it is saved and sent. It can repeat a value from an old session.
 - [x] Mask streamed output when a value is split across chunks; hold back a possible start of a secret (64 KiB at most) until the next chunk. Show other text at once, also in a line without its end.
+- [x] Mask a secret that has parts in several strings, such as a private key: consecutive strings of a JSON array are masked as the lines of one text, and Pyrun console updates are masked together before Pyrun output is cut, logged or shown.
 - [x] Mask the log of a finished background job before its size and SHA-256 are recorded.
 - [x] Delete the launch file of a Bash job, which holds the whole environment, before its command runs.
 - [x] Create temporary tool, Bash and Pyrun logs with mode 600.
@@ -27,6 +28,7 @@ Secret values must not reach session files, tool logs or model requests through 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent-base/src/utils/secret_filter.rs`: unit tests for matching, formats, ordinary text that must stay, filler, chunks and files.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/pyrun/runner/console_masking.rs`: unit tests for a private key in several updates and for text that must show at once.
 - `crates/pi-coding-agent/tests/main_process/secret_formats.rs::keys_from_a_file_reach_neither_the_session_file_nor_the_model`
 - `crates/pi-coding-agent/tests/tool_definition_wrapper.rs::masks_the_values_in_the_host_file_and_sees_a_change_at_the_next_call`
 - `crates/pi-coding-agent/tests/tool_definition_wrapper.rs::masks_secret_values_before_the_output_is_cut_and_saved`

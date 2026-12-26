@@ -100,23 +100,59 @@ impl SecretFilter {
             overwrite_matches(&mut units, &pattern.units, &pattern.name, &mut |_, _| ());
         }
         if self.masks_formats {
-            // One byte for each unit keeps the offsets equal; all formats are ASCII.
-            let mut bytes: Vec<u8> = units
-                .iter()
-                .map(|unit| u8::try_from(*unit).unwrap_or(u8::MAX))
-                .collect();
+            let mut bytes = one_byte_per_unit(&units);
             formats::mask_formats(&mut bytes, &mut |name, range| write_filler(&mut units[range], name));
         }
         JsString::from_utf16(units)
     }
 
-    /// Masks every string value inside `value`. Object keys are not changed.
+    /// Masks consecutive parts of one text, so that a secret can have parts in several of them.
+    /// Each part keeps its length. `separator` stood between the parts in the original text.
+    pub fn mask_parts(&self, parts: &[JsString], separator: &str) -> Vec<JsString> {
+        let masked = self.mask_text(&JsString::join(parts, separator));
+        let separator_len = separator.encode_utf16().count();
+        let mut start = 0;
+        parts
+            .iter()
+            .map(|part| {
+                let end = start + part.len();
+                let masked_part = JsString::from_utf16(masked.units()[start..end].to_vec());
+                start = end + separator_len;
+                masked_part
+            })
+            .collect()
+    }
+
+    /// Whether more text after `text` can complete or extend a secret at its end.
+    pub fn can_continue(&self, text: &JsString) -> bool {
+        let bytes = one_byte_per_unit(text.units());
+        self.settled_len(&bytes) < bytes.len()
+    }
+
+    /// Masks every string value inside `value`. Object keys are not changed. Consecutive strings of
+    /// an array are masked together, because tools save the lines of one text in this way.
     pub fn mask_json(&self, value: &mut JsValue) {
         match value {
             JsValue::String(text) => *text = self.mask_text(text),
-            JsValue::Array(items) => items.iter_mut().for_each(|item| self.mask_json(item)),
+            JsValue::Array(items) => {
+                for run in items.chunk_by_mut(|left, right| left.is_string() && right.is_string()) {
+                    self.mask_array_run(run);
+                }
+            }
             JsValue::Object(fields) => fields.values_mut().for_each(|field| self.mask_json(field)),
             _ => {}
+        }
+    }
+
+    /// `run` holds only strings, or one other value.
+    fn mask_array_run(&self, run: &mut [JsValue]) {
+        let lines: Vec<JsString> = run.iter().filter_map(|item| item.as_string().cloned()).collect();
+        if lines.is_empty() {
+            run.iter_mut().for_each(|item| self.mask_json(item));
+            return;
+        }
+        for (item, line) in run.iter_mut().zip(self.mask_parts(&lines, "\n")) {
+            *item = JsValue::String(line);
         }
     }
 
@@ -217,6 +253,14 @@ impl std::fmt::Debug for SecretStreamFilter {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("SecretStreamFilter").finish_non_exhaustive()
     }
+}
+
+/// Keeps the offsets equal. All formats are ASCII, so other characters need no exact byte.
+fn one_byte_per_unit(units: &[u16]) -> Vec<u8> {
+    units
+        .iter()
+        .map(|unit| u8::try_from(*unit).unwrap_or(u8::MAX))
+        .collect()
 }
 
 fn is_secret_name(name: &str) -> bool {
@@ -451,6 +495,25 @@ mod tests {
                 assert_eq!(masked.len(), text.len());
             }
         }
+    }
+
+    #[test]
+    fn masks_a_private_key_that_json_holds_as_an_array_of_lines() {
+        let mut value = pi_js_compat::js_json!({"console": [
+            "before", "-----BEGIN PRIVATE KEY-----", format!("{RANDOM}{RANDOM}"), RANDOM, "-----END PRIVATE KEY-----",
+            "", 7, {"lines": [format!("sk-{RANDOM}")]}, "after"
+        ]});
+        format_filter().mask_json(&mut value);
+        let console = &value["console"];
+        assert!(
+            !shows_secret(&pi_js_compat::js_json::stringify_lossless(&value)),
+            "{value:?}"
+        );
+        assert_eq!(console[2].as_string().unwrap().len(), RANDOM.len() * 2);
+        assert_eq!(console[3].as_string().unwrap().len(), RANDOM.len());
+        assert_eq!(console[1], JsValue::String("-----BEGIN PRIVATE KEY-----".into()));
+        assert_eq!(console[4], JsValue::String("-----END PRIVATE KEY-----".into()));
+        assert_eq!(console[8], JsValue::String("after".into()));
     }
 
     #[test]

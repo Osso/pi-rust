@@ -24,7 +24,7 @@ fn file_with_dummy_keys() -> String {
         format!("AKIA{}", &upper[..16]),
         format!("glpat-{RANDOM}"),
         format!("https://hooks.slack.com/services/T01234567/B01234567/{RANDOM}"),
-        format!("-----BEGIN PRIVATE KEY-----\n{RANDOM}{RANDOM}\n-----END PRIVATE KEY-----"),
+        format!("-----BEGIN PRIVATE KEY-----\n{RANDOM}{RANDOM}\n{RANDOM}\n-----END PRIVATE KEY-----"),
         format!("REDDIT_CLIENT_SECRET={RANDOM}"),
         format!("{{\"api_key\": \"{RANDOM}\"}}"),
     ]
@@ -36,8 +36,8 @@ fn assert_masked(place: &str, text: &str) {
         !text.to_uppercase().contains(&RANDOM.to_uppercase()[..8]),
         "{place} has a key: {text}"
     );
-    // The file has 15 keys, and two tools print it.
-    assert!(text.matches("[secret:").count() >= 30, "{place}: {text}");
+    // The file has 15 keys, and three tools print it.
+    assert!(text.matches("[secret:").count() >= 45, "{place}: {text}");
     assert!(text.contains("short dummy sk-test-key"), "{place}: {text}");
 }
 
@@ -52,6 +52,11 @@ fn keys_from_a_file_reach_neither_the_session_file_nor_the_model() {
             "t_bash",
             "bash",
             json!({"command": format!("cat '{}'", file.display())}),
+        ),
+        (
+            "t_pyrun",
+            "pyrun_eval",
+            json!({"code": format!("for line in open('{}'):\n    print(line, end='')", file.display())}),
         ),
     ]));
     prepare_auto_approved_provider(&fixture, port);

@@ -17,10 +17,13 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use crate::core::extensions::types::{BoxFuture, HandlerError};
 use crate::utils::child_process::{exit_signal_name, node_spawn_error_message};
+use crate::utils::secret_filter::SecretFilter;
 
+mod console_masking;
 mod line_protocol;
 mod process_tree;
 mod wire;
+use console_masking::ConsoleMasker;
 use line_protocol::{EvaluationCallbacks, handle_stdout_line, write_line};
 use process_tree::terminate_process;
 
@@ -263,19 +266,19 @@ impl PyrunRunner {
             return Err(PyrunRunnerError::new("Pyrun evaluation aborted"));
         }
         let value = js_json::to_value(&params).map_err(|error| PyrunRunnerError::new(error.to_string()))?;
+        let masker = on_progress.map(|report| Arc::new(ConsoleMasker::new(SecretFilter::from_host(), report)));
         let callbacks = EvaluationCallbacks {
-            on_progress,
+            on_progress: masker
+                .clone()
+                .map(|masker| -> PyrunProgressCallback { Arc::new(move |update| masker.report(update)) }),
             on_pi_request,
         };
         let evaluation = self.evaluate_in_new_process(js_json::stringify_lossless(&value), callbacks);
-        let Some(signal) = signal else {
-            return evaluation.await;
-        };
-        tokio::select! {
-            biased;
-            _ = signal.wait() => Err(PyrunRunnerError::new("Pyrun evaluation aborted")),
-            result = evaluation => result,
+        let result = run_until_aborted(evaluation, signal).await;
+        if let Some(masker) = masker {
+            masker.finish()?;
         }
+        result
     }
 
     async fn evaluate_in_new_process(
@@ -350,6 +353,20 @@ impl PyrunRunner {
             inherited_group: self.options.inherited_process_group_id,
             exited: false,
         })
+    }
+}
+
+async fn run_until_aborted(
+    evaluation: impl Future<Output = Result<CanonicalPyrunEvalResult, PyrunRunnerError>>,
+    signal: Option<AbortSignal>,
+) -> Result<CanonicalPyrunEvalResult, PyrunRunnerError> {
+    let Some(signal) = signal else {
+        return evaluation.await;
+    };
+    tokio::select! {
+        biased;
+        _ = signal.wait() => Err(PyrunRunnerError::new("Pyrun evaluation aborted")),
+        result = evaluation => result,
     }
 }
 
