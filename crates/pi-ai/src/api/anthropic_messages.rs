@@ -47,6 +47,7 @@ use crate::utils::retry_after::{get_retry_after_ms, get_retry_after_ms_from_text
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
 
+mod effort;
 mod events;
 mod messages;
 mod params;
@@ -165,6 +166,7 @@ struct AnthropicCompat {
     supports_cache_control_on_tools: bool,
     supports_temperature: bool,
     allow_empty_signature: bool,
+    supports_per_message_effort: bool,
 }
 
 fn anthropic_compat(model: &Model) -> AnthropicCompat {
@@ -181,6 +183,7 @@ fn anthropic_compat(model: &Model) -> AnthropicCompat {
         supports_cache_control_on_tools: compat.truthy("supportsCacheControlOnTools", true),         // :953
         supports_temperature: compat.truthy("supportsTemperature", true),                            // :944
         allow_empty_signature: compat.truthy("allowEmptySignature", false),                          // :1098
+        supports_per_message_effort: compat.truthy("supportsPerMessageEffort", false),
     }
 }
 
@@ -431,8 +434,9 @@ async fn prepare_anthropic_request(
     let session_id = (retention != CacheRetention::None)
         .then_some(options.session_id.as_ref())
         .flatten();
-    let client = create_client_headers(model, context, options, anthropic, api_key, is_oauth, session_id);
     let params = build_params(model, context, is_oauth, anthropic, options);
+    let extra_beta = effort::changes_effort(&params).then_some(effort::PER_MESSAGE_EFFORT_BETA);
+    let client = create_client_headers(model, context, options, anthropic, api_key, session_id, extra_beta);
     let mut params = apply_on_payload(options, model, params).await?;
     // Force streaming after the payload callback.
     if let JsValue::Object(params) = &mut params {

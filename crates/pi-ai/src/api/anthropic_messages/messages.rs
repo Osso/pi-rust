@@ -1,5 +1,6 @@
 //! Conversion of pi messages and tools into Anthropic Messages API content.
 
+use super::effort::EffortHistory;
 use super::*;
 
 pub(super) fn normalize_tool_call_id(id: &str, _model: &Model, _source: &AssistantMessage) -> String {
@@ -82,17 +83,33 @@ fn convert_tool_result_group(results: &[ToolResultMessage]) -> JsValue {
     JsValue::Object(object)
 }
 
+pub(super) struct ConvertedMessages {
+    pub(super) messages: Vec<JsValue>,
+    pub(super) top_level_effort: Option<AnthropicEffort>,
+}
+
+/// `current_effort` is set when effort changes go into the messages.
 pub(super) fn convert_messages(
     messages: &[Message],
     is_oauth: bool,
     cache_control: Option<&JsValue>,
     allow_empty_signature: bool,
-) -> Vec<JsValue> {
+    current_effort: Option<&AnthropicEffort>,
+) -> ConvertedMessages {
     let mut params = Vec::new();
+    let mut efforts = EffortHistory::default();
     for message in group_tool_results(messages) {
         match message {
-            GroupedMessage::User(message) => push_user_message(&mut params, &message),
+            GroupedMessage::User(message) => {
+                efforts.note_user_input(params.len());
+                push_user_message(&mut params, &message);
+            }
             GroupedMessage::Assistant(message) => {
+                let recorded = message
+                    .request_hashes
+                    .as_ref()
+                    .and_then(|hashes| hashes.effort.as_ref());
+                efforts.note_reply(&mut params, recorded.filter(|_| current_effort.is_some()));
                 if let Some(content) = convert_assistant_content(&message, is_oauth, allow_empty_signature) {
                     let mut object = JsObject::new();
                     object.insert("role".into(), JsValue::String("assistant".into()));
@@ -102,6 +119,9 @@ pub(super) fn convert_messages(
             }
             GroupedMessage::ToolResults(group) => params.push(convert_tool_result_group(&group.results)),
         }
+    }
+    if let Some(effort) = current_effort {
+        efforts.apply(&mut params, effort);
     }
 
     if let Some(cache_control) = cache_control
@@ -130,7 +150,10 @@ pub(super) fn convert_messages(
             _ => {}
         }
     }
-    params
+    ConvertedMessages {
+        messages: params,
+        top_level_effort: efforts.top_level,
+    }
 }
 
 fn push_user_message(params: &mut Vec<JsValue>, message: &crate::types::UserMessage) {

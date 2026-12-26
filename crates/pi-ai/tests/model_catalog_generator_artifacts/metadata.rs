@@ -233,6 +233,9 @@ fn catalog_matrix_metadata_anthropic_compat() {
         if no_temperature {
             expected = with_fields(expected, js_json!({"supportsTemperature":false}));
         }
+        if ["opus-5", "sonnet-5-5", "haiku-5-5"].contains(&suffix) {
+            expected = with_fields(expected, js_json!({"supportsPerMessageEffort":true}));
+        }
         apply_model_metadata(&mut model).unwrap();
         assert_eq!(model["compat"], expected, "{suffix}");
     }

@@ -167,4 +167,5 @@ compat_record!(AnthropicMessagesCompat, AnthropicWire, AnthropicCatalog {
     supports_temperature: bool => "supportsTemperature",
     force_adaptive_thinking: bool => "forceAdaptiveThinking",
     allow_empty_signature: bool => "allowEmptySignature",
+    supports_per_message_effort: bool => "supportsPerMessageEffort",
 });

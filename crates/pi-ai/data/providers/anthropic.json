@@ -33,7 +33,8 @@
     "provider": "anthropic",
     "baseUrl": "https://api.anthropic.com",
     "compat": {
-      "forceAdaptiveThinking": true
+      "forceAdaptiveThinking": true,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "thinkingLevelMap": {
@@ -101,7 +102,8 @@
     "baseUrl": "https://api.anthropic.com",
     "compat": {
       "forceAdaptiveThinking": true,
-      "supportsTemperature": false
+      "supportsTemperature": false,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "thinkingLevelMap": {
@@ -293,7 +295,8 @@
     "baseUrl": "https://api.anthropic.com",
     "compat": {
       "forceAdaptiveThinking": true,
-      "supportsTemperature": false
+      "supportsTemperature": false,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "input": [
@@ -317,7 +320,8 @@
     "baseUrl": "https://api.anthropic.com",
     "compat": {
       "forceAdaptiveThinking": true,
-      "supportsTemperature": false
+      "supportsTemperature": false,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "thinkingLevelMap": {
@@ -350,7 +354,8 @@
     "baseUrl": "https://api.anthropic.com",
     "compat": {
       "forceAdaptiveThinking": true,
-      "supportsTemperature": false
+      "supportsTemperature": false,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "thinkingLevelMap": {
@@ -469,7 +474,8 @@
     "baseUrl": "https://api.anthropic.com",
     "compat": {
       "forceAdaptiveThinking": true,
-      "supportsTemperature": false
+      "supportsTemperature": false,
+      "supportsPerMessageEffort": true
     },
     "reasoning": true,
     "thinkingLevelMap": {

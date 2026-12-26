@@ -19,17 +19,19 @@ pub(super) fn build_params(
         now_millis() as f64,
     );
 
+    let adaptive_effort = adaptive_effort(model, anthropic);
+    let converted = convert_messages(
+        &transformed,
+        is_oauth,
+        cache_control.as_ref(),
+        compat.allow_empty_signature,
+        adaptive_effort.filter(|_| compat.supports_per_message_effort),
+    );
+    let top_level_effort = converted.top_level_effort.as_ref().or(adaptive_effort);
+
     let mut params = JsObject::new();
     params.insert("model".into(), JsValue::String(model.id.clone().into()));
-    params.insert(
-        "messages".into(),
-        JsValue::Array(convert_messages(
-            &transformed,
-            is_oauth,
-            cache_control.as_ref(),
-            compat.allow_empty_signature,
-        )),
-    );
+    params.insert("messages".into(), JsValue::Array(converted.messages));
     params.insert(
         "max_tokens".into(),
         js_number_value(options.max_tokens.unwrap_or(model.max_tokens)).into(),
@@ -46,6 +48,9 @@ pub(super) fn build_params(
         cache_control.as_ref(),
     );
     insert_thinking_param(&mut params, model, anthropic);
+    if let Some(effort) = top_level_effort {
+        params.insert("output_config".into(), effort::output_config(effort));
+    }
     insert_metadata_param(&mut params, options);
     insert_tool_choice_param(&mut params, anthropic);
 
@@ -128,6 +133,17 @@ fn insert_thinking_param(params: &mut JsObject, model: &Model, anthropic: &Anthr
     }
 }
 
+/// The selected effort, when the request uses adaptive thinking. An empty mapped level sends none.
+fn adaptive_effort<'a>(model: &Model, anthropic: &'a AnthropicOptions) -> Option<&'a AnthropicEffort> {
+    let adaptive = model.reasoning
+        && anthropic.thinking_enabled == Some(true)
+        && raw_compat(model).is_true("forceAdaptiveThinking");
+    anthropic
+        .effort
+        .as_ref()
+        .filter(|effort| adaptive && !effort.is_empty())
+}
+
 fn insert_enabled_thinking(params: &mut JsObject, model: &Model, anthropic: &AnthropicOptions) {
     let display = anthropic
         .thinking_display
@@ -138,12 +154,6 @@ fn insert_enabled_thinking(params: &mut JsObject, model: &Model, anthropic: &Ant
         thinking.insert("type".into(), JsValue::String("adaptive".into()));
         thinking.insert("display".into(), pi_js_compat::js_json!(display));
         params.insert("thinking".into(), JsValue::Object(thinking));
-        // Frozen966: even a schema-accepted empty mapped string is falsey.
-        if let Some(effort) = anthropic.effort.as_ref().filter(|effort| !effort.is_empty()) {
-            let mut output_config = JsObject::new();
-            output_config.insert("effort".into(), JsValue::String(effort.clone()));
-            params.insert("output_config".into(), JsValue::Object(output_config));
-        }
         return;
     }
     thinking.insert("type".into(), JsValue::String("enabled".into()));

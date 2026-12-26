@@ -51,6 +51,13 @@ fn adaptive(id: &JsString) -> bool {
 fn xhigh(id: &JsString) -> bool {
     contains_any(id, &["gpt-5.2", "gpt-5.3", "gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-6"])
 }
+/// Models that Anthropic documents for per-message effort on its own API, also with a date suffix.
+fn per_message_effort(id: &JsString) -> bool {
+    id_matches(
+        id,
+        r"^claude-(?:(?:fable|mythos)-5-[12]|opus-5(?:-[56])?|sonnet-5-[56]|haiku-5-5)(?:-\d{8})?$",
+    )
+}
 fn temperature_unsupported(id: &JsString) -> bool {
     contains_any(
         &id.to_lowercase(),
@@ -150,7 +157,7 @@ fn apply_completions(model: &mut JsValue) -> Result<(), GeneratorError> {
     Ok(())
 }
 
-fn google_pattern(id: &JsString, pattern: &str) -> bool {
+fn id_matches(id: &JsString, pattern: &str) -> bool {
     pi_js_compat::js_regex::JsRegex::new(pattern)
         .expect("frozen constant regexp")
         .is_match(id.to_lowercase())
@@ -181,6 +188,9 @@ fn apply_api_thinking(model: &mut JsValue, id: &JsString, provider: &JsString, a
     }
     if api == "anthropic-messages" {
         apply_anthropic_thinking(model, id);
+        if provider == "anthropic" && per_message_effort(id) {
+            merge(model, "compat", literal(&json!({"supportsPerMessageEffort":true})));
+        }
     }
     if api == "openai-completions" && id.contains("deepseek-v4") {
         let map = if provider == "openrouter" {
@@ -230,18 +240,18 @@ fn apply_google_thinking(model: &mut JsValue, id: &JsString, api: &JsString) {
     if !one_of(api, &["google-generative-ai", "google-vertex"]) {
         return;
     }
-    if google_pattern(id, r"gemini-3(?:\.\d+)?-pro") {
+    if id_matches(id, r"gemini-3(?:\.\d+)?-pro") {
         merge_thinking_levels(
             model,
             json!({"off":null,"minimal":null,"low":"LOW","medium":null,"high":"HIGH"}),
         );
     }
-    if google_pattern(id, r"gemini-3(?:\.\d+)?-flash")
+    if id_matches(id, r"gemini-3(?:\.\d+)?-flash")
         || one_of(&id.to_lowercase(), &["gemini-flash-latest", "gemini-flash-lite-latest"])
     {
         merge_thinking_levels(model, json!({"off":null}));
     }
-    if google_pattern(id, r"gemma-?4") {
+    if id_matches(id, r"gemma-?4") {
         merge_thinking_levels(
             model,
             json!({"off":null,"minimal":"MINIMAL","low":null,"medium":null,"high":"HIGH"}),

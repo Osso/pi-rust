@@ -164,6 +164,8 @@ fn assert_hosted_search_replayed_as_text(blocks: &Value) {
     );
 }
 
+#[path = "anthropic_messages/effort.rs"]
+mod effort;
 #[path = "anthropic_messages/request_hashes.rs"]
 mod request_hashes;
 #[path = "anthropic_messages/request_shaping.rs"]

@@ -58,9 +58,10 @@ pub(super) fn create_client_headers(
     options: &StreamOptions,
     anthropic: &AnthropicOptions,
     api_key: Option<&JsString>,
-    is_oauth: bool,
     session_id: Option<&JsString>,
+    extra_beta: Option<&'static str>,
 ) -> ClientHeaders {
+    let is_oauth = api_key.is_some_and(is_oauth_token);
     let compat = anthropic_compat(model);
     let force_adaptive = raw_compat(model).is_true("forceAdaptiveThinking"); // frozen823
     let needs_interleaved_beta = anthropic.interleaved_thinking.unwrap_or(true) && !force_adaptive;
@@ -74,6 +75,7 @@ pub(super) fn create_client_headers(
     if needs_interleaved_beta {
         beta_features.push(INTERLEAVED_THINKING_BETA);
     }
+    beta_features.extend(extra_beta);
 
     let empty_headers = ProviderHeaders::new();
     let options_headers = options.request.headers.as_ref().unwrap_or(&empty_headers);

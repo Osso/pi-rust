@@ -25,6 +25,7 @@ pub(super) fn hash_request(params: &JsValue, history: &[Message]) -> RequestHash
         system: short_hash("", &without_cache_markers(&params["system"])),
         messages: prefixes.last().cloned().unwrap_or_default(),
         unchanged_messages,
+        effort: effort::effort_in_effect(params),
     }
 }
 

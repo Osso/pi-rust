@@ -398,7 +398,7 @@ fn assert_claude_thinking_overrides(catalog: &JsValue) {
     ] {
         let expected = with_fields(
             expected_entry("anthropic", MESSAGES, "https://api.anthropic.com", id),
-            js_json!({"thinkingLevelMap":map,"compat":{"forceAdaptiveThinking":true,"supportsTemperature":false}}),
+            js_json!({"thinkingLevelMap":map,"compat":{"forceAdaptiveThinking":true,"supportsTemperature":false,"supportsPerMessageEffort":true}}),
         );
         assert_eq!(catalog["anthropic"][id], expected, "{id}");
     }

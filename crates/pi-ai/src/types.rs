@@ -358,6 +358,9 @@ pub struct RequestHashes {
     /// the number of leading messages that are known to be unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchanged_messages: Option<usize>,
+    /// The effort in effect for the reply. Later requests derive their effort messages from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<pi_js_compat::js_json::JsString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

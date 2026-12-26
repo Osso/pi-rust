@@ -188,7 +188,8 @@ fn anthropic_messages_compat_schema() -> Value {
             "supportsLongCacheRetention": {"type": "boolean"},
             "sendSessionAffinityHeaders": {"type": "boolean"},
             "supportsCacheControlOnTools": {"type": "boolean"},
-            "forceAdaptiveThinking": {"type": "boolean"}
+            "forceAdaptiveThinking": {"type": "boolean"},
+            "supportsPerMessageEffort": {"type": "boolean"}
         }
     })
 }
