@@ -13,7 +13,7 @@ Port frozen `idle-session-archive.ts` in the existing [archive storage](../porti
 - [x] Check claim ownership before each transcript and after compression, comparison and indexing. A compromised claim reports `ECOMPROMISED`, aborts publication and never releases a successor's claim.
 - [x] Remove `*.jsonl.archive-temp-*` files left by a killed archive or restore: under the claim, a pass deletes such a file when its mtime is over one hour old and no process holds it open; removal failures are per-file errors (round 95 EAZ-1, 2026-12-08). `idle::tests::archive_pass_removes_temp_files_abandoned_by_a_killed_archive_or_restore`.
 - [x] A transcript younger than the cutoff with no `.zst` beside it is skipped before any control DB read, so a pass over many young transcripts stays cheap and does not delay runtime disposal (a tool-session worker on agent-server spun for minutes after stdin EOF, which blocked `stop_session` and the caller's exit; 2026-12-10). `idle::tests::archive_pass_skips_young_transcripts_without_reading_their_metadata`.
-- [x] Runtime disposal awaits the background storage maintenance (job cleanup, then archive) after teardown, including when teardown fails. `dispose_waits_for_storage_maintenance_after_teardown_fails` asserts that disposal remains pending until the maintenance finishes, then returns the teardown error.
+- [x] Runtime disposal awaits the background storage maintenance (5 s at most for the job cleanup, then the archive) after teardown, including when teardown fails. `dispose_waits_for_storage_maintenance_after_teardown_fails` asserts that disposal remains pending until the maintenance finishes, then returns the teardown error.
 
 ## Proof status
 

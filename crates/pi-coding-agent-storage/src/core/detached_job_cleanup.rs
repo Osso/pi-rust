@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::{IndexMap, IndexSet};
@@ -12,6 +13,7 @@ use pi_js_compat::{
     js_format,
     js_json::{JsString, encode_node_utf8},
 };
+use tokio::sync::oneshot;
 
 use crate::core::detached_job_retention::{
     DetachedArtifactRetentionCandidate, DetachedArtifactRetentionPolicy, select_detached_artifact_directories_to_delete,
@@ -70,6 +72,7 @@ pub fn cleanup_detached_job_artifacts(
         now,
         &mut errors,
     )?;
+    let interrupted = list_interrupted_deletions(control_db_path, &options.artifact_root)?;
     let paths_to_delete = select_detached_artifact_directories_to_delete(
         &inventory.candidates,
         &DetachedArtifactRetentionPolicy {
@@ -81,6 +84,7 @@ pub fn cleanup_detached_job_artifacts(
     let mut result = delete_selected_artifact_directories(
         &inventory.candidates,
         &paths_to_delete,
+        interrupted,
         &mut errors,
         options.on_directory_quarantined,
     )?;
@@ -144,22 +148,53 @@ fn delete_released_terminal_rows(
         .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone()))
 }
 
-pub fn run_detached_job_artifact_cleanup(
+/// Control databases whose cleanup runs in this process.
+static RUNNING_CLEANUPS: Mutex<BTreeSet<JsString>> = Mutex::new(BTreeSet::new());
+
+/// Runs the cleanup on its own thread, because a large backlog takes minutes. A call while this
+/// process already cleans up for `control_db_path` starts nothing. The receiver resolves when the
+/// started cleanup ends. The process can exit at any time: the next cleanup continues.
+pub fn start_detached_job_artifact_cleanup(
     control_db_path: &JsString,
     artifact_root: Option<&JsString>,
     now: Option<f64>,
-) -> Result<(), crate::config::ConfigError> {
+) -> Result<oneshot::Receiver<()>, crate::config::ConfigError> {
     // `getAgentDir()` is a JS string: Node decodes the env/home path bytes as UTF-8.
     let artifact_root = match artifact_root {
         Some(root) => root.clone(),
         None => crate::config::get_agent_dir()?,
     };
-    let now = now.unwrap_or_else(now_millis);
+    let (finished, on_finished) = oneshot::channel();
+    if !lock_running_cleanups().insert(control_db_path.clone()) {
+        return Ok(on_finished);
+    }
+    let control_db_path = control_db_path.clone();
+    std::thread::spawn(move || {
+        let _finished: oneshot::Sender<()> = finished;
+        let _running = RunningCleanup(control_db_path.clone());
+        clean_up_and_log(&control_db_path, artifact_root, now);
+    });
+    Ok(on_finished)
+}
+
+struct RunningCleanup(JsString);
+
+impl Drop for RunningCleanup {
+    fn drop(&mut self) {
+        lock_running_cleanups().remove(&self.0);
+    }
+}
+
+fn lock_running_cleanups() -> MutexGuard<'static, BTreeSet<JsString>> {
+    RUNNING_CLEANUPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn clean_up_and_log(control_db_path: &JsString, artifact_root: JsString, now: Option<f64>) {
     match cleanup_detached_job_artifacts(
         control_db_path,
         &DetachedJobCleanupOptions {
             artifact_root,
-            now: Some(now),
+            now,
             on_directory_quarantined: None,
         },
     ) {
@@ -170,7 +205,6 @@ pub fn run_detached_job_artifact_cleanup(
         }
         Err(error) => eprintln!("Detached artifact cleanup failed: {}", encode_node_utf8(&error.message)),
     }
-    Ok(())
 }
 
 fn now_millis() -> f64 {
@@ -189,6 +223,7 @@ type ArtifactCandidatesByPath<'a> = IndexMap<&'a JsString, &'a DetachedArtifactR
 fn delete_selected_artifact_directories(
     candidates: &[DetachedArtifactRetentionCandidate],
     paths_to_delete: &[JsString],
+    interrupted: Vec<QuarantinedDirectory>,
     errors: &mut Vec<JsString>,
     on_directory_quarantined: Option<&dyn Fn(&JsString)>,
 ) -> Result<DetachedJobCleanupResult, pi_ai::request::CallbackError> {
@@ -196,12 +231,13 @@ fn delete_selected_artifact_directories(
         .iter()
         .map(|candidate| (&candidate.directory_path, candidate))
         .collect();
-    let quarantined = quarantine_selected_artifact_directories(
+    let mut quarantined = quarantine_selected_artifact_directories(
         &candidates_by_path,
         paths_to_delete,
         errors,
         on_directory_quarantined,
     )?;
+    quarantined.extend(interrupted);
     let process_references = if quarantined.is_empty() {
         None
     } else {
@@ -260,6 +296,33 @@ fn delete_quarantined_artifact_directories(
 struct QuarantinedDirectory {
     directory_path: JsString,
     quarantine_path: JsString,
+}
+
+/// Directories that a cleanup renamed but did not delete, because its process ended.
+fn list_interrupted_deletions(
+    control_db_path: &JsString,
+    artifact_root: &JsString,
+) -> Result<Vec<QuarantinedDirectory>, JsString> {
+    let mut interrupted = Vec::new();
+    for session in list_session_job_directories(control_db_path, artifact_root)? {
+        for name in list_child_directories(&session.path)? {
+            if let Some(job_id) = quarantined_job_id(&name) {
+                interrupted.push(QuarantinedDirectory {
+                    directory_path: node_join(&session.path, job_id),
+                    quarantine_path: node_join(&session.path, &name),
+                });
+            }
+        }
+    }
+    Ok(interrupted)
+}
+
+/// The job ID in `.cleanup-<job ID>-<UUID>`.
+fn quarantined_job_id(name: &JsString) -> Option<JsString> {
+    const UUID_SUFFIX_LENGTH: usize = 37;
+    let job_and_uuid = name.strip_prefix(QUARANTINE_PREFIX)?;
+    let job_id_length = job_and_uuid.len().checked_sub(UUID_SUFFIX_LENGTH)?;
+    Some(job_and_uuid.slice(0, job_id_length))
 }
 
 fn quarantine_artifact_directory(
@@ -501,22 +564,43 @@ fn list_job_roots(control_db_path: &JsString, artifact_root: &JsString) -> Resul
     Ok(roots)
 }
 
-fn list_job_directories(control_db_path: &JsString, artifact_root: &JsString) -> Result<Vec<JobDirectory>, JsString> {
-    let mut jobs = Vec::new();
+struct SessionJobDirectory {
+    session_name: JsString,
+    path: JsString,
+}
+
+fn list_session_job_directories(
+    control_db_path: &JsString,
+    artifact_root: &JsString,
+) -> Result<Vec<SessionJobDirectory>, JsString> {
+    let mut sessions = Vec::new();
     for root in list_job_roots(control_db_path, artifact_root)? {
         let jobs_root = node_join(&root, "detached-jobs");
-        for session_name in list_child_directories(&jobs_root)? {
-            let session_jobs = node_join(&jobs_root, &session_name);
-            jobs.extend(
-                list_child_directories(&session_jobs)?
-                    .into_iter()
-                    .map(|job_id| JobDirectory {
-                        path: node_join(&session_jobs, &job_id),
-                        session_name: session_name.clone(),
-                        job_id,
-                    }),
-            );
-        }
+        sessions.extend(
+            list_child_directories(&jobs_root)?
+                .into_iter()
+                .map(|session_name| SessionJobDirectory {
+                    path: node_join(&jobs_root, &session_name),
+                    session_name,
+                }),
+        );
+    }
+    Ok(sessions)
+}
+
+fn list_job_directories(control_db_path: &JsString, artifact_root: &JsString) -> Result<Vec<JobDirectory>, JsString> {
+    let mut jobs = Vec::new();
+    for session in list_session_job_directories(control_db_path, artifact_root)? {
+        jobs.extend(
+            list_child_directories(&session.path)?
+                .into_iter()
+                .filter(|name| !name.starts_with(QUARANTINE_PREFIX))
+                .map(|job_id| JobDirectory {
+                    path: node_join(&session.path, &job_id),
+                    session_name: session.session_name.clone(),
+                    job_id,
+                }),
+        );
     }
     Ok(jobs)
 }
@@ -575,7 +659,7 @@ fn list_child_directories(directory: &JsString) -> Result<Vec<JsString>, JsStrin
         let file_type = entry.file_type().map_err(|error| JsString::from(error.to_string()))?;
         let file_name = entry.file_name();
         let name = filesystem_path_text(Path::new(&file_name));
-        if file_type.is_dir() && !name.starts_with(QUARANTINE_PREFIX) {
+        if file_type.is_dir() {
             directories.push(name);
         }
     }

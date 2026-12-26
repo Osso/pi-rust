@@ -3,11 +3,13 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::Model;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::exists_sync;
+use tokio::sync::oneshot;
 
 use crate::core::agent_session::{AgentSession, ReplacementUserMessage, WorkingDirectoryRecoveryHandlers};
 pub use crate::core::agent_session_services::{
@@ -15,7 +17,7 @@ pub use crate::core::agent_session_services::{
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
 };
 use crate::core::desktop_notification::{DesktopNotificationSession, set_desktop_notification_session_provider};
-use crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup;
+use crate::core::detached_job_cleanup::start_detached_job_artifact_cleanup;
 use crate::core::extensions::emit_session_shutdown_event;
 use crate::core::extensions::runner::EmitResult;
 use crate::core::extensions::types::HandlerError;
@@ -42,6 +44,20 @@ pub use factory::{DefaultRuntimeFactoryOptions, create_agent_session_runtime, de
 mod import;
 pub use import::{copy_session_for_import, import_destination_path};
 mod relocation;
+
+/// How long a closing session waits for its running job cleanup.
+const JOB_CLEANUP_CLOSE_GRACE: Duration = Duration::from_secs(5);
+
+struct StorageMaintenance {
+    task: tokio::task::JoinHandle<()>,
+    /// Dropped when the session closes.
+    closing: oneshot::Sender<()>,
+}
+
+async fn wait_for_cleanup_grace(on_closing: oneshot::Receiver<()>) {
+    let _ = on_closing.await;
+    tokio::time::sleep(JOB_CLEANUP_CLOSE_GRACE).await;
+}
 
 /// Result returned by runtime creation.
 pub struct CreateAgentSessionRuntimeResult {
@@ -161,7 +177,7 @@ struct RuntimeInner {
     reported_diagnostics: Mutex<std::collections::HashSet<AgentSessionRuntimeDiagnostic>>,
     create_runtime: CreateAgentSessionRuntimeFactory,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
-    storage_maintenance: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    storage_maintenance: Mutex<Option<StorageMaintenance>>,
     prepared_tool_result_relocation: Mutex<Option<PreparedToolResultRelocation>>,
 }
 
@@ -549,7 +565,7 @@ impl AgentSessionRuntime {
     }
 
     /// Removes old job directories and archives idle transcripts in the background, so that neither
-    /// delays the session. Disposal waits for the task. A session without a control DB does neither.
+    /// delays the session. A session without a control DB does neither.
     pub fn start_storage_maintenance(&self) {
         let session = self.session();
         let Some(control_db_path) = session.session_manager().get_metadata_control_db_path().cloned() else {
@@ -557,34 +573,31 @@ impl AgentSessionRuntime {
         };
         let agent_dir = self.services().agent_dir;
         let current_session = session.session_manager().get_session_file().cloned();
-        let maintenance = tokio::spawn(async move {
-            let (cleanup_db, cleanup_root) = (control_db_path.clone(), agent_dir.clone());
-            let cleanup = tokio::task::spawn_blocking(move || {
-                run_detached_job_artifact_cleanup(&cleanup_db, Some(&cleanup_root), None)
-            });
-            let cleaned = cleanup
-                .await
-                .map_err(|error| error.to_string())
-                .and_then(|result| result.map_err(|error| error.to_string()));
-            if let Err(error) = cleaned {
-                eprintln!("Detached artifact cleanup failed: {error}");
+        let (closing, on_closing) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            match start_detached_job_artifact_cleanup(&control_db_path, Some(&agent_dir), None) {
+                Ok(cleaned) => tokio::select! {
+                    _ = cleaned => {}
+                    () = wait_for_cleanup_grace(on_closing) => return,
+                },
+                Err(error) => eprintln!("Detached artifact cleanup failed: {error}"),
             }
             run_idle_session_archive(&control_db_path, &agent_dir, current_session.as_ref()).await;
         });
-        *lock(&self.inner.storage_maintenance) = Some(maintenance);
+        *lock(&self.inner.storage_maintenance) = Some(StorageMaintenance { task, closing });
     }
 
-    fn take_storage_maintenance(&self) -> Option<tokio::task::JoinHandle<()>> {
-        lock(&self.inner.storage_maintenance).take()
-    }
-
-    async fn await_storage_maintenance(&self) -> Result<(), CallbackError> {
-        if let Some(maintenance) = self.take_storage_maintenance() {
-            maintenance
-                .await
-                .map_err(|error| CallbackError::new(error.to_string()))?;
-        }
-        Ok(())
+    /// Waits for the archive of idle transcripts, but only [`JOB_CLEANUP_CLOSE_GRACE`] for the job
+    /// cleanup: the next session continues an interrupted one.
+    async fn finish_storage_maintenance(&self) -> Result<(), CallbackError> {
+        let Some(maintenance) = lock(&self.inner.storage_maintenance).take() else {
+            return Ok(());
+        };
+        drop(maintenance.closing);
+        maintenance
+            .task
+            .await
+            .map_err(|error| CallbackError::new(error.to_string()))
     }
 
     /// Disposes the runtime and its session on the host owner, under the same lifecycle permit.
@@ -594,7 +607,7 @@ impl AgentSessionRuntime {
             runtime
                 .run_lifecycle_transition(async {
                     let teardown = runtime.teardown_current(SessionShutdownReason::Quit, None).await;
-                    runtime.await_storage_maintenance().await?;
+                    runtime.finish_storage_maintenance().await?;
                     teardown
                 })
                 .await

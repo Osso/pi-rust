@@ -759,3 +759,73 @@ fn expired_jobs_of_a_moved_history_are_pruned_and_its_transcripts_stay() {
     assert!(in_use.exists(), "a job that a live process uses stays");
     assert!(transcript.exists());
 }
+
+/// Maintenance, 2026-12-26: a project over the limit has a build that runs for more than 24 hours.
+#[test]
+fn a_running_job_of_a_moved_history_stays_when_the_project_is_over_the_two_gib_cap() {
+    const OVER_CAP: Option<u64> = Some(3 * 1024 * 1024 * 1024);
+    let fixture = fixture();
+    let project = tempfile::tempdir().expect("project dir");
+    let history = project.path().join(".pi-move-584f536b");
+    let old = fixture_system_now() - Duration::from_secs(30 * 60 * 60);
+    let transcript = history.join("2026-11-01T00-00-00-000Z_session.jsonl");
+    // A background job has a control row; a foreground job has only its live process.
+    let background = persist_artifact_in_root(
+        &fixture,
+        &transcript,
+        &history,
+        ArtifactDetails {
+            session_name: "2026-11-01T00-00-00-000Z_session",
+            job_id: "background",
+            lifecycle: "running",
+            updated_at: EXPIRED_AT,
+            size: OVER_CAP,
+        },
+    );
+    let background = std::path::PathBuf::from(background);
+    let foreground = create_foreground_artifact(&history, "foreground", None, OVER_CAP);
+    let finished = create_foreground_artifact(
+        &history,
+        "finished",
+        Some(fixture_system_now() - Duration::from_secs(60 * 60)),
+        OVER_CAP,
+    );
+    backdate_tree(&background, old);
+    backdate_tree(&foreground, old);
+    let _live_log = fs::File::open(foreground.join("output.log")).expect("open log");
+    register_session(&fixture, &transcript);
+
+    let result = cleanup(&fixture);
+
+    assert_eq!(
+        result.deleted_directories,
+        vec![JsString::from(finished.to_string_lossy().into_owned())],
+        "the limit removes only the finished job"
+    );
+    assert!(background.join("output.log").exists());
+    assert!(foreground.join("output.log").exists());
+}
+
+#[test]
+fn a_deletion_that_a_process_exit_interrupted_is_finished_by_the_next_cleanup() {
+    let fixture = fixture();
+    let expired_at = fixture_system_now() - Duration::from_secs(25 * 60 * 60);
+    let rename_to_quarantine = |job_id: &str| {
+        let job = create_foreground_artifact(std::path::Path::new(&fixture.root), job_id, Some(expired_at), None);
+        let quarantine = job.with_file_name(format!(".cleanup-{job_id}-0f8fad5b-d9cb-469f-a165-70867728950e"));
+        fs::rename(&job, &quarantine).expect("interrupted deletion");
+        (job, quarantine)
+    };
+    let (_, unused) = rename_to_quarantine("unused");
+    let (in_use, in_use_quarantine) = rename_to_quarantine("in-use");
+    let _live_log = fs::File::open(in_use_quarantine.join("output.log")).expect("open log");
+
+    let result = cleanup(&fixture);
+
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(!unused.exists());
+    assert!(
+        in_use.exists(),
+        "a directory that a live process uses gets its name back"
+    );
+}

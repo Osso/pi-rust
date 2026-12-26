@@ -152,6 +152,14 @@ fn terminal_job_in_root(fixture: &Fixture, job_id: &str, root: &str) {
     ));
 }
 
+fn is_removed_in_background(directory: &std::path::Path) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while directory.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    !directory.exists()
+}
+
 fn options(fixture: &Fixture) -> DeliverTerminalOutboxOptions {
     DeliverTerminalOutboxOptions {
         artifact_root: Some(
@@ -220,7 +228,7 @@ fn agents_core_factory_root_controls_terminal_artifact_cleanup() {
     });
     assert_eq!(deliver_terminal_outbox_for_store(&fixture.store).unwrap(), 1.0);
     assert!(
-        !directory.exists(),
+        is_removed_in_background(&directory),
         "cleanup must use factory agentDir, not process default root"
     );
 }
@@ -380,7 +388,7 @@ fn terminal_delivery_cleans_prior_projection_artifacts_after_later_failure() {
         "Terminal outbox projection does not match agent missing revision 2"
     );
     assert!(
-        !directory.exists(),
+        is_removed_in_background(&directory),
         "successful projection artifact must be cleaned despite later failure"
     );
     assert_eq!(

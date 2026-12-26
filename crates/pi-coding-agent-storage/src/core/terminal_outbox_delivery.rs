@@ -7,7 +7,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 
-use crate::core::detached_job_cleanup::run_detached_job_artifact_cleanup;
+use crate::core::detached_job_cleanup::start_detached_job_artifact_cleanup;
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore};
 use crate::core::session_control_db::{
     ClaimMultiAgentTerminalOutboxOptions, MultiAgentTerminalOutboxRecord, claim_multi_agent_terminal_outbox,
@@ -58,7 +58,8 @@ pub fn deliver_terminal_outbox_projections(options: &DeliverTerminalOutboxOption
     if delivered > 0.0 {
         let now = (options.now)()?;
         let now_millis = pi_js_compat::date::date_parse_utf16(now.units());
-        run_detached_job_artifact_cleanup(
+        // Not awaited: the session must not wait for a large backlog.
+        start_detached_job_artifact_cleanup(
             &options.control_db_path,
             options.artifact_root.as_ref(),
             Some(now_millis),
