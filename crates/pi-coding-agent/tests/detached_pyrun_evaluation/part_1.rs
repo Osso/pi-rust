@@ -467,6 +467,53 @@ for _ in range(500):
 }
 
 #[tokio::test]
+async fn late_bridge_answer_is_not_written_after_the_runner_removed_the_bridge_files() {
+    let fixture = fixture("late-bridge-answer").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("late-call"), "late probe", "");
+    std::fs::write(
+        artifact.directory.join("bridge-requests.jsonl"),
+        b"{\"method\":\"tools.call\",\"params\":{},\"requestId\":\"bridge-1\"}\n",
+    )
+    .unwrap();
+    let mut runner = spawn_live_runner(
+        &artifact,
+        r#"
+import pathlib, time
+output = pathlib.Path(r'OUTPUT_PATH')
+responses = output.with_name('bridge-responses.jsonl')
+for _ in range(500):
+    if responses.exists() and responses.read_bytes().endswith(b'\n'):
+        responses.unlink()
+        output.write_bytes(b'{"kind":"result","result":{"type":"completed","value":7}}\n')
+        break
+    time.sleep(0.01)
+"#,
+    );
+    set_runner_process_identity(&artifact, read_process_identity(runner.id()).unwrap());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "late probe", Some("late-call"));
+    let (release, released) = tokio::sync::watch::channel(false);
+    let answered = Arc::new(tokio::sync::Notify::new());
+    let answering = Arc::clone(&answered);
+    input.dispatch_pi_request = Arc::new(move |_, _, _, _| {
+        let mut released = released.clone();
+        let answering = Arc::clone(&answering);
+        Box::pin(async move {
+            released.wait_for(|released| *released).await.unwrap();
+            answering.notify_one();
+            Ok(Some(json!("dummy value without a known format")))
+        })
+    });
+    let result = run_durable_detachable_pyrun_evaluation(input).await;
+    runner.wait().unwrap();
+    assert_eq!(result.unwrap().details.unwrap()["value"], json!(7));
+
+    release.send(true).unwrap();
+    answered.notified().await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!artifact.directory.join("bridge-responses.jsonl").exists());
+}
+
+#[tokio::test]
 async fn detaches_to_a_handle_while_the_runner_keeps_running() {
     let fixture = fixture("detach-live").await;
     let artifact = write_artifact(&fixture, "pyrun_1", Some("detach-call"), "original code", "");

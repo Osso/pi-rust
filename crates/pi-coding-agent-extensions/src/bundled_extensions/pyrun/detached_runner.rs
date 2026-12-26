@@ -190,7 +190,23 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
     ));
     let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
     release_control_db.release();
-    outcome
+    let removed = remove_bridge_files(&manifest.data);
+    let revision = outcome?;
+    removed.map(|()| revision)
+}
+
+/// Bridge payloads are raw tool parameters and results, which can hold secrets that no filter
+/// recognizes. Only the running evaluation needs them.
+fn remove_bridge_files(data: &DetachedPyrunLaunchManifestData) -> Result<(), JsString> {
+    for path in [&data.bridge_request_path, &data.bridge_response_path] {
+        match std::fs::remove_file(encode_node_utf8(path)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(js_format!("Could not remove {}: {}", path, error.to_string()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 async fn run_detached_pyrun_settlement(

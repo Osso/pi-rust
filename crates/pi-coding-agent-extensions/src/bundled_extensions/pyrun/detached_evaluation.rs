@@ -19,7 +19,8 @@ use pi_js_compat::{
 
 use crate::core::compaction::now_millis;
 use crate::core::detached_bash_runner::{
-    append_artifact_record, finalize_detached_job_with_retry, is_process_identity_alive, terminate_foreground_runner,
+    append_artifact_record, append_record_to_existing_artifact, finalize_detached_job_with_retry,
+    is_process_identity_alive, terminate_foreground_runner,
 };
 use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions, DetachedJobOwnership,

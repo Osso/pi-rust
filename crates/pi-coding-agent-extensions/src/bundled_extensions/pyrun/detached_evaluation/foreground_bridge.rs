@@ -29,7 +29,7 @@ pub(crate) fn answer_pending_restart_requests() -> Result<(), HandlerError> {
     let mut first_error = None;
     for (response_path, request_id) in pending {
         let body = json!({"requestId": request_id, "result": {"started": true}});
-        if let Err(error) = append_artifact_record(&response_path, &body) {
+        if let Err(error) = append_record_to_existing_artifact(&response_path, &body) {
             first_error.get_or_insert_with(|| HandlerError::new(error.to_string()));
         }
     }
@@ -109,7 +109,9 @@ async fn respond_to_foreground_bridge_request(
         Ok(None) => json!({"requestId": request_id}),
         Err(error) => json!({"error": error.message, "requestId": request_id}),
     };
-    append_artifact_record(&runner.bridge_response_path, &body).map_err(|error| HandlerError::new(error.to_string()))
+    // The claim created the file. The runner removes it when the job ends, and nobody reads a later answer.
+    append_record_to_existing_artifact(&runner.bridge_response_path, &body)
+        .map_err(|error| HandlerError::new(error.to_string()))
 }
 
 /// Claims a bridge request for this process and records the claim; false when another process

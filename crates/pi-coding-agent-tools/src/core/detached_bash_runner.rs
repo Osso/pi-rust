@@ -50,7 +50,10 @@ use artifact_io::write_atomic_json;
 use launch_files::{bash_activation_intent_path, wait_for_detached_bash_launch_manifest};
 use signals::{EXIT_PREFIX, SIGNAL_PREFIX, is_payload_group_alive, signal_payload_group, terminate_payload_group};
 
-pub use artifact_io::{JsonLinesChunk, append_artifact_record, fsync_directory, hash_json, read_json_lines};
+pub use artifact_io::{
+    JsonLinesChunk, append_artifact_record, append_record_to_existing_artifact, fsync_directory, hash_json,
+    read_json_lines,
+};
 pub use launch_files::{
     detached_bash_foreground_cancellation_path, read_detached_bash_activation, read_detached_bash_launch_manifest,
     request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,

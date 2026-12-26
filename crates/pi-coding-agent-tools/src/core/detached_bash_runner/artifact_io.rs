@@ -88,11 +88,20 @@ fn close_artifact_descriptor(file: std::fs::File) -> Result<(), DetachedBashRunn
 
 /// Appends one JSON line (`appendArtifactRecord`).
 pub fn append_artifact_record(path: &JsString, record: &pi_js_compat::js_json::JsValue) -> Result<(), std::io::Error> {
-    let mut file = private_file_options()
-        .create(true)
-        .append(true)
-        .open(encode_node_utf8(path))?;
-    let line = format!("{}\n", pi_js_compat::js_json::stringify_lossless(record));
+    write_record_line(private_file_options().create(true).append(true), path, record)
+}
+
+/// Appends one JSON line, or does nothing when the file no longer exists.
+pub fn append_record_to_existing_artifact(path: &JsString, record: &JsValue) -> Result<(), std::io::Error> {
+    match write_record_line(private_file_options().append(true), path, record) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        written => written,
+    }
+}
+
+fn write_record_line(options: &std::fs::OpenOptions, path: &JsString, record: &JsValue) -> Result<(), std::io::Error> {
+    let mut file = options.open(encode_node_utf8(path))?;
+    let line = format!("{}\n", js_json::stringify_lossless(record));
     file.write_all(line.as_bytes())
 }
 

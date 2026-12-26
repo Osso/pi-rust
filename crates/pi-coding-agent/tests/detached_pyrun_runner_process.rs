@@ -367,6 +367,10 @@ print(json.dumps({'executed':request['code'],'type':'completed','value':answers}
         serde_json::json!([{"id":0,"result":42}, {"id":1,"result":43}, {"id":2,"result":44}]),
         "{result}"
     );
+    // Tool results can hold secrets that no filter recognizes, so they must not outlive the job.
+    for path in [&data.bridge_request_path, &data.bridge_response_path] {
+        assert!(!exists_sync(path), "{path:?} stays after the job");
+    }
 }
 
 #[tokio::test]
