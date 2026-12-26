@@ -395,7 +395,7 @@ fn masks_a_secret_split_across_chunks_in_the_text_and_the_private_spill_file() {
     pi_js_compat::process_env::remove("ACCUMULATOR_API_KEY");
     output.append(b"first line\nkey=accumulator-sec").unwrap();
     let partial = output.snapshot(SnapshotOptions::default()).unwrap();
-    assert!(partial.content.ends_with("key="), "{:?}", partial.content);
+    assert_eq!(partial.content.to_utf8_lossy().trim_end(), "first line");
     output.append(b"ret-5b1e77\nlast line\n").unwrap();
     output.finish().unwrap();
 

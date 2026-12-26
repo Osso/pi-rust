@@ -1,4 +1,4 @@
-//! Replaces the values of secret environment variables with filler of the same length.
+//! Replaces known secret values, and text in the format of a secret, with filler of the same length.
 //!
 //! The length stays the same so that a value can be overwritten in a file that another process
 //! appends to, and so that saved offsets into that file stay valid.
@@ -9,6 +9,7 @@ use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, JsValue};
 
+mod formats;
 mod values_file;
 
 use values_file::read_host_values;
@@ -40,12 +41,17 @@ struct Pattern {
 #[derive(Clone, Default)]
 pub struct SecretFilter {
     patterns: Vec<Pattern>,
+    masks_formats: bool,
 }
 
 impl SecretFilter {
-    /// The secrets in this process's environment and in the host's values file.
+    /// The secrets in this process's environment and in the host's values file, and all text in the
+    /// format of a secret.
     pub fn from_host() -> Self {
-        Self::from_variables(pi_js_compat::process_env::vars().into_iter().chain(read_host_values()))
+        Self {
+            masks_formats: true,
+            ..Self::from_variables(pi_js_compat::process_env::vars().into_iter().chain(read_host_values()))
+        }
     }
 
     /// Selects the variables whose name marks a secret and whose value can be replaced safely.
@@ -56,7 +62,10 @@ impl SecretFilter {
             .flat_map(|(name, value)| spellings(&value).map(move |spelling| pattern(&name, &spelling)))
             .collect();
         patterns.sort_by_key(|pattern| std::cmp::Reverse(pattern.bytes.len()));
-        Self { patterns }
+        Self {
+            patterns,
+            masks_formats: false,
+        }
     }
 
     pub fn has_name(&self, name: &str) -> bool {
@@ -64,20 +73,39 @@ impl SecretFilter {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.patterns.is_empty()
+        self.patterns.is_empty() && !self.masks_formats
     }
 
-    /// Overwrites every value in `bytes`; `on_match` receives the variable name and the range.
-    pub fn mask_bytes(&self, bytes: &mut [u8], mut on_match: impl FnMut(&str, std::ops::Range<usize>)) {
+    /// Overwrites every secret at the start of `bytes` that later bytes cannot extend, and returns
+    /// the length of that start. `on_match` receives the name and the range of each secret.
+    fn mask_settled(
+        &self,
+        bytes: &mut [u8],
+        is_end: bool,
+        mut on_match: impl FnMut(&str, std::ops::Range<usize>),
+    ) -> usize {
         for pattern in &self.patterns {
             overwrite_matches(bytes, &pattern.bytes, &pattern.name, &mut on_match);
         }
+        let settled = if is_end { bytes.len() } else { self.settled_len(bytes) };
+        if self.masks_formats {
+            formats::mask_formats(&mut bytes[..settled], &mut on_match);
+        }
+        settled
     }
 
     pub fn mask_text(&self, text: &JsString) -> JsString {
         let mut units = text.units().to_vec();
         for pattern in &self.patterns {
             overwrite_matches(&mut units, &pattern.units, &pattern.name, &mut |_, _| ());
+        }
+        if self.masks_formats {
+            // One byte for each unit keeps the offsets equal; all formats are ASCII.
+            let mut bytes: Vec<u8> = units
+                .iter()
+                .map(|unit| u8::try_from(*unit).unwrap_or(u8::MAX))
+                .collect();
+            formats::mask_formats(&mut bytes, &mut |name, range| write_filler(&mut units[range], name));
         }
         JsString::from_utf16(units)
     }
@@ -95,20 +123,18 @@ impl SecretFilter {
     /// Finds every value in the file and calls `on_match` with its variable name. With `overwrite`
     /// it also replaces the values in place; other bytes do not move, so appends can continue.
     pub fn scan_file(&self, path: &Path, overwrite: bool, mut on_match: impl FnMut(&str)) -> io::Result<()> {
-        let Some(longest) = self.patterns.first().map(|pattern| pattern.bytes.len()) else {
+        if self.is_empty() {
             return Ok(());
-        };
+        }
         let mut file = File::options().read(true).write(overwrite).open(path)?;
         let mut window = Vec::new();
         let mut window_start = 0_u64;
         loop {
             file.seek(SeekFrom::Start(window_start + window.len() as u64))?;
             let read = (&mut file).take(FILE_CHUNK_BYTES as u64).read_to_end(&mut window)?;
-            if read == 0 {
-                return Ok(());
-            }
+            let is_end = read == 0;
             let mut matches = Vec::new();
-            self.mask_bytes(&mut window, |name, range| {
+            let settled = self.mask_settled(&mut window, is_end, |name, range| {
                 on_match(name);
                 matches.push(range);
             });
@@ -116,10 +142,21 @@ impl SecretFilter {
                 file.seek(SeekFrom::Start(window_start + range.start as u64))?;
                 file.write_all(&window[range])?;
             }
-            // Keep an end that can hold the start of a value; masked bytes in it cannot match again.
-            let finished = window.len().saturating_sub(longest - 1);
-            window.drain(..finished);
-            window_start += finished as u64;
+            if is_end {
+                return Ok(());
+            }
+            // Masked values in the part that stays cannot match again.
+            window.drain(..settled);
+            window_start += settled as u64;
+        }
+    }
+
+    fn settled_len(&self, bytes: &[u8]) -> usize {
+        let before_value = bytes.len() - self.possible_start_len(bytes);
+        if self.masks_formats {
+            before_value.min(formats::settled_len(bytes))
+        } else {
+            before_value
         }
     }
 
@@ -138,7 +175,7 @@ impl SecretFilter {
     }
 }
 
-/// Masks a byte stream. It keeps back an end that can be the start of a value until the next chunk.
+/// Masks a byte stream. It keeps back an end that can be the start of a secret until the next chunk.
 #[derive(Default)]
 pub struct SecretStreamFilter {
     filter: SecretFilter,
@@ -162,14 +199,16 @@ impl SecretStreamFilter {
     pub fn push_counting(&mut self, chunk: &[u8], mut on_match: impl FnMut(&str)) -> Vec<u8> {
         let mut ready = std::mem::take(&mut self.pending);
         ready.extend_from_slice(chunk);
-        self.filter.mask_bytes(&mut ready, |name, _| on_match(name));
-        self.pending = ready.split_off(ready.len() - self.filter.possible_start_len(&ready));
+        let settled = self.filter.mask_settled(&mut ready, false, |name, _| on_match(name));
+        self.pending = ready.split_off(settled);
         ready
     }
 
-    /// Returns the bytes kept back at the end of the stream.
+    /// Returns the masked bytes kept back at the end of the stream.
     pub fn finish(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.pending)
+        let mut rest = std::mem::take(&mut self.pending);
+        self.filter.mask_settled(&mut rest, true, |_, _| ());
+        rest
     }
 }
 
@@ -307,7 +346,7 @@ mod tests {
         ] {
             let mut bytes = text.clone().into_bytes();
             let mut names = Vec::new();
-            filter.mask_bytes(&mut bytes, |name, _| names.push(name.to_owned()));
+            filter.mask_settled(&mut bytes, true, |name, _| names.push(name.to_owned()));
             assert_eq!(names, ["DB_PASSWORD"], "{text}");
             assert_eq!(bytes.len(), text.len());
             assert!(!String::from_utf8(bytes).unwrap().contains("word-123456"));
@@ -353,5 +392,172 @@ mod tests {
                 "before [secret:API_KEY]************ after to"
             );
         }
+    }
+
+    const RANDOM: &str = "aB3dE5fG7hJ9kL2mN4pQ6rS8tU1vW3xY5zA7";
+
+    fn format_filter() -> SecretFilter {
+        SecretFilter {
+            masks_formats: true,
+            ..SecretFilter::default()
+        }
+    }
+
+    /// One dummy secret of each format, as a line of a file.
+    fn dummy_secret_lines() -> Vec<String> {
+        let private_key = format!("{RANDOM}{RANDOM}\n{RANDOM}\n");
+        vec![
+            format!("a sk-{RANDOM} b"),
+            format!("a sk-ant-api03-{RANDOM} b"),
+            format!("a sk-or-v1-{RANDOM} b"),
+            format!("a ghp_{RANDOM} b"),
+            format!("a gho_{RANDOM} b"),
+            format!("a ghs_{RANDOM} b"),
+            format!("a github_pat_{RANDOM}_{RANDOM} b"),
+            format!("a xoxb-1234-{RANDOM} b"),
+            format!("a AIza{} b", &RANDOM[..35]),
+            format!("a AKIA{} b", &RANDOM.to_uppercase()[..16]),
+            format!("a glpat-{RANDOM} b"),
+            format!(
+                "a https://hooks.slack.com/services/T0{}/B0{}/{RANDOM} b",
+                &RANDOM[..8],
+                &RANDOM[..8]
+            ),
+            format!("-----BEGIN PRIVATE KEY-----\n{private_key}-----END PRIVATE KEY-----"),
+            format!(
+                "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES,0\n\n{private_key}-----END RSA PRIVATE KEY-----"
+            ),
+            format!("CLIENT_SECRET={RANDOM}"),
+            format!("password: '{RANDOM}'"),
+            format!("{{\"api_key\": \"{RANDOM}\"}}"),
+        ]
+    }
+
+    /// The first characters of the random part; a mask must not leave any of them.
+    fn shows_secret(text: &str) -> bool {
+        text.to_uppercase().contains(&RANDOM.to_uppercase()[..8])
+    }
+
+    #[test]
+    fn masks_each_secret_format_in_plain_and_nested_json_text() {
+        for line in dummy_secret_lines() {
+            let text = format!("é\u{1F511}\n{line}\nend \u{1b}[1;32m{line}");
+            let json = serde_json::json!({ "text": text }).to_string();
+            let nested = serde_json::json!({ "line": json }).to_string();
+            for text in [text, json, nested] {
+                let masked = masked(&format_filter(), &text);
+                assert!(!shows_secret(&masked), "{masked}");
+                assert_eq!(masked.matches("[secret:").count(), 2, "{masked}");
+                assert_eq!(masked.len(), text.len());
+            }
+        }
+    }
+
+    #[test]
+    fn names_the_format_or_the_assigned_variable() {
+        assert_eq!(
+            masked(&format_filter(), &format!("sk-{RANDOM} MY_TOKEN=\"{RANDOM}\"")),
+            format!(
+                "[secret:SK_API_KEY]{} MY_TOKEN=\"[secret:MY_TOKEN]{}\"",
+                "*".repeat(20),
+                "*".repeat(19)
+            )
+        );
+    }
+
+    #[test]
+    fn keeps_source_code_short_dummies_and_ordinary_text() {
+        for text in [
+            "sk-test-key ghp_example xoxb-test AIzaDummy glpat-dummy AKIA",
+            "class=\"sk-folding-cube-animation-container-2x sk-loading-spinner-large\"",
+            "task-aB3dE5fG7hJ9kL2mN4pQ6rS8tU1v",
+            "let api_key = std::env::var(\"OPENAI_API_KEY\");",
+            "const EC_KEY = NID_X9_62_id_ecPublicKey_long;",
+            "API_KEY=dummy-value-for-the-test password: correct-horse-battery-staple",
+            "session_key: 01a28a75-50a2-7982-a9f3-b64623353831",
+            "checksum = \"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"",
+            "if text.contains(\"-----BEGIN PRIVATE KEY-----\") { return Err(1234567890123456789); }",
+            "The line -----BEGIN PRIVATE KEY----- starts a key and more words follow after it",
+        ] {
+            assert_eq!(masked(&format_filter(), text), text);
+        }
+    }
+
+    #[test]
+    fn a_stream_masks_each_format_split_at_any_position() {
+        for line in dummy_secret_lines() {
+            let text = format!("first\n{line}\nlast");
+            for split in 0..=text.len() {
+                let mut stream = SecretStreamFilter::new(format_filter());
+                let output = [
+                    stream.push(&text.as_bytes()[..split]),
+                    stream.push(&text.as_bytes()[split..]),
+                    stream.finish(),
+                ]
+                .concat();
+                let output = String::from_utf8(output).unwrap();
+                assert!(!shows_secret(&output), "split {split}: {output}");
+                assert_eq!(output.matches("[secret:").count(), 1, "split {split}: {output}");
+                assert_eq!(output.len(), text.len());
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_shows_ordinary_text_without_a_wait_for_the_end_of_the_line() {
+        for text in ["ab", "....", "Compiling 3/14", "xxxxxxxx", "a line\n"] {
+            let mut stream = SecretStreamFilter::new(format_filter());
+            assert_eq!(stream.push(text.as_bytes()), text.as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_stream_masks_secrets_that_arrive_in_small_chunks() {
+        let text = dummy_secret_lines().join("\n");
+        for chunk_size in [1, 7, 100] {
+            let mut stream = SecretStreamFilter::new(format_filter());
+            let mut output: Vec<u8> = text
+                .as_bytes()
+                .chunks(chunk_size)
+                .flat_map(|chunk| stream.push(chunk))
+                .collect();
+            output.extend(stream.finish());
+            let output = String::from_utf8(output).unwrap();
+            assert!(!shows_secret(&output), "chunk size {chunk_size}: {output}");
+            assert_eq!(output.len(), text.len());
+        }
+    }
+
+    #[test]
+    fn a_file_scan_masks_a_private_key_across_chunks() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let key = format!("-----BEGIN PRIVATE KEY-----\n{RANDOM}\n{RANDOM}\n-----END PRIVATE KEY-----\n");
+        let text = format!("{}\n{key}", "x".repeat(FILE_CHUNK_BYTES - 50));
+        std::fs::write(file.path(), &text).unwrap();
+        let mut names = Vec::new();
+        format_filter()
+            .scan_file(file.path(), true, |name| names.push(name.to_owned()))
+            .unwrap();
+        assert_eq!(names, ["PRIVATE_KEY"]);
+        let cleaned = std::fs::read_to_string(file.path()).unwrap();
+        assert_eq!(cleaned.len(), text.len());
+        assert!(!shows_secret(&cleaned));
+    }
+
+    /// Run with `--ignored --nocapture` in a release build to see the speed.
+    #[test]
+    #[ignore = "measurement"]
+    fn measures_the_speed_on_source_text() {
+        let source = include_str!("secret_filter.rs").repeat(2_000);
+        let text = JsString::from(source.as_str());
+        let started = std::time::Instant::now();
+        format_filter().mask_text(&text);
+        println!("text: {} MB in {:?}", source.len() / 1_000_000, started.elapsed());
+        let started = std::time::Instant::now();
+        let mut stream = SecretStreamFilter::new(format_filter());
+        for chunk in source.as_bytes().chunks(8_192) {
+            stream.push(chunk);
+        }
+        println!("stream: {} MB in {:?}", source.len() / 1_000_000, started.elapsed());
     }
 }

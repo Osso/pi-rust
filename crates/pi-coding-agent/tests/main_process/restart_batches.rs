@@ -484,13 +484,13 @@ fn wait_for_path(path: &Path) {
     }
 }
 
-fn prepare_auto_approved_provider(fixture: &Fixture, port: u16) {
+pub(super) fn prepare_auto_approved_provider(fixture: &Fixture, port: u16) {
     write_models_with_api_key(fixture, port);
     write_isolated_tool_settings(fixture);
 }
 
 /// One assistant turn that calls every `(id, tool, arguments)` in a single parallel batch.
-fn tool_batch_sse(calls: &[(&str, &str, Value)]) -> String {
+pub(super) fn tool_batch_sse(calls: &[(&str, &str, Value)]) -> String {
     let tool_calls = calls
         .iter()
         .enumerate()
@@ -504,7 +504,7 @@ fn tool_batch_sse(calls: &[(&str, &str, Value)]) -> String {
 
 /// Answers the first request with `first` and every later one with a reply that ends the turn,
 /// and captures every request body.
-fn spawn_scripted_provider(first: String) -> (u16, Receiver<Vec<u8>>) {
+pub(super) fn spawn_scripted_provider(first: String) -> (u16, Receiver<Vec<u8>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
     let port = listener.local_addr().expect("mock provider address").port();
     let (sender, requests) = channel();

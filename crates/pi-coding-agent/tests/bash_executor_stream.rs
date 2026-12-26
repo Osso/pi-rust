@@ -86,7 +86,7 @@ async fn bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution() {
     let chunks = Arc::new(Mutex::new(Vec::new()));
     let before_exit = Arc::new(Mutex::new(None));
     let operations = Arc::new(Operations {
-        input: json!({"chunks":[[97],[98]]}),
+        input: json!({"chunks":[[49],[50]]}),
         calls: Mutex::new(Vec::new()),
         controller,
         streamed_chunks: chunks.clone(),
@@ -109,6 +109,6 @@ async fn bash_gap_executor_chunk_failure_preserves_utf16_and_stops_execution() {
     )
     .await;
     assert_eq!(result.unwrap_err().message, failure);
-    assert_eq!(*chunks.lock().unwrap(), vec![JsString::from("a")]);
+    assert_eq!(*chunks.lock().unwrap(), vec![JsString::from("1")]);
     assert!(before_exit.lock().unwrap().is_none());
 }

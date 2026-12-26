@@ -41,6 +41,10 @@ use release_gate::wait_for_release;
 mod restart_batches;
 
 #[cfg(unix)]
+#[path = "main_process/secret_formats.rs"]
+mod secret_formats;
+
+#[cfg(unix)]
 #[path = "main_process/child_pyrun_recovery.rs"]
 mod child_pyrun_recovery;
 
