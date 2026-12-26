@@ -17,6 +17,7 @@ use crate::core::detached_job_retention::{
     DetachedArtifactRetentionCandidate, DetachedArtifactRetentionPolicy, select_detached_artifact_directories_to_delete,
 };
 use crate::core::multi_agent_store::AgentSnapshot;
+use crate::core::runtime_process::{ProcessIdentity, read_process_identity_liveness};
 use crate::core::session_archive_storage::{ARCHIVED_SESSION_SUFFIX, is_archived_session_file};
 use crate::core::session_control_db::{
     MultiAgentAgentKey, delete_released_terminal_multi_agent_agents,
@@ -29,6 +30,9 @@ const DETACHED_ARTIFACT_MAX_BYTES: f64 = (2_u64 * 1024 * 1024 * 1024) as f64;
 const ALL_TERMINAL_AGENTS_CUTOFF: &str = "9999-12-31T23:59:59.999Z";
 const DETACHED_OUTPUT_LABELS: [&str; 2] = ["Bash output", "Pyrun output"];
 const FOREGROUND_COMPLETION_MARKER: &str = "foreground-completed";
+/// Files that carry `pi.*` requests and raw results between a foreground Pyrun job and Pi.
+pub const FOREGROUND_BRIDGE_REQUEST_FILE: &str = "foreground-bridge-requests.jsonl";
+pub const FOREGROUND_BRIDGE_RESPONSE_FILE: &str = "foreground-bridge-responses.jsonl";
 const QUARANTINE_PREFIX: &str = ".cleanup-";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,6 +62,7 @@ pub fn cleanup_detached_job_artifacts(
     };
     let mut errors = Vec::new();
     let now = options.now.unwrap_or_else(now_millis);
+    remove_bridge_files_of_ended_jobs(&options.artifact_root, &mut errors)?;
     let inventory = collect_artifact_inventory(
         control_db_path,
         &options.artifact_root,
@@ -459,6 +464,24 @@ fn collect_foreground_artifact_candidates(
     errors: &mut Vec<JsString>,
     orphans: &OrphanJobPolicy,
 ) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
+    let mut candidates = Vec::new();
+    for job in list_job_directories(artifact_root)? {
+        let owned = orphans.owned_jobs.contains(&(job.session_name, job.job_id));
+        let orphan_cutoff = (!owned).then_some(orphans.expired_at);
+        if let Some(candidate) = foreground_artifact_candidate(&job.path, references, errors, orphan_cutoff) {
+            candidates.push(candidate);
+        }
+    }
+    Ok(candidates)
+}
+
+struct JobDirectory {
+    session_name: JsString,
+    job_id: JsString,
+    path: JsString,
+}
+
+fn list_job_directories(artifact_root: &JsString) -> Result<Vec<JobDirectory>, JsString> {
     let sessions_root = node_join(artifact_root, "sessions");
     let mut roots = vec![artifact_root.clone()];
     roots.extend(
@@ -466,22 +489,61 @@ fn collect_foreground_artifact_candidates(
             .into_iter()
             .map(|session_name| node_join(&sessions_root, session_name)),
     );
-    let mut candidates = Vec::new();
+    let mut jobs = Vec::new();
     for root in roots {
         let jobs_root = node_join(&root, "detached-jobs");
         for session_name in list_child_directories(&jobs_root)? {
             let session_jobs = node_join(&jobs_root, &session_name);
-            for job_id in list_child_directories(&session_jobs)? {
-                let owned = orphans.owned_jobs.contains(&(session_name.clone(), job_id.clone()));
-                let orphan_cutoff = (!owned).then_some(orphans.expired_at);
-                let directory = node_join(&session_jobs, job_id);
-                if let Some(candidate) = foreground_artifact_candidate(&directory, references, errors, orphan_cutoff) {
-                    candidates.push(candidate);
-                }
+            jobs.extend(
+                list_child_directories(&session_jobs)?
+                    .into_iter()
+                    .map(|job_id| JobDirectory {
+                        path: node_join(&session_jobs, &job_id),
+                        session_name: session_name.clone(),
+                        job_id,
+                    }),
+            );
+        }
+    }
+    Ok(jobs)
+}
+
+/// A runner removes its bridge files when it ends. This removes those of a runner that was killed.
+/// They hold raw tool results, so they do not wait for the age limit of the job directory.
+fn remove_bridge_files_of_ended_jobs(artifact_root: &JsString, errors: &mut Vec<JsString>) -> Result<(), JsString> {
+    for job in list_job_directories(artifact_root)? {
+        let directory = PathBuf::from(encode_node_utf8(&job.path));
+        let files = [FOREGROUND_BRIDGE_REQUEST_FILE, FOREGROUND_BRIDGE_RESPONSE_FILE].map(|name| directory.join(name));
+        if !files.iter().any(|file| file.exists()) || !has_foreground_job_ended(&directory) {
+            continue;
+        }
+        for file in files {
+            if let Err(error) = remove_file_if_present(&file) {
+                errors.push(format!("Could not remove {}: {error}", file.display()).into());
             }
         }
     }
-    Ok(candidates)
+    Ok(())
+}
+
+/// Only proof counts: a runner whose state cannot be read, for example in another PID namespace,
+/// may still need its files.
+fn has_foreground_job_ended(directory: &Path) -> bool {
+    directory.join(FOREGROUND_COMPLETION_MARKER).exists()
+        || read_runner_identity(directory).is_some_and(|runner| read_process_identity_liveness(&runner) == Some(false))
+}
+
+fn read_runner_identity(directory: &Path) -> Option<ProcessIdentity> {
+    let manifest = fs::read_to_string(directory.join("launch.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).ok()?;
+    serde_json::from_value(manifest.get("runnerProcessIdentity")?.clone()).ok()
+}
+
+pub fn remove_file_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 fn list_child_directories(directory: &JsString) -> Result<Vec<JsString>, JsString> {

@@ -22,6 +22,7 @@ use crate::core::detached_bash_runner::{
     append_artifact_record, append_record_to_existing_artifact, finalize_detached_job_with_retry,
     is_process_identity_alive, terminate_foreground_runner,
 };
+use crate::core::detached_job_cleanup::{FOREGROUND_BRIDGE_REQUEST_FILE, FOREGROUND_BRIDGE_RESPONSE_FILE};
 use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions, DetachedJobOwnership,
     RegisterDetachedJobInput, create_detached_job_terminal_input,
@@ -29,7 +30,7 @@ use crate::core::detached_job_runner::{
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
 use crate::core::multi_agent_store::{AgentLifecycle, AgentNode, MultiAgentStore, PersistenceTarget};
-use crate::core::runtime_process::{ProcessIdentity, read_process_identity};
+use crate::core::runtime_process::{ProcessIdentity, read_process_identity, read_process_identity_liveness};
 use crate::core::session_control_db::{
     FinalizeDetachedJobInput, FinalizeDetachedJobResult, finalize_detached_job, read_multi_agent_agent,
 };
@@ -39,7 +40,7 @@ use crate::utils::child_process::ChildSignal;
 use super::detached_runner::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, claim_foreground_bridge_request,
     launch_detached_pyrun_runner, read_detached_pyrun_activation, read_detached_pyrun_launch_manifest,
-    write_detached_pyrun_activation, write_detached_pyrun_launch_manifest, write_private,
+    remove_bridge_files, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest, write_private,
 };
 use super::eval_tool::{
     PyrunEvalParams, PyrunPiRequestDispatcher, PyrunProgressReporter, PyrunProgressUpdateCallback,
@@ -203,8 +204,8 @@ fn launch_foreground_pyrun_runner(
         manifest_path,
         activation_path: node_join(&directory, "activation.json"),
         artifacts,
-        bridge_request_path: node_join(&directory, "foreground-bridge-requests.jsonl"),
-        bridge_response_path: node_join(&directory, "foreground-bridge-responses.jsonl"),
+        bridge_request_path: node_join(&directory, FOREGROUND_BRIDGE_REQUEST_FILE),
+        bridge_response_path: node_join(&directory, FOREGROUND_BRIDGE_RESPONSE_FILE),
         foreground_completion_path: node_join(&directory, "foreground-completed"),
         job_id,
         runner_pid: process_identity.pid,
@@ -474,6 +475,13 @@ async fn observe_detachable_pyrun_evaluation(
     observer.progress.close();
     drop(watcher);
     subscription.unregister();
+    // A stopped runner cannot remove its bridge files itself.
+    if loop_result.is_err()
+        && read_process_identity_liveness(&runner.process_identity) == Some(false)
+        && let Err(error) = remove_bridge_files(&runner.bridge_request_path, &runner.bridge_response_path)
+    {
+        eprintln!("{}", js_json::encode_node_utf8(&error));
+    }
     loop_result.map_err(|error| with_streamed_console(error, &report_progress))
 }
 

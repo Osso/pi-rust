@@ -16,6 +16,7 @@ use crate::core::detached_bash_runner::{
     append_artifact_record, finalize_detached_job_with_retry, hash_json, is_process_identity_alive,
     retain_control_db_connection,
 };
+use crate::core::detached_job_cleanup::remove_file_if_present;
 use crate::core::detached_job_control::{
     DetachedJobCancelCommand, DetachedJobResponseCommand, DetachedJobRuntimeCommand, DetachedJobStatusCommand,
     claim_detached_job_runtime_commands, enqueue_detached_job_status_response,
@@ -190,21 +191,17 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
     ));
     let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
     release_control_db.release();
-    let removed = remove_bridge_files(&manifest.data);
+    let removed = remove_bridge_files(&manifest.data.bridge_request_path, &manifest.data.bridge_response_path);
     let revision = outcome?;
     removed.map(|()| revision)
 }
 
 /// Bridge payloads are raw tool parameters and results, which can hold secrets that no filter
 /// recognizes. Only the running evaluation needs them.
-fn remove_bridge_files(data: &DetachedPyrunLaunchManifestData) -> Result<(), JsString> {
-    for path in [&data.bridge_request_path, &data.bridge_response_path] {
-        match std::fs::remove_file(encode_node_utf8(path)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(js_format!("Could not remove {}: {}", path, error.to_string()));
-            }
-            _ => {}
-        }
+pub(super) fn remove_bridge_files(request_path: &JsString, response_path: &JsString) -> Result<(), JsString> {
+    for path in [request_path, response_path] {
+        remove_file_if_present(std::path::Path::new(&encode_node_utf8(path)))
+            .map_err(|error| js_format!("Could not remove {}: {}", path, error.to_string()))?;
     }
     Ok(())
 }

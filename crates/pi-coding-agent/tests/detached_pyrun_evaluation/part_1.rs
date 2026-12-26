@@ -514,6 +514,38 @@ for _ in range(500):
 }
 
 #[tokio::test]
+async fn bridge_files_are_removed_when_the_foreground_runner_dies() {
+    let fixture = fixture("dead-bridge-runner").await;
+    let artifact = write_artifact(&fixture, "pyrun_1", Some("dead-call"), "dead probe", "");
+    let requests = artifact.directory.join("bridge-requests.jsonl");
+    std::fs::write(
+        &requests,
+        b"{\"method\":\"tools.call\",\"params\":{},\"requestId\":\"bridge-1\"}\n",
+    )
+    .unwrap();
+    let mut runner = spawn_live_runner(
+        &artifact,
+        r#"
+import pathlib, time
+responses = pathlib.Path(r'OUTPUT_PATH').with_name('bridge-responses.jsonl')
+for _ in range(500):
+    if responses.exists() and responses.read_bytes().count(b'\n') == 2:
+        break
+    time.sleep(0.01)
+"#,
+    );
+    set_runner_process_identity(&artifact, read_process_identity(runner.id()).unwrap());
+    let mut input = evaluation_input(&fixture, "pyrun_1", "dead probe", Some("dead-call"));
+    input.dispatch_pi_request =
+        Arc::new(|_, _, _, _| Box::pin(async { Ok(Some(json!("dummy value without a known format"))) }));
+    let result = run_durable_detachable_pyrun_evaluation(input).await;
+    runner.wait().unwrap();
+    assert!(result.is_err());
+    assert!(!requests.exists());
+    assert!(!artifact.directory.join("bridge-responses.jsonl").exists());
+}
+
+#[tokio::test]
 async fn detaches_to_a_handle_while_the_runner_keeps_running() {
     let fixture = fixture("detach-live").await;
     let artifact = write_artifact(&fixture, "pyrun_1", Some("detach-call"), "original code", "");

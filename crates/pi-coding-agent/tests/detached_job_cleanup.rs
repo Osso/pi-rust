@@ -197,6 +197,43 @@ fn unreadable_nested_artifact_directory_reports_node_fs_error() {
     assert!(directory.join("output.log").is_file());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn removes_recent_bridge_files_of_ended_jobs_and_keeps_those_of_a_running_job() {
+    use pi_coding_agent::core::runtime_process::read_process_identity;
+
+    const BRIDGE_FILES: [&str; 2] = ["foreground-bridge-requests.jsonl", "foreground-bridge-responses.jsonl"];
+    let fixture = fixture();
+    let project = std::path::Path::new(&fixture.root).join("sessions").join("project");
+    let alive = read_process_identity(std::process::id()).unwrap();
+    let mut dead = alive.clone();
+    dead.start_time_ticks += 1;
+    let create_job = |job_id: &str, completed_at, runner: Option<_>| {
+        let directory = create_foreground_artifact(&project, job_id, completed_at, None);
+        if let Some(runner) = runner {
+            let manifest = json!({"runnerProcessIdentity": json::to_value(runner).unwrap()});
+            fs::write(directory.join("launch.json"), json::stringify_lossless(&manifest)).unwrap();
+        }
+        for name in BRIDGE_FILES {
+            fs::write(directory.join(name), "dummy value without a known format\n").unwrap();
+        }
+        directory
+    };
+    let finished = create_job("finished", Some(fixture_system_now()), None);
+    let killed = create_job("killed", None, Some(&dead));
+    let running = create_job("running", None, Some(&alive));
+
+    let result = cleanup(&fixture);
+
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    for name in BRIDGE_FILES {
+        assert!(!finished.join(name).exists());
+        assert!(!killed.join(name).exists());
+        assert!(running.join(name).exists());
+    }
+    assert!(finished.join("output.log").exists() && killed.join("output.log").exists());
+}
+
 #[test]
 fn deletes_expired_terminal_artifacts_and_preserves_nonterminal_directories() {
     let fixture = fixture();
