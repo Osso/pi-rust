@@ -11,7 +11,8 @@
 - [x] (2026-12-12) Index nested tool arguments without using one call frame per level. Visit array items in order and object keys in JavaScript enumeration order, each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` counts a match 10,000 levels deep without rendering that entry on the first page.
 - [x] (2026-12-12) Match each field separately. During indexing, borrow imported records and check argument keys and values without building a list of all search texts. Build output only for selected matches and neighbors.
 - [x] Match hosted search queries, result titles and URLs in persisted assistant content. Exclude opaque provider result tokens from indexing and from matched and neighboring result entries.
-- [x] Return full matched entries and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
+- [x] Return matched entries with their full visible content and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
+- [x] (2026-12-26) Omit thinking blocks and the signatures of text and tool call blocks from matched and neighboring entries, before the result is serialized or saved to a log file. Do not change the transcript.
 - [x] (2026-12-12) When searching a loaded imported record, do not copy opaque hosted result tokens to match or return the summary.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
 - [x] (2026-12-12) Use one snapshot for the loaded branch and context IDs. Do not copy loaded `custom` payloads. Continue into file history from the parent of the oldest loaded record, even if that record is `custom`.
@@ -49,6 +50,7 @@
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs::hosted_search_results_are_searchable_after_reopening_transcript` — mixed old and new records, reopened context, matching titles/queries/URLs, and summary-only output with opaque token exclusion for matches and neighbors.
+- `search_current_session_history_tool::part_1::matched_and_neighboring_entries_omit_thinking_and_signatures` — an assistant entry with thinking, text and a tool call, once as the match and once as the neighbor; the transcript stays unchanged.
 
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — `applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological`, `caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds`, `bounded_cursor_stays_on_the_next_older_matches_after_an_append`, `neighboring_context_stays_inside_date_bounds`, and `rejects_invalid_date_bounds_and_reversed_ranges` cover the date-bounds contract.
 - Linux native test `search_current_session_history_tool::peak_search_skips_retained_custom_entries` checks a file-backed match marked compacted, a loaded neighbor marked not compacted, and less than 8 MiB of peak RSS growth with 32 retained `custom` arrays of 8,192 numbers each.

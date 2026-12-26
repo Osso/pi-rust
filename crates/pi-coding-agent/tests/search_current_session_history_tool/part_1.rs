@@ -74,6 +74,49 @@ async fn hosted_search_results_are_searchable_after_reopening_transcript() {
 }
 
 #[tokio::test]
+async fn matched_and_neighboring_entries_omit_thinking_and_signatures() {
+    let (_temp_dir, mut manager) = manager_fixture();
+    manager
+        .append_message(user_message("Remove the store path", 1))
+        .unwrap();
+    let message = json!({
+        "role": "assistant", "api": "anthropic-messages", "provider": "proxy", "model": "opus",
+        "stopReason": "toolUse", "timestamp": 2,
+        "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
+        "content": [
+            {"type": "thinking", "thinking": "synthetic private thought", "thinkingSignature": "synthetic-sig-1"},
+            {"type": "text", "text": "I remove it now", "textSignature": "synthetic-sig-2"},
+            {"type": "toolCall", "id": "call-1", "name": "bash", "arguments": {"command": "nix-store --delete"},
+                "thoughtSignature": "synthetic-sig-3"}
+        ]
+    });
+    let message: AgentMessage = js_json::from_value(&message).unwrap();
+    manager.append_message(message.clone()).unwrap();
+    let manager = Arc::new(Mutex::new(manager));
+
+    for (query, matched) in [("nix-store --delete", true), ("Remove the store path", false)] {
+        let result = search(&manager, json!({"query": query, "context_entries": 1})).await;
+        let entry = &details(&result)["entries"][1];
+        assert_eq!(entry["matched"], json!(matched), "{query}");
+        assert_eq!(
+            entry["content"],
+            json!([
+                {"type": "text", "text": "I remove it now"},
+                {"type": "toolCall", "id": "call-1", "name": "bash", "arguments": {"command": "nix-store --delete"}}
+            ]),
+            "{query}"
+        );
+        let visible = js_json::to_value(&&result.content).unwrap();
+        let visible = visible[0]["text"].as_string().unwrap();
+        assert!(visible.contains("nix-store --delete"), "{query}");
+        assert!(!visible.contains("synthetic"), "{query}");
+    }
+    let transcript = manager.lock().unwrap().build_session_context();
+    assert_eq!(transcript.messages[1], message);
+}
+
+#[tokio::test]
 async fn searches_full_active_branch_entries_hidden_by_compaction_and_includes_neighbors() {
     let (_temp_dir, mut manager) = manager_fixture();
     let first_id = manager

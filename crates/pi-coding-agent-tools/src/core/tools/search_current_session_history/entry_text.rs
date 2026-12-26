@@ -54,6 +54,24 @@ fn hosted_tool_summary(block: &Value) -> Option<JsString> {
         .then(|| pi_ai::types::HostedToolContent::summary_from_raw(&block["raw"]))
 }
 
+fn is_thinking(block: &Value) -> bool {
+    block["type"].as_string().is_some_and(|kind| kind == "thinking")
+}
+
+fn without_signatures(block: &Value) -> Value {
+    let Some(fields) = block.as_object() else {
+        return block.clone();
+    };
+    Value::Object(
+        fields
+            .iter()
+            .filter(|(name, _)| *name != "textSignature" && *name != "thoughtSignature")
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+/// Message content without private thinking, provider signatures and opaque hosted tool results.
 fn result_content(content: &Value) -> Value {
     let Some(blocks) = content.as_array() else {
         return content.clone();
@@ -61,9 +79,10 @@ fn result_content(content: &Value) -> Value {
     Value::Array(
         blocks
             .iter()
+            .filter(|block| !is_thinking(block))
             .map(|block| match hosted_tool_summary(block) {
                 Some(summary) => pi_js_compat::js_json!({"type":"text", "text":summary}),
-                None => block.clone(),
+                None => without_signatures(block),
             })
             .collect(),
     )
