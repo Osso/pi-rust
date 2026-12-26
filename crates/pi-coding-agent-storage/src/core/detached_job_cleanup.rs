@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::node_fs::{exists_sync, node_fs_error};
 use pi_js_compat::{
     js_format,
@@ -21,7 +21,7 @@ use crate::core::runtime_process::{ProcessIdentity, read_process_identity_livene
 use crate::core::session_archive_storage::{ARCHIVED_SESSION_SUFFIX, is_archived_session_file};
 use crate::core::session_control_db::{
     MultiAgentAgentKey, delete_released_terminal_multi_agent_agents,
-    list_detached_artifact_agents_updated_at_or_before, list_multi_agent_agent_keys,
+    list_detached_artifact_agents_updated_at_or_before, list_multi_agent_agent_keys, list_session_metadata_paths,
 };
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join, node_resolve};
 
@@ -62,7 +62,7 @@ pub fn cleanup_detached_job_artifacts(
     };
     let mut errors = Vec::new();
     let now = options.now.unwrap_or_else(now_millis);
-    remove_bridge_files_of_ended_jobs(&options.artifact_root, &mut errors)?;
+    remove_bridge_files_of_ended_jobs(control_db_path, &options.artifact_root, &mut errors)?;
     let inventory = collect_artifact_inventory(
         control_db_path,
         &options.artifact_root,
@@ -117,9 +117,14 @@ fn collect_artifact_inventory(
         expired_at: now - DETACHED_ARTIFACT_MAX_AGE_MS,
     };
     inventory.candidates.extend(
-        collect_foreground_artifact_candidates(artifact_root, references, errors, &orphan_policy)?
-            .into_iter()
-            .filter(|candidate| !terminal_paths.contains(&candidate.directory_path)),
+        collect_foreground_artifact_candidates(
+            list_job_directories(control_db_path, artifact_root)?,
+            references,
+            errors,
+            &orphan_policy,
+        )
+        .into_iter()
+        .filter(|candidate| !terminal_paths.contains(&candidate.directory_path)),
     );
     Ok(inventory)
 }
@@ -459,20 +464,20 @@ struct OrphanJobPolicy {
 }
 
 fn collect_foreground_artifact_candidates(
-    artifact_root: &JsString,
+    jobs: Vec<JobDirectory>,
     references: &BTreeSet<JsString>,
     errors: &mut Vec<JsString>,
     orphans: &OrphanJobPolicy,
-) -> Result<Vec<DetachedArtifactRetentionCandidate>, JsString> {
+) -> Vec<DetachedArtifactRetentionCandidate> {
     let mut candidates = Vec::new();
-    for job in list_job_directories(artifact_root)? {
+    for job in jobs {
         let owned = orphans.owned_jobs.contains(&(job.session_name, job.job_id));
         let orphan_cutoff = (!owned).then_some(orphans.expired_at);
         if let Some(candidate) = foreground_artifact_candidate(&job.path, references, errors, orphan_cutoff) {
             candidates.push(candidate);
         }
     }
-    Ok(candidates)
+    candidates
 }
 
 struct JobDirectory {
@@ -481,16 +486,24 @@ struct JobDirectory {
     path: JsString,
 }
 
-fn list_job_directories(artifact_root: &JsString) -> Result<Vec<JobDirectory>, JsString> {
+/// The directories that can hold `detached-jobs`: the agent directory, its session directories and
+/// the directory of every known session, such as a moved history (`.pi-move-*`) outside of them.
+fn list_job_roots(control_db_path: &JsString, artifact_root: &JsString) -> Result<IndexSet<JsString>, JsString> {
     let sessions_root = node_join(artifact_root, "sessions");
-    let mut roots = vec![artifact_root.clone()];
+    let session_paths = list_session_metadata_paths(control_db_path).map_err(|error| error.message().clone())?;
+    let mut roots = IndexSet::from([artifact_root.clone()]);
     roots.extend(
         list_child_directories(&sessions_root)?
             .into_iter()
             .map(|session_name| node_join(&sessions_root, session_name)),
     );
+    roots.extend(session_paths.iter().map(node_dirname));
+    Ok(roots)
+}
+
+fn list_job_directories(control_db_path: &JsString, artifact_root: &JsString) -> Result<Vec<JobDirectory>, JsString> {
     let mut jobs = Vec::new();
-    for root in roots {
+    for root in list_job_roots(control_db_path, artifact_root)? {
         let jobs_root = node_join(&root, "detached-jobs");
         for session_name in list_child_directories(&jobs_root)? {
             let session_jobs = node_join(&jobs_root, &session_name);
@@ -510,8 +523,12 @@ fn list_job_directories(artifact_root: &JsString) -> Result<Vec<JobDirectory>, J
 
 /// A runner removes its bridge files when it ends. This removes those of a runner that was killed.
 /// They hold raw tool results, so they do not wait for the age limit of the job directory.
-fn remove_bridge_files_of_ended_jobs(artifact_root: &JsString, errors: &mut Vec<JsString>) -> Result<(), JsString> {
-    for job in list_job_directories(artifact_root)? {
+fn remove_bridge_files_of_ended_jobs(
+    control_db_path: &JsString,
+    artifact_root: &JsString,
+    errors: &mut Vec<JsString>,
+) -> Result<(), JsString> {
+    for job in list_job_directories(control_db_path, artifact_root)? {
         let directory = PathBuf::from(encode_node_utf8(&job.path));
         let files = [FOREGROUND_BRIDGE_REQUEST_FILE, FOREGROUND_BRIDGE_RESPONSE_FILE].map(|name| directory.join(name));
         if !files.iter().any(|file| file.exists()) || !has_foreground_job_ended(&directory) {

@@ -5,7 +5,9 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pi_coding_agent::core::detached_job_cleanup::{DetachedJobCleanupOptions, cleanup_detached_job_artifacts};
-use pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent;
+use pi_coding_agent::core::session_control_db::{
+    WritableSessionMetadata, bootstrap_multi_agent_agent, write_session_metadata,
+};
 use pi_js_compat::node_fs::exists_sync;
 use pi_js_compat::{
     js_json as json,
@@ -706,4 +708,54 @@ fn an_expired_orphan_job_directory_is_pruned_even_when_another_session_has_the_s
         exists_sync(&JsString::from(owned.as_str())),
         "a job with its own session's row stays"
     );
+}
+
+fn register_session(fixture: &Fixture, session_path: &std::path::Path) {
+    let metadata = WritableSessionMetadata {
+        session_path: session_path.to_str().expect("utf-8 test path").into(),
+        id: "moved".into(),
+        cwd: "/work".into(),
+        name: None,
+        parent_session_path: None,
+        archived_at: None,
+        is_archived: Some(false),
+        is_subagent: Some(false),
+        subagent_name: None,
+        model_provider: None,
+        model_id: None,
+        thinking_level: None,
+        created_at: RECENT_AT.into(),
+        modified_at: RECENT_AT.into(),
+        message_count: 1,
+        first_message: "first".into(),
+    };
+    write_session_metadata(fixture.control_db_path.as_str(), &metadata).expect("write session metadata");
+}
+
+#[test]
+fn expired_jobs_of_a_moved_history_are_pruned_and_its_transcripts_stay() {
+    let fixture = fixture();
+    // A project move puts the history next to the agent directory, not inside it.
+    let project = tempfile::tempdir().expect("project dir");
+    let history = project.path().join(".pi-move-584f536b");
+    let expired_at = fixture_system_now() - Duration::from_secs(25 * 60 * 60);
+    let recent_at = fixture_system_now() - Duration::from_secs(60 * 60);
+    let expired = create_foreground_artifact(&history, "expired", Some(expired_at), None);
+    let recent = create_foreground_artifact(&history, "recent", Some(recent_at), None);
+    let in_use = create_foreground_artifact(&history, "in-use", Some(expired_at), None);
+    let _open_log = fs::File::open(in_use.join("output.log")).expect("open log");
+    let transcript = history.join("2026-11-01T00-00-00-000Z_session.jsonl");
+    fs::write(&transcript, "{}\n").expect("transcript");
+    register_session(&fixture, &transcript);
+
+    let result = cleanup(&fixture);
+
+    assert_eq!(
+        result.deleted_directories,
+        vec![JsString::from(expired.to_string_lossy().into_owned())]
+    );
+    assert!(!expired.exists());
+    assert!(recent.exists(), "a job younger than 24 hours stays");
+    assert!(in_use.exists(), "a job that a live process uses stays");
+    assert!(transcript.exists());
 }
