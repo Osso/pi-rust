@@ -48,9 +48,23 @@ async fn generate(
     status: u16,
     body: serde_json::Value,
 ) -> Result<pi_agent_core::AgentToolResult, JsString> {
+    generate_from_session_api(output, "openai-completions", "/custom/v1/", status, body).await
+}
+
+async fn generate_from_session_api(
+    output: &std::path::Path,
+    session_api: &str,
+    session_base_path: &str,
+    status: u16,
+    body: serde_json::Value,
+) -> Result<pi_agent_core::AgentToolResult, JsString> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut model = model_with("openai-completions", "proxy");
-    model.base_url = format!("http://{}/custom/v1/", listener.local_addr().unwrap()).into();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut model = model_with(session_api, "proxy");
+    model.base_url = format!("{origin}{session_base_path}").into();
+    let mut openai_model = model_with("openai-completions", "proxy");
+    openai_model.id = "openai-route".to_owned();
+    openai_model.base_url = format!("{origin}/custom/v1/").into();
     let server = tokio::spawn(serve_image_request(listener, status, body.to_string()));
     let runtime = create_extension_runtime();
     let extension = load_image_gen(&runtime, ImageGenerationToolOptions::default()).await;
@@ -60,6 +74,8 @@ async fn generate(
             "proxy",
             ProviderConfigInput {
                 api_key: Some("proxy-key".into()),
+                base_url: Some(origin.into()),
+                models: Some(vec![model.clone().into(), openai_model.into()]),
                 auth_header: Some(true),
                 headers: Some([("X-Route".to_owned(), "pool".into())].into()),
                 ..Default::default()
@@ -97,6 +113,19 @@ async fn image_generation_posts_to_proxy_and_saves_png() {
         std::fs::read(path).unwrap(),
         pi_js_compat::base64::buffer_from_base64(PNG)
     );
+    assert_eq!(
+        result.content[1],
+        TextOrImageContent::Image(ImageContent::new(PNG, "image/png"))
+    );
+}
+
+#[tokio::test]
+async fn image_generation_from_a_claude_proxy_model_uses_the_openai_base_url() {
+    let output = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"data":[{"b64_json":PNG}]});
+    let result = generate_from_session_api(output.path(), "anthropic-messages", "", 200, body)
+        .await
+        .unwrap();
     assert_eq!(
         result.content[1],
         TextOrImageContent::Image(ImageContent::new(PNG, "image/png"))

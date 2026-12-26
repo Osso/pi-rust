@@ -108,7 +108,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Shared project models
 
-- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount the model runtime directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
+- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount the model runtime directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs, including `/v1/images/generations`, to the configured proxy. Leave ordinary sessions unchanged.
 
 ### Managed daemon shutdown
 

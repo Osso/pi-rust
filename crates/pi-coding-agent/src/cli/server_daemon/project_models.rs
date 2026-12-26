@@ -17,6 +17,12 @@ use std::sync::Arc;
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 
 const LOCAL: &str = "http://pi-project.invalid";
+const INFERENCE_PATHS: [&str; 4] = [
+    "/v1/chat/completions",
+    "/v1/responses",
+    "/v1/messages",
+    "/v1/images/generations",
+];
 type Reply = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
 
 pub(in crate::cli) struct Relay {
@@ -243,7 +249,7 @@ async fn forward(
     authority: &str,
 ) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
     let path = request.uri().path();
-    if request.method() != Method::POST || !matches!(path, "/v1/chat/completions" | "/v1/responses" | "/v1/messages") {
+    if request.method() != Method::POST || !INFERENCE_PATHS.contains(&path) {
         return Ok(failure(StatusCode::FORBIDDEN));
     }
     let storage = AuthStorage::create(None).map_err(|e| io::Error::other(e.to_string()))?;

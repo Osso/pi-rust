@@ -100,7 +100,7 @@ async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
             .await
             .starts_with("HTTP/1.1 403")
     );
-    for key in ["fixture-a", "fixture-b"] {
+    for (key, path) in [("fixture-a", "/v1/responses"), ("fixture-b", "/v1/images/generations")] {
         std::fs::write(
             fixture.path("agent/auth.json"),
             json!({"proxy":{"type":"api_key","key":key}}).to_string(),
@@ -113,7 +113,7 @@ async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
             while !headers.ends_with("\r\n\r\n") {
                 assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
             }
-            assert!(headers.starts_with("POST /v1/responses HTTP/1.1"));
+            assert!(headers.starts_with(&format!("POST {path} HTTP/1.1")));
             assert!(
                 headers
                     .to_lowercase()
@@ -132,7 +132,7 @@ async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
                 .unwrap();
         };
         let response = tokio::time::timeout(Duration::from_secs(10), async {
-            tokio::join!(post(&fixture, "/v1/responses"), serve).0
+            tokio::join!(post(&fixture, path), serve).0
         })
         .await
         .unwrap();

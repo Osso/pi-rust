@@ -101,13 +101,30 @@ fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, Handl
     if let Some(model) = ctx.model()?
         && model.provider == "proxy"
     {
-        return Ok(model);
+        return resolve_proxy_image_model(ctx, model);
     }
     resolve_hosted_model(
         ctx,
         is_openai_hosted_image_generation_model,
         "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)",
     )
+}
+
+/// The Images API is below the OpenAI base URL. A proxy model of another API, such as Claude,
+/// can have a different base URL, so an OpenAI model of the proxy supplies the route.
+fn resolve_proxy_image_model(ctx: &ExtensionContext, session_model: Model) -> Result<Model, HandlerError> {
+    if has_openai_base_url(&session_model) {
+        return Ok(session_model);
+    }
+    ctx.model_registry()?
+        .get_all()
+        .into_iter()
+        .find(|model| model.provider == "proxy" && has_openai_base_url(model))
+        .ok_or_else(|| HandlerError::new("image_gen needs an OpenAI model in the proxy provider"))
+}
+
+fn has_openai_base_url(model: &Model) -> bool {
+    matches!(model.api.as_str(), "openai-completions" | "openai-responses")
 }
 
 async fn execute_image_generation(
