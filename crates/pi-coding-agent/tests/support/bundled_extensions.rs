@@ -214,7 +214,7 @@ pub fn actions(calls: &Arc<Mutex<Calls>>) -> ExtensionActions {
                 .push((custom_type.to_owned(), data));
             Ok(())
         }),
-        request_resume_continuation: Arc::new(|| Ok(())),
+        request_resume_continuation: Arc::new(|_| Ok(())),
         set_session_name: Arc::new(|_, _| {
             Ok(pi_coding_agent::core::session_control_db::SessionNameWriteResult {
                 name: None,

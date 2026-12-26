@@ -104,7 +104,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         duplicate_turn_loop_detected: AtomicBool::new(false),
         pending_next_turn_messages: Mutex::new(Vec::new()),
         external_user_input_reservations: AtomicUsize::new(0),
-        resume_continuation_requested: AtomicBool::new(false),
+        opened_session_prompt: Mutex::default(),
         turn_start_lock: tokio::sync::Mutex::new(()),
         working_directory_recovery: Mutex::new(None),
         last_assistant_message: Mutex::new(None),

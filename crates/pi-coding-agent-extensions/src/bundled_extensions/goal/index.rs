@@ -459,7 +459,7 @@ fn register_goal_session_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime
             if let Some(goal) = &goal
                 && goal.paused_at.is_none()
             {
-                let _ = pi.request_resume_continuation();
+                let _ = pi.request_resume_continuation(GENERIC_GOAL_CONTINUATION);
             }
             if let Some(goal) = &goal {
                 let ui = ctx.ui()?;

@@ -219,6 +219,15 @@ pub struct PromptOptions {
     pub on_user_message_prepared: Option<UserMessagePreparedCallback>,
 }
 
+/// How the first turn of a session that was just opened starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedSessionWork {
+    /// The saved last turn is not complete.
+    InterruptedTurn,
+    /// The last turn is complete and an extension asked for a new one.
+    Prompt(JsString),
+}
+
 /// Display-only queue projection; Agent still owns delivery.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

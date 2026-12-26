@@ -223,14 +223,13 @@ fn session_model_error(runtime: &AgentSessionRuntime, session: &AgentSession) ->
 /// notice turn started before it would make it fail (QA r147 EEH F2).
 fn start_opened_session(runtime: &AgentSessionRuntime) {
     let session = runtime.session();
-    let extension_requested = session.consume_resume_continuation_request();
-    let messages = session.messages();
-    if crate::core::extensions::types::last_turn_scheduled_resume(messages.iter().rev())
-        || !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&messages)
-    {
+    let work = session
+        .take_opened_session_work()
+        .filter(|_| !crate::core::extensions::types::last_turn_scheduled_resume(session.messages().iter().rev()));
+    let Some(work) = work else {
         session.wake_runtime_mailbox();
         return;
-    }
+    };
     // Report the unavailable model, as a prompt would, rather than a credentials error for it.
     if let Some(model_error) = session_model_error(runtime, &session) {
         report_continuation_failure(&model_error);
@@ -239,7 +238,7 @@ fn start_opened_session(runtime: &AgentSessionRuntime) {
     }
     // An extension command callback can execute outside the RPC LocalSet.
     tokio::spawn(async move {
-        if let Err(error) = session.continue_run().await {
+        if let Err(error) = session.run_opened_session_work(work).await {
             report_continuation_failure(error.message());
         }
         session.drain_runtime_mailbox_on_wake().await;

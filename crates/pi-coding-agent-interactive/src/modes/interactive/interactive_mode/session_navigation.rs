@@ -617,13 +617,10 @@ impl InteractiveMode {
 
     pub(super) async fn continue_interrupted_resumed_session(&self) -> Result<(), CallbackError> {
         let session = self.session();
-        let extension_requested_continuation = session.consume_resume_continuation_request();
-        if !extension_requested_continuation
-            && !crate::core::agent_session::should_continue_interrupted_session(&session.messages())
-        {
+        let Some(work) = session.take_opened_session_work() else {
             return Ok(());
-        }
-        session.continue_run().await.map_err(CallbackError::from)
+        };
+        session.run_opened_session_work(work).await.map_err(CallbackError::from)
     }
 
     pub(super) async fn handle_resume_session(

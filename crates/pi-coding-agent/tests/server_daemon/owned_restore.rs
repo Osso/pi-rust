@@ -1,6 +1,7 @@
 //! Reopening owned sessions after SIGTERM, disconnects, and daemon restarts.
 
 use super::*;
+use serde_json::json;
 
 #[tokio::test]
 async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session() {
@@ -781,4 +782,108 @@ async fn wait_for_file<T>(path: &Path, mut parse: impl FnMut(&str) -> Option<T>)
     })
     .await
     .unwrap_or_else(|_| panic!("waiting for {}", path.display()))
+}
+
+const GOAL_CONTINUATION: &str = "Continue working toward the active goal.";
+
+/// Restarts the daemon with a session whose saved last turn is a complete text reply after a refused `end_turn`.
+async fn restart_after_a_complete_turn(
+    fixture: &RealDaemonFixture,
+    provider: &MockProvider,
+    goal: Option<&str>,
+) -> (
+    tokio::process::Child,
+    tokio::io::BufReader<UnixStream>,
+    serde_json::Value,
+) {
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(fixture, &mut client).await;
+    // An unnamed session gets a naming reminder as an extra user message.
+    let name = json!({"type":"set_session_name","name":"Restart fixture"});
+    worker_rpc(&mut client, &session, name).await;
+    if let Some(objective) = goal {
+        let arguments = json!({"action":"set","objective":objective});
+        let request = prompt_provider(&mut client, &session, provider, "Set the goal.").await;
+        reply_with_tool(request, "goal", "manage_goal", arguments, None).await;
+        end_turn(&mut client, provider.request().await.0).await;
+    }
+    // The context states the goal from this prompt on, so a restart does not add it again.
+    let request = prompt_provider(&mut client, &session, provider, "Start the work.").await;
+    end_turn(&mut client, request).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    append_text_reply_after_refused_end_turn(Path::new(session["sessionPath"].as_str().unwrap()));
+    let (server, client) = fixture.start().await;
+    (server, client, session)
+}
+
+async fn prompt_provider(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    provider: &MockProvider,
+    message: &str,
+) -> tokio::net::TcpStream {
+    worker_rpc(client, session, json!({"type":"prompt","message":message})).await;
+    let (request, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, message), 1, "{context}");
+    request
+}
+
+async fn end_turn(client: &mut tokio::io::BufReader<UnixStream>, request: tokio::net::TcpStream) {
+    let arguments = json!({"reason":"waiting"});
+    reply_with_tool(request, "end", "end_turn", arguments, Some("Started.")).await;
+    daemon_event(client, |event| event["event"]["type"] == "agent_settled").await;
+}
+
+/// Saves the records of a refused narrated reply. The provider fixture cannot stream the signed
+/// thinking that causes this refusal.
+fn append_text_reply_after_refused_end_turn(path: &Path) {
+    use pi_coding_agent::core::tools::end_turn::NARRATED_REPLY_ERROR;
+    let mut records: Vec<serde_json::Value> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let find_message = |role: &str| {
+        let is_end = |record: &&serde_json::Value| record["message"]["role"] == role;
+        records.iter().rfind(is_end).unwrap().clone()
+    };
+    let call = find_message("assistant");
+    let mut refusal = find_message("toolResult");
+    refusal["message"]["isError"] = json!(true);
+    refusal["message"]["content"] = json!([{"type":"text","text":NARRATED_REPLY_ERROR}]);
+    let mut reply = call.clone();
+    reply["message"]["content"] = json!([{"type":"text","text":"The work waits for a reply."}]);
+    reply["message"]["stopReason"] = json!("stop");
+    for (id, mut record) in [("refused-call", call), ("refusal", refusal), ("text-reply", reply)] {
+        record["parentId"] = records.last().unwrap()["id"].clone();
+        record["id"] = json!(id);
+        records.push(record);
+    }
+    let text: String = records.iter().map(|record| format!("{record}\n")).collect();
+    std::fs::write(path, text).unwrap();
+}
+
+#[tokio::test]
+async fn daemon_restart_continues_a_goal_after_a_complete_turn_with_a_user_message() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, _client, _session) =
+        restart_after_a_complete_turn(&fixture, &provider, Some("Finish the work")).await;
+    let (_request, context) = provider.request().await;
+    let last = context["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["role"], "user", "{context}");
+    assert!(last.to_string().contains(GOAL_CONTINUATION), "{last}");
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn daemon_restart_sends_no_request_after_a_complete_turn_without_a_goal() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client, session) = restart_after_a_complete_turn(&fixture, &provider, None).await;
+    wait_for_restored_worker(&mut client, &session).await;
+    let request = tokio::time::timeout(Duration::from_secs(3), provider.request()).await;
+    assert!(request.is_err(), "{:?}", request.map(|(_, context)| context));
+    fixture.stop(&mut server).await;
 }

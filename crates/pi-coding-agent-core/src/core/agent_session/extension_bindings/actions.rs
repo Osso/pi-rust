@@ -100,10 +100,10 @@ fn extension_action_append_entry(weak: Weak<Inner>) -> crate::core::extensions::
 
 fn extension_action_request_resume_continuation(
     weak: Weak<Inner>,
-) -> Arc<dyn Fn() -> Result<(), String> + Send + Sync> {
-    Arc::new(move || {
+) -> Arc<dyn Fn(JsString) -> Result<(), String> + Send + Sync> {
+    Arc::new(move |prompt| {
         if let Some(inner) = weak.upgrade() {
-            AgentSession { inner }.request_resume_continuation();
+            AgentSession { inner }.request_resume_continuation(prompt);
         }
         Ok(())
     })

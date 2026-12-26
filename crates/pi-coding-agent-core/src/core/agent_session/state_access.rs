@@ -90,12 +90,33 @@ impl AgentSession {
         self.inner.agent.system_prompt()
     }
 
-    pub fn request_resume_continuation(&self) {
-        self.inner.resume_continuation_requested.store(true, Ordering::SeqCst);
+    /// Asks for a turn once the session is open. An interrupted turn continues; otherwise `prompt`
+    /// starts a turn, because a model request must not end with a complete assistant message.
+    pub fn request_resume_continuation(&self, prompt: JsString) {
+        *self.lock_opened_session_prompt() = Some(prompt);
     }
 
-    pub fn consume_resume_continuation_request(&self) -> bool {
-        self.inner.resume_continuation_requested.swap(false, Ordering::SeqCst)
+    /// The work of a session that was just opened, if it has any. Consumes the extension request.
+    pub fn take_opened_session_work(&self) -> Option<OpenedSessionWork> {
+        let prompt = self.lock_opened_session_prompt().take();
+        if should_continue_interrupted_session(&self.messages()) {
+            return Some(OpenedSessionWork::InterruptedTurn);
+        }
+        prompt.map(OpenedSessionWork::Prompt)
+    }
+
+    pub async fn run_opened_session_work(&self, work: OpenedSessionWork) -> Result<(), AgentSessionError> {
+        match work {
+            OpenedSessionWork::InterruptedTurn => self.continue_run().await,
+            OpenedSessionWork::Prompt(prompt) => self.send_user_message(UserContent::Text(prompt), None, false).await,
+        }
+    }
+
+    fn lock_opened_session_prompt(&self) -> MutexGuard<'_, Option<JsString>> {
+        self.inner
+            .opened_session_prompt
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn get_active_tool_names(&self) -> Vec<String> {

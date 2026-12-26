@@ -209,7 +209,8 @@ struct Inner {
     duplicate_turn_loop_detected: AtomicBool,
     pending_next_turn_messages: Mutex<Vec<AgentMessage>>,
     external_user_input_reservations: AtomicUsize,
-    resume_continuation_requested: AtomicBool,
+    /// What an extension wants the model to do when the opened session has no interrupted turn.
+    opened_session_prompt: Mutex<Option<JsString>>,
     turn_start_lock: tokio::sync::Mutex<()>,
     working_directory_recovery: Mutex<Option<WorkingDirectoryRecoveryHandlers>>,
     last_assistant_message: Mutex<Option<(AssistantMessage, pi_agent_core::agent::AgentMessageIdentity)>>,

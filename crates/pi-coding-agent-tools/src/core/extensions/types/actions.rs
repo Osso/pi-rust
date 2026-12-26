@@ -39,7 +39,7 @@ pub struct ExtensionActions {
     pub send_message: SendMessageHandler,
     pub send_user_message: SendUserMessageHandler,
     pub append_entry: AppendEntryHandler,
-    pub request_resume_continuation: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    pub request_resume_continuation: Arc<dyn Fn(JsString) -> Result<(), String> + Send + Sync>,
     pub set_session_name: SetSessionNameHandler,
     pub get_session_name: GetSessionNameHandler,
     pub set_label: SetLabelHandler,
@@ -425,9 +425,10 @@ impl ExtensionApi {
         (self.runtime.actions().append_entry)(custom_type, data)
     }
 
-    pub fn request_resume_continuation(&self) -> Result<(), String> {
+    /// Asks for a turn once the session is open. `prompt` starts it when the last turn is complete.
+    pub fn request_resume_continuation(&self, prompt: &str) -> Result<(), String> {
         self.runtime.assert_active()?;
-        (self.runtime.actions().request_resume_continuation)()
+        (self.runtime.actions().request_resume_continuation)(prompt.into())
     }
 
     /// Set a display name, optionally only when the stored revision matches.
