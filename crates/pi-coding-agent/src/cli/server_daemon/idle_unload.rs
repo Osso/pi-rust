@@ -295,8 +295,9 @@ async fn unload_worker(
     (id, result)
 }
 
-/// Keep open also holds a session that waits for its schedule. `scheduled` is absent without a pending schedule; it is `false` when a client opened the waiting
-/// session again, which must not end below that client.
+/// Keep open also holds a session that waits for its schedule. `scheduled` is absent without a
+/// pending schedule; it is `false` when a client opened the waiting session again, which must not
+/// end below that client.
 fn unload_policy(scheduled: Option<bool>, keep_open: bool, timeout: Duration) -> (Unload, Duration) {
     if keep_open {
         return (Unload::Automatic { keep_open }, timeout);
