@@ -119,7 +119,7 @@ pub fn worker_resume_tool(session_id: JsString) -> ToolDefinition {
     ToolDefinition {
         name: SCHEDULE_RESUME_TOOL.to_owned(),
         label: "Schedule Resume".into(),
-        description: "Schedule this session to resume at an absolute RFC3339 date and time with an offset. Supply the prompt for that turn. This ends current work until the next incoming prompt. A new call replaces the waiting schedule; a call without arguments cancels it.".into(),
+        description: "Schedule this session to resume at an absolute RFC3339 date and time with an offset. Supply the prompt for that turn. Use it only for work that must wait for that time, after all other work is done: an active goal does not continue by itself while a schedule waits. A new call replaces the waiting schedule; a call without arguments cancels it.".into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
