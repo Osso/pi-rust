@@ -281,3 +281,29 @@ async fn attach_waits_for_a_session_the_daemon_is_about_to_restore() {
     assert_eq!(attached["session"]["owner"], "server");
     fixture.stop(&mut server).await;
 }
+
+#[tokio::test]
+async fn resume_with_an_existing_cwd_replaces_a_stored_cwd_that_is_gone() {
+    let fixture = RealDaemonFixture::new();
+    let old_cwd = fixture.path("moved-away");
+    let new_cwd = fixture.path("work");
+    let path = fixture.seed_session_in("moved", &old_cwd);
+    let (mut server, mut client) = fixture.start().await;
+    for id in ["first", "second"] {
+        let start = json!({"type":"start_session","id":id,"cwd":new_cwd,"resumeSessionId":"moved"});
+        let session = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+        assert_eq!(session["cwd"], json!(new_cwd));
+        let stop = json!({"type":"stop_session","id":format!("stop-{id}"),"sessionId":"moved",
+            "runtimeInstanceId":session["runtimeInstanceId"]});
+        daemon_data(daemon_request(&mut client, stop).await);
+    }
+    let transcript = std::fs::read_to_string(&path).unwrap();
+    let changes: Vec<serde_json::Value> = transcript
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|entry: &serde_json::Value| entry["customType"] == "cwd_changed")
+        .collect();
+    assert_eq!(changes.len(), 1, "the second start must find the stored replacement");
+    assert_eq!(changes[0]["details"], json!({"previousCwd":old_cwd,"cwd":new_cwd}));
+    fixture.stop(&mut server).await;
+}

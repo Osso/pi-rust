@@ -12,6 +12,7 @@ mod ui;
 mod worker;
 use prompt::start_prompt;
 use ui::*;
+pub(crate) use worker::is_server_worker;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

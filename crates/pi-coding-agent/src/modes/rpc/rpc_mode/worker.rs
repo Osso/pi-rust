@@ -15,6 +15,11 @@ struct Routes {
 const WORKER_PIPE_ENV: &str = "PI_WORKER_PIPE";
 const SERVER_WORKER_ENV: &str = "PI_SERVER_WORKER";
 
+/// `pi server` started this process, in a directory that it checked.
+pub(crate) fn is_server_worker() -> bool {
+    pi_js_compat::process_env::get(SERVER_WORKER_ENV).as_deref() == Some("1")
+}
+
 pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(), CallbackError> {
     crate::core::extensions::types::bind_worker_pipe(
         state.worker.clone(),
@@ -33,8 +38,7 @@ pub(super) fn rebind_restarted_daemon_pipe(state: &RpcState) -> Result<(), Callb
     {
         return bind_daemon_pipe(state, computer_use == "true");
     }
-    let server_worker = pi_js_compat::process_env::get(SERVER_WORKER_ENV).as_deref() == Some("1");
-    if server_worker || crate::config::is_project_worker() {
+    if is_server_worker() || crate::config::is_project_worker() {
         return bind_daemon_pipe(state, false);
     }
     Ok(())

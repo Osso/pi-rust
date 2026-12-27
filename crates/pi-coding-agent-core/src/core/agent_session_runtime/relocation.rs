@@ -132,7 +132,7 @@ impl AgentSessionRuntime {
 }
 
 /// The cwd_changed note, with the project context files the new cwd adds to the kept system prompt.
-fn cwd_changed_message(
+pub fn cwd_changed_message(
     previous_cwd: &JsString,
     cwd: &JsString,
     added_context: &[ContextFile],

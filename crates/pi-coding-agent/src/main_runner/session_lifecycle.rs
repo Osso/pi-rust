@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::agent_session_runtime::cwd_changed_message;
+use crate::modes::rpc::rpc_mode::is_server_worker;
 
 pub(super) struct MainStartupSession {
     migrations: crate::migrations::MigrationResult,
@@ -200,6 +202,7 @@ async fn load_main_session(
             choose_replacement_session_cwd(&issue, startup_settings_manager, app_mode, handoff.is_some()).await?;
         session_manager = reopen_session_with_cwd(&issue, session_dir, &replacement_cwd, control_db_path)
             .map_err(CallbackError::from)?;
+        record_replacement_cwd(&mut session_manager, &issue.session_cwd, &replacement_cwd)?;
     }
     if handoff.is_some() {
         resolve_restart_interrupted_tool_calls(&mut session_manager)?;
@@ -228,15 +231,29 @@ fn index_session_in_control_db(session_manager: &mut SessionManager, control_db_
     Ok(())
 }
 
-/// Cwd to reopen a session whose stored cwd is gone: the fallback after a self-restart, the
-/// user's choice in interactive mode, otherwise a startup error.
+/// Stores the replacement in the transcript, so later starts do not find the missing cwd again.
+fn record_replacement_cwd(
+    session_manager: &mut SessionManager,
+    previous_cwd: &JsString,
+    cwd: &JsString,
+) -> MainResult<()> {
+    let (content, details) = cwd_changed_message(previous_cwd, cwd, &[]);
+    session_manager
+        .append_custom_message_entry(&"cwd_changed".into(), content, true, Some(details))
+        .map_err(CallbackError::from)?;
+    Ok(())
+}
+
+/// Cwd to reopen a session whose stored cwd is gone: the start directory after a self-restart or
+/// in a `pi server` worker, the user's choice in interactive mode, otherwise a startup error.
 async fn choose_replacement_session_cwd(
     issue: &crate::core::session_cwd::SessionCwdIssue,
     startup_settings_manager: &SettingsManager,
     app_mode: AppMode,
     is_restart_handoff: bool,
 ) -> MainResult<JsString> {
-    if is_restart_handoff {
+    let is_worker_start = app_mode == AppMode::Rpc && is_server_worker();
+    if is_restart_handoff || is_worker_start {
         return Ok(issue.fallback_cwd.clone());
     }
     if app_mode != AppMode::Interactive {

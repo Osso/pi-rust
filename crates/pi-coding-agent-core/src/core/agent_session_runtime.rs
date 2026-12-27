@@ -44,6 +44,7 @@ pub use factory::{DefaultRuntimeFactoryOptions, create_agent_session_runtime, de
 mod import;
 pub use import::{copy_session_for_import, import_destination_path};
 mod relocation;
+pub use relocation::cwd_changed_message;
 
 /// How long a closing session waits for its running job cleanup.
 const JOB_CLEANUP_CLOSE_GRACE: Duration = Duration::from_secs(5);
