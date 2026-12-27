@@ -35,6 +35,7 @@ fn validate_goal_objective(objective: &JsString) -> Option<SetGoalResult> {
 
 pub(super) struct SetGoalParams<'a> {
     pub(super) objective: JsString,
+    pub(super) written_by_agent: bool,
     pub(super) ctx: &'a ExtensionContext,
     pub(super) goal_work: &'a GoalWorkStarter,
     pub(super) mission: &'a MissionController,
@@ -49,7 +50,10 @@ pub(super) fn set_goal(params: SetGoalParams<'_>) -> Result<SetGoalResult, Handl
         before_save()?;
     }
     let cwd = params.ctx.cwd()?;
-    let goal = create_goal(params.objective, &cwd);
+    let goal = Goal {
+        written_by_agent: params.written_by_agent.then_some(true),
+        ..create_goal(params.objective, &cwd)
+    };
     let session = params.ctx.session_manager()?;
     save_goal(&session, &goal)?;
     params.mission.update_footer_status(params.ctx)?;
@@ -102,6 +106,7 @@ fn run_set_goal_action(
     }
     let result = set_goal(SetGoalParams {
         objective,
+        written_by_agent: true,
         ctx: &context.ctx,
         goal_work: &context.goal_work,
         mission: &context.mission,

@@ -82,6 +82,7 @@ fn presents_goal_status_and_system_block() {
         pause_reason: None,
         review_evidence: None,
         mission: None,
+        written_by_agent: None,
     };
     assert_eq!(goal_footer_status(&goal), "goal: ship it");
     assert_eq!(goal_startup_message(&goal), "Active goal: ship it");

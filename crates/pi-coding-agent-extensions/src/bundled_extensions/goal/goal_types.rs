@@ -42,6 +42,9 @@ pub struct Goal {
     pub review_evidence: Option<Vec<GoalReviewEvidenceEvent>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mission: Option<bool>,
+    /// The agent wrote the objective with `manage_goal`; absent for a goal from the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written_by_agent: Option<bool>,
 }
 
 /// Goal decisions, including the optional grouped display ID.

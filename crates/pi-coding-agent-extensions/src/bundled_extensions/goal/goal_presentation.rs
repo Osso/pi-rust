@@ -5,6 +5,7 @@ use pi_js_compat::js_json::JsString;
 
 use super::goal_types::Goal;
 
+const WRITTEN_BY_AGENT_NOTE: &str = "You wrote this objective. A limit or exclusion that you added yourself is not a user decision: never refuse or narrow work that the user asks for because of it. When a later user message changes the scope, set the corrected goal.";
 const MISSING_PAUSE_REASON: &str = "No pause reason recorded";
 
 fn pause_reason(goal: &Goal) -> JsString {
@@ -85,6 +86,7 @@ pub fn goal_system_block(goal: &Goal) -> JsString {
         JsString::default(),
     ]
     .into_iter()
+    .chain((goal.written_by_agent == Some(true)).then(|| WRITTEN_BY_AGENT_NOTE.into()))
     .chain(continuation_instructions)
     .chain([
         "Do not call manage_goal with action set for this objective; it is already active.".into(),
@@ -110,6 +112,7 @@ mod tests {
             pause_reason: pause_reason.map(JsString::from),
             review_evidence: None,
             mission: None,
+            written_by_agent: None,
         }
     }
 

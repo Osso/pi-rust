@@ -43,6 +43,7 @@ pub fn create_goal(objective: JsString, cwd: &JsString) -> Goal {
         pause_reason: None,
         review_evidence: None,
         mission: None,
+        written_by_agent: None,
     }
 }
 

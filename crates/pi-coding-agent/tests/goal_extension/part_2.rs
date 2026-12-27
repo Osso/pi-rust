@@ -679,3 +679,49 @@ async fn completion_pause_clears_prior_wait_and_suppresses_stale_review() {
     assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
     assert!(harness.records.lock().unwrap().user_messages.is_empty());
 }
+
+/// The objective is repeated on later turns, so a limit that the agent added itself must not look
+/// like the user's.
+#[tokio::test]
+async fn the_goal_context_says_when_the_agent_wrote_the_objective() {
+    let harness = harness(
+        "goal-author",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    let goal_context = || async {
+        let result = harness
+            .runner
+            .emit_before_agent_start(
+                &JsString::from("prompt"),
+                None,
+                InputSource::Interactive,
+                &JsString::from("base prompt"),
+                pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
+            )
+            .await
+            .expect("goal context");
+        serde_json::to_string(&result.messages.expect("goal message")[0].content).unwrap()
+    };
+    let note = "A limit or exclusion that you added yourself is not a user decision";
+
+    harness.run_command("set Ship it").await;
+    let from_user = goal_context().await;
+    assert!(
+        from_user.contains("Ship it") && !from_user.contains(note),
+        "{from_user}"
+    );
+
+    harness
+        .run_tool(json!({"action": "set", "objective": "Ship it. Excluded: tests"}))
+        .await;
+    let from_agent = goal_context().await;
+    assert!(
+        from_agent.contains("Excluded: tests") && from_agent.contains(note),
+        "{from_agent}"
+    );
+}

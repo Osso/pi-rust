@@ -107,6 +107,7 @@ fn set_goal_from_command(
 ) -> Result<(), HandlerError> {
     let result = set_goal(SetGoalParams {
         objective,
+        written_by_agent: false,
         ctx,
         goal_work,
         mission,
