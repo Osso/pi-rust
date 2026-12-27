@@ -11,6 +11,7 @@ removed when the test exits 0 and kept for inspection when it fails.
 
 import json
 import os
+import resource
 from pathlib import Path
 import select
 import shutil
@@ -21,6 +22,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
+MAX_FILE_BYTES = 1024**3
 GOLDEN_BLESS_ENV = "PI_BLESS_MODE_GOLDENS"
 GOLDEN_DIRECTORY = ROOT / "crates/pi-coding-agent/tests/fixtures/modes"
 # Set for every guarded process. A guard that sees it is nested and shares its
@@ -144,6 +146,9 @@ def enter(command):
     # /tmp is already the outer guard's private tmpfs. Keep it writable for
     # env-cleared probe children that use the platform temp directory directly.
     bind(devices, "/tmp", writable=True)
+    # A test that writes a file without end must fail itself, not fill the session's memory:
+    # the state directory is usually on a tmpfs.
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
     state = Path(os.environ["PI_CODING_AGENT_DIR"]).parent
     for writable in dict.fromkeys([state, Path(os.environ["TMPDIR"])]):
         bind(devices, writable, writable=True)
