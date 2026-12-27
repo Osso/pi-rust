@@ -53,6 +53,8 @@ mod project_models;
 mod questions;
 #[path = "server_daemon/queued_question_restart.rs"]
 mod queued_question_restart;
+#[path = "server_daemon/read_session_file.rs"]
+mod read_session_file;
 #[path = "server_daemon/restore_attach.rs"]
 mod restore_attach;
 #[path = "server_daemon/rpc_control.rs"]

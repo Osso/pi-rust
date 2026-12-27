@@ -559,6 +559,7 @@ async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     let hub = RelayServerFixture::new();
     let spoke = RealDaemonFixture::new();
     spoke.seed_ended_session(session_id);
+    std::fs::write(spoke.path("work/shot.png"), read_session_file::PNG).unwrap();
     let runtime = format!("XDG_RUNTIME_DIR={}", hub.path("runtime").display());
     let link = ["env", &runtime, env!("CARGO_BIN_EXE_pi"), "server", "--link"];
     spoke.set_server_settings(json!({"hub":hub_host,"hubCommand":link}));
@@ -592,6 +593,12 @@ async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     assert_eq!(session["sessionId"], session_id, "{before}");
     assert_eq!(session["unloaded"], true, "{session}");
     assert!(session["name"].is_null(), "{session}");
+
+    let mut read = read_session_file::read_request(session_id, "shot.png");
+    read["hostId"] = json!(spoke_host);
+    let reply = daemon_request(&mut dashboard, read).await;
+    assert_eq!(reply["hostId"], spoke_host, "{reply}");
+    assert_eq!(daemon_data(reply)["data"], read_session_file::PNG_BASE64);
 
     let rename =
         |id: &str, name| json!({"id":"rename","type":"rename_session","hostId":spoke_host,"sessionId":id,"name":name});

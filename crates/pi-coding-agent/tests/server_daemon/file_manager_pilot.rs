@@ -54,6 +54,12 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
         memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))],
         'accountQuotas':[dict(user='allison',uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
     sys.exit(0)
+if '--project-read-file' in sys.argv:
+    # The sandbox shows the project directory at /home/osso/file-manager and runs the installed pi.
+    view = str(root / 'srv/file-manager')
+    args = [arg.replace('/home/osso/file-manager', view) for arg in sys.argv[6:]]
+    os.environ['HOME'] = view
+    os.execv((root / 'installed-pi').read_text(), ['pi', *args])
 if '--project-archive' in sys.argv:
     operation = sys.argv[sys.argv.index('--project-archive') + 1]
     if operation == 'rename' and not (root / 'fail-launch').exists():
@@ -2115,6 +2121,56 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     })
     .await
     .expect("woken project session running");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn unloaded_project_session_file_is_read_in_the_project_sandbox() {
+    use read_session_file::{PNG, PNG_BASE64, read_request};
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    std::fs::write(fixture.path("installed-pi"), env!("CARGO_BIN_EXE_pi")).unwrap();
+    let view = fixture.path("srv/file-manager");
+    std::fs::create_dir_all(view.join("busy-restore")).unwrap();
+    std::fs::write(view.join("busy-restore/shot.png"), PNG).unwrap();
+    std::fs::write(view.join("home.png"), PNG).unwrap();
+
+    for path in [
+        "shot.png",
+        "~/home.png",
+        "/home/osso/file-manager/busy-restore/shot.png",
+    ] {
+        let reply = daemon_request(&mut client, read_request("pilot", path)).await;
+        assert_eq!(
+            daemon_data(reply),
+            json!({"mimeType":"image/png","data":PNG_BASE64}),
+            "{path}"
+        );
+    }
+    let missing = daemon_request(&mut client, read_request("pilot", "missing.png")).await;
+    let expected = format!(
+        "Could not read {}: No such file or directory (os error 2)",
+        view.join("busy-restore/missing.png").display()
+    );
+    assert_eq!(missing["error"], json!({"code":"read_failed","message":expected}));
+    let launch = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let launch: Value = serde_json::from_str(launch.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        launch,
+        json!([
+            "-n",
+            LAUNCHER,
+            "file-manager",
+            ".",
+            "--",
+            "--project-read-file",
+            "/home/osso/file-manager/busy-restore",
+            "missing.png"
+        ])
+    );
+    let rows = listed(&mut client).await;
+    assert_eq!(rows[0]["unloaded"], true, "{rows:?}");
     drop(client);
     fixture.stop(&mut server).await;
 }

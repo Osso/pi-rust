@@ -230,25 +230,25 @@ async fn rename_managed(target: &ManagedSessionTarget, name: Option<&JsString>) 
         .map_err(|error| js_format!("Private name saved, but updating the server listing failed: {}", error))
 }
 
+/// A private `pi` command that runs in the project's sandbox as the project's user.
+pub(super) fn project_helper_command(project: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("sudo");
+    command
+        .args(["-n", "/usr/local/libexec/pi-project-launch", project, ".", "--"])
+        .stdin(std::process::Stdio::null());
+    command
+}
+
 async fn run_managed_helper(
     target: &ManagedSessionTarget,
     operation: &str,
     label: Option<String>,
 ) -> Result<(), JsString> {
-    let output = tokio::process::Command::new("sudo")
-        .args([
-            "-n",
-            "/usr/local/libexec/pi-project-launch",
-            &target.project,
-            ".",
-            "--",
-            "--project-archive",
-            operation,
-        ])
+    let output = project_helper_command(&target.project)
+        .args(["--project-archive", operation])
         .arg(encode_node_utf8(&target.id))
         .arg(encode_node_utf8(&target.path))
         .args(label)
-        .stdin(std::process::Stdio::null())
         .output()
         .await
         .map_err(|error| {

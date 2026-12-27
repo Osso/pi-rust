@@ -59,6 +59,7 @@ pub mod server_move_tail;
 pub mod server_move_target;
 pub mod server_question_handlers;
 pub mod server_question_utils;
+mod server_read_session_file;
 pub mod server_relay;
 mod server_remote_grant_commands;
 pub mod server_remote_grants;
@@ -91,6 +92,7 @@ pub use project_trust::{CreateProjectTrustContextOptions, ProjectTrustStartupUi,
 pub use questions_control::handle_questions_control;
 pub use questions_tui::handle_questions_command;
 pub use server_daemon::handle_server_command;
+pub use server_read_session_file::run_project_read_file_command;
 pub use sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome, handle_sessions_command};
 
 /// `--help` or `-h`, as accepted after a CLI command or subcommand name.
