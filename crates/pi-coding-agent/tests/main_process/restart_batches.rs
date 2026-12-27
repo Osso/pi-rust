@@ -406,7 +406,10 @@ fn sigterm_during_bash_call(fixture: &Fixture, started: &Path, finished_calls: &
     wait_for_path(started);
     let pid = rustix::process::Pid::from_raw(owner.child.id() as i32).expect("owner pid");
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM the owner");
+    // `Child::wait` closes stdin, and Pi ends with 0 when that end of input overtakes the signal.
+    let stdin = owner.child.stdin.take();
     let status = owner.child.wait().expect("owner exit");
+    drop(stdin);
     assert_eq!(status.code(), Some(143));
     state
 }
