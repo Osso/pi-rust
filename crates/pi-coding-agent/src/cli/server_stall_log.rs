@@ -33,10 +33,13 @@ fn report_stall(work: impl Display, held: Duration, before: Option<ThreadUsage>)
 }
 
 /// CPU time tells computation from waiting. The other values tell what the thread waited for:
-/// a free CPU, swap (major page faults) or disk. A wait that none of them explains points to a lock.
+/// a free CPU, swap (major page faults) or disk. For any other wait, the number of sleeps tells more:
+/// SQLite sleeps again and again (about 37 times in 2.7 s) while another connection holds the write
+/// lock; a mutex or a disk flush of data that another thread wrote takes only a few sleeps.
 struct ThreadUsage {
     cpu: Duration,
     cpu_wait: Option<Duration>,
+    sleeps: i64,
     blocks_read: i64,
     blocks_written: i64,
     major_faults: i64,
@@ -52,6 +55,7 @@ impl ThreadUsage {
         Some(Self {
             cpu: Duration::from_micros(cpu.num_microseconds().unsigned_abs()),
             cpu_wait: read_cpu_wait(),
+            sleeps: usage.voluntary_context_switches(),
             blocks_read: usage.block_reads(),
             blocks_written: usage.block_writes(),
             major_faults: usage.major_page_faults(),
@@ -81,8 +85,9 @@ fn describe_usage(before: Option<ThreadUsage>, after: Option<ThreadUsage>) -> St
         _ => "unknown".to_owned(),
     };
     format!(
-        " (CPU {} ms, waited for a free CPU {cpu_wait}, {} major page faults, {} disk blocks read, {} written)",
+        " (CPU {} ms, waited for a free CPU {cpu_wait}, {} sleeps, {} major page faults, {} disk blocks read, {} written)",
         after.cpu.saturating_sub(before.cpu).as_millis(),
+        after.sleeps - before.sleeps,
         after.major_faults - before.major_faults,
         after.blocks_read - before.blocks_read,
         after.blocks_written - before.blocks_written
@@ -112,6 +117,7 @@ mod tests {
         let before = ThreadUsage {
             cpu: Duration::from_millis(10),
             cpu_wait: Some(Duration::from_millis(100)),
+            sleeps: 3,
             blocks_read: 8,
             blocks_written: 100,
             major_faults: 1,
@@ -119,13 +125,14 @@ mod tests {
         let after = ThreadUsage {
             cpu: Duration::from_millis(15),
             cpu_wait: Some(Duration::from_millis(350)),
+            sleeps: 40,
             blocks_read: 24,
             blocks_written: 148,
             major_faults: 1,
         };
         assert_eq!(
             describe_usage(Some(before), Some(after)),
-            " (CPU 5 ms, waited for a free CPU 250 ms, 0 major page faults, 16 disk blocks read, 48 written)"
+            " (CPU 5 ms, waited for a free CPU 250 ms, 37 sleeps, 0 major page faults, 16 disk blocks read, 48 written)"
         );
     }
 
