@@ -62,6 +62,7 @@ struct Scenario {
     opt_in: Option<bool>,
     held: bool,
     fail_at: Option<&'static str>,
+    fail_code: &'static str,
     reattach: bool,
 }
 
@@ -143,7 +144,7 @@ fn reply_to_frame(frame: &Scalar, case: Scenario) -> (Scalar, bool) {
     if case.fail_at == Some(kind) {
         return (
             scalar!({"type":"response", "id":frame["id"], "command":kind, "success":false,
-            "error":{"code":"inert_failure", "message":"Fixture refused the request"}}),
+            "error":{"code":case.fail_code, "message":"Fixture refused the request"}}),
             false,
         );
     }
@@ -357,6 +358,27 @@ async fn exercise_lifecycle_case(listener: &UnixListener, case: Scenario, agent_
     }
 }
 
+/// A restarted parent asks for its child while the child's host is still offline.
+async fn exercise_reattach_to_a_returning_host(listener: &UnixListener, agent_dir: &Path, back: Scenario) {
+    let test = test_dir();
+    let manager = SessionManager::in_memory(Some(&test.cwd.as_str().into()), None).unwrap();
+    let parent = manager.get_session_id().to_utf8().unwrap();
+    let (_runner, ctx) = fixture_context(&test, manager);
+    back.seed(agent_dir, &parent);
+    let away = Scenario {
+        fail_at: Some("attach_session"),
+        fail_code: "machine_offline",
+        ..back
+    };
+    let wire = async {
+        inert_wire(listener, away, agent_dir).await;
+        inert_wire(listener, back, agent_dir).await
+    };
+    let (result, frames) = tokio::join!(native_reattach(ctx, back), wire);
+    assert_eq!(result["error"], Scalar::Null);
+    assert_grant_lifetime(back, &frames, &back.metadata(agent_dir), &parent, &test.cwd);
+}
+
 async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
     use pi_coding_agent::core::session_control_db::register_server_session;
     let test = test_dir();
@@ -381,6 +403,7 @@ async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
         opt_in: None,
         held: false,
         fail_at: Some("start_session"),
+        fail_code: "inert_failure",
         reattach: false,
     };
     let (_, frames) = tokio::join!(native_spawn(&test, ctx, case), inert_wire(listener, case, agent_dir));
@@ -401,6 +424,7 @@ async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
         opt_in: None,
         held: false,
         fail_at: None,
+        fail_code: "inert_failure",
         reattach: false,
     };
     let opted = Scenario {
@@ -415,6 +439,16 @@ async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
         ..default
     };
     exercise_root_dispatch(&listener, &agent_dir).await;
+    let returning = Scenario {
+        name: "reattach-host-returns",
+        ..attached
+    };
+    tokio::time::timeout(
+        TIMEOUT,
+        exercise_reattach_to_a_returning_host(&listener, &agent_dir, returning),
+    )
+    .await
+    .expect("the parent did not try again");
     for case in [
         opted,
         default,

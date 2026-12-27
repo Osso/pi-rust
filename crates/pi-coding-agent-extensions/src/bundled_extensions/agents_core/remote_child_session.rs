@@ -108,17 +108,7 @@ impl RemoteChildSession {
         if self.disposed.load(Ordering::SeqCst) {
             return Err("Connection to pi server hub closed".into());
         }
-        let deadline = Instant::now() + HUB_RETURN_WINDOW;
-        let mut attempt = 0.0;
-        loop {
-            match self.reconnect_hub_once().await {
-                Err(error) if is_hub_unavailable(&error) && Instant::now() < deadline => {
-                    attempt += 1.0;
-                    tokio::time::sleep(hub_retry_delay(attempt)?).await;
-                }
-                result => return result,
-            }
-        }
+        retry_until_hub_returns(|| self.reconnect_hub_once()).await
     }
 
     async fn reconnect_hub_once(&self) -> Result<(), JsString> {
@@ -317,6 +307,24 @@ fn listen_for_child_events(
             }
         }
     }));
+}
+
+/// Repeats `connect` while the hub or the child's host is away, for at most `HUB_RETURN_WINDOW`.
+async fn retry_until_hub_returns<T, F>(connect: impl Fn() -> F) -> Result<T, JsString>
+where
+    F: Future<Output = Result<T, JsString>>,
+{
+    let deadline = Instant::now() + HUB_RETURN_WINDOW;
+    let mut attempt = 0.0;
+    loop {
+        match connect().await {
+            Err(error) if is_hub_unavailable(&error) && Instant::now() < deadline => {
+                attempt += 1.0;
+                tokio::time::sleep(hub_retry_delay(attempt)?).await;
+            }
+            result => return result,
+        }
+    }
 }
 
 /// Capped exponential backoff with jitter between hub reconnect attempts.
@@ -584,7 +592,8 @@ pub fn create_remote_child_session_factory(
     })
 }
 
-/// Reattach a worker without replaying its original prompt.
+/// Reattach a worker without replaying its original prompt. After a restart of a server, this
+/// worker can ask before its daemon has registered it, or while the child's host is still offline.
 pub fn create_remote_attached_session_factory(store: Arc<MultiAgentStore>) -> AttachedSessionFactory {
     AttachedSessionFactory::new(move |input| {
         let store = Arc::clone(&store);
@@ -596,20 +605,25 @@ pub fn create_remote_attached_session_factory(store: Arc<MultiAgentStore>) -> At
             let (Some(transcript), Some(host)) = (transcript, host) else {
                 return Err(js_format!("Agent {} is not a remote child", input.agent.id));
             };
-            let hub = HubConnection::open(&input.ctx).await?;
-            let result = attach_remote_child(RemoteChildAttachment {
-                store,
-                agent_id: input.agent.id,
-                host: host.clone(),
-                hub: hub.clone(),
-                session_id: transcript.session_id.clone(),
-                parent_address: None,
+            retry_until_hub_returns(|| async {
+                let hub = HubConnection::open(&input.ctx).await?;
+                let result = attach_remote_child(RemoteChildAttachment {
+                    store: Arc::clone(&store),
+                    agent_id: input.agent.id.clone(),
+                    host: host.clone(),
+                    hub: hub.clone(),
+                    session_id: transcript.session_id.clone(),
+                    parent_address: None,
+                })
+                .await;
+                if let Err(error) = &result {
+                    // The child keeps its grants while a later attempt can still reach it.
+                    let lost_session = (!is_hub_unavailable(error)).then_some(&transcript.session_id);
+                    close_failed_child_setup(&hub, host, lost_session)?;
+                }
+                result
             })
-            .await;
-            if result.is_err() {
-                close_failed_child_setup(&hub, host, Some(&transcript.session_id))?;
-            }
-            result
+            .await
         })
     })
 }
