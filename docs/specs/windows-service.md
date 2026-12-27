@@ -65,7 +65,41 @@ icacls "$root\link\server.log" /grant "NT AUTHORITY\SYSTEM:(M)"   # link\ is pri
 Start-Service PiServer
 ```
 
-Replacing `pi.exe` requires `Stop-Service PiServer` first.
+## Update (alessio-desktop)
+
+`deploy.sh --broker` and `--broker-aso` do not reach this machine. Update it after a deploy that
+changes the server protocol or the tools, or when a client needs a new `hello` feature. Allison's
+pi server on agent-server is also outside those deploys: tell Maintenance when it needs the build.
+
+1. Do not build or restart the service while `Wow.exe` runs.
+2. Build the pushed master as the user, in Git Bash (`bash` tool with `host: alessio-desktop`):
+
+   ```sh
+   cd /c/Users/adeia/Projects/pi-native-worker/src
+   git fetch origin master && git checkout -B master origin/master
+   export CARGO_HOME=C:/Users/adeia/Projects/pi-native-worker/cargo CARGO_NET_GIT_FETCH_WITH_CLI=true
+   nice -n 19 cargo build --locked --release --target-dir ../target -p pi-coding-agent --bin pi
+   cp ../target/release/pi.exe ../install/bin/pi.exe.new
+   ```
+
+3. Replace the file in an elevated PowerShell. Tools cannot do this step while the user is logged
+   on: `Stop-Service` fails with `Cannot open PiServer service on computer '.'` (access denied).
+
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   $bin = 'C:\Users\adeia\Projects\pi-native-worker\install\bin'
+   Stop-Service PiServer
+   Move-Item -Force "$bin\pi.exe" "$bin\pi.exe.rollback"
+   Move-Item "$bin\pi.exe.new" "$bin\pi.exe"
+   Start-Service PiServer
+   Get-FileHash "$bin\pi.exe"
+   ```
+
+4. Compare the hash with the build, then run `pi.exe server health` and check the `hello` features.
+   To roll back, stop the service, move `pi.exe.rollback` back to `pi.exe` and start the service.
+
+A second server for a test needs its own `LOCALAPPDATA`: the pipe name comes from it. With only
+`PI_CODING_AGENT_DIR` changed, clients reach the installed server.
 
 ## How it works
 
