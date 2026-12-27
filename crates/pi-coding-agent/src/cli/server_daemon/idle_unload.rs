@@ -295,13 +295,16 @@ async fn unload_worker(
     (id, result)
 }
 
-/// `scheduled` is absent without a pending schedule; it is `false` when a client opened the waiting
+/// Keep open also holds a session that waits for its schedule. `scheduled` is absent without a pending schedule; it is `false` when a client opened the waiting
 /// session again, which must not end below that client.
 fn unload_policy(scheduled: Option<bool>, keep_open: bool, timeout: Duration) -> (Unload, Duration) {
+    if keep_open {
+        return (Unload::Automatic { keep_open }, timeout);
+    }
     match scheduled {
         Some(true) => (Unload::Scheduled { opened: false }, Duration::ZERO),
         Some(false) => (Unload::Scheduled { opened: true }, timeout),
-        None => (Unload::Automatic { keep_open }, timeout),
+        None => (Unload::Automatic { keep_open: false }, timeout),
     }
 }
 
@@ -505,18 +508,19 @@ fn still_idle(
     mode: Unload,
 ) -> Result<(), String> {
     let mode = match mode {
-        Unload::Automatic { .. } => {
-            let keep_open = read_session_capability(db, SessionCapability::KeepOpen, path)
-                .map_err(|error| format!("keep-open lookup: {error}"))?;
-            Unload::Automatic { keep_open }
+        Unload::Manual => mode,
+        _ if read_session_capability(db, SessionCapability::KeepOpen, path)
+            .map_err(|error| format!("keep-open lookup: {error}"))? =>
+        {
+            Unload::Automatic { keep_open: true }
         }
+        Unload::Automatic { .. } => Unload::Automatic { keep_open: false },
         Unload::Scheduled { .. } => {
             if scheduled_wake(db, id, path)?.is_none() {
                 return Err("schedule cancelled".into());
             }
             mode
         }
-        Unload::Manual => mode,
     };
     let agents =
         read_active_session_agents(db, std::slice::from_ref(path)).map_err(|error| format!("agent lookup: {error}"))?;

@@ -287,6 +287,52 @@ async fn opening_a_waiting_session_keeps_its_schedule_goal_pause_and_worker() {
     fixture.stop(&mut server).await;
 }
 
+/// User report 2026-12-27: a session with Keep open on was unloaded while its schedule waited.
+#[tokio::test]
+async fn keep_open_holds_a_waiting_session_until_its_follow_up() {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 500).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    let keep = json!({"id":"keep","type":"set_keep_open","sessionId":id,"enabled":true});
+    daemon_data(daemon_request(&mut client, keep).await);
+    let at = jiff::Timestamp::now() + Duration::from_secs(6);
+    let stream = request_schedule(&mut client, &session, &provider, at, Some("Verify the transfer")).await;
+    reply_with_tool(
+        stream,
+        "end-schedule",
+        "end_turn",
+        json!({"reason":"scheduled"}),
+        Some("Check scheduled."),
+    )
+    .await;
+    // An attached client also prevents an ordinary unload; only Keep open may hold the session here.
+    let detach =
+        json!({"id":"detach","type":"detach_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, detach).await);
+
+    // Longer than the idle timeout: no unload and no goal continuation.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), provider.request())
+            .await
+            .is_err()
+    );
+    let summary = session_summary(&mut client, &id).await.unwrap();
+    assert_ne!(summary["status"], "ended", "{summary}");
+    assert_eq!(summary["runtimeInstanceId"], session["runtimeInstanceId"]);
+    assert!(summary["scheduledResumeAt"].is_string(), "{summary}");
+
+    let (stream, context) = provider.request().await;
+    assert!(jiff::Timestamp::now() >= at);
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    drop(stream);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn a_prompt_in_an_opened_waiting_session_keeps_its_schedule_until_the_model_cancels() {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
