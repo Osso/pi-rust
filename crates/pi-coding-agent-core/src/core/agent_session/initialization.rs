@@ -296,7 +296,8 @@ impl Inner {
     }
 
     /// Whether the last message is a complete reply after which no further model request is needed.
-    /// With a running goal a plain reply is often a progress report, so the loop asks once more.
+    /// With a running goal, and in a foreman, a plain reply is often a progress report, so the loop
+    /// asks once more. For another child agent the reply is its report.
     fn reply_ends_turn(&self, messages: &[AgentMessage]) -> Result<bool, AgentError> {
         if !is_plain_reply(messages) || self.agent.has_queued_messages() {
             return Ok(false);
@@ -304,10 +305,20 @@ impl Inner {
         if completes_narrated_reply(messages) {
             return Ok(true);
         }
+        if !self.is_main_session() {
+            return Ok(!self.is_foreman());
+        }
         let has_running_goal = lock(&self.session_manager)
             .has_running_goal()
             .map_err(|error| AgentError::new(error.message().clone()))?;
-        Ok(self.is_main_session() && !has_running_goal)
+        Ok(!has_running_goal)
+    }
+
+    fn is_foreman(&self) -> bool {
+        let (Some(store), Some(id)) = (&self.multi_agent_store, &self.multi_agent_agent_id) else {
+            return false;
+        };
+        store.get_agent(id).is_some_and(|agent| agent.agent_type == "foreman")
     }
 }
 

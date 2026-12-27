@@ -708,6 +708,10 @@ async fn unused_responses_after_plain_reply(goal: Option<&str>) -> usize {
     if let Some(goal) = goal {
         store_goal(&fixture, goal);
     }
+    unused_responses(fixture).await
+}
+
+async fn unused_responses(fixture: Fixture) -> usize {
     fixture.faux.set_responses(vec![
         faux_assistant_message("The small board is cheaper.", Default::default()).into(),
         faux_assistant_message(vec![end_turn_tool_call("end")], Default::default()).into(),
@@ -720,6 +724,29 @@ async fn unused_responses_after_plain_reply(goal: Option<&str>) -> usize {
     let unused = fixture.faux.get_pending_response_count();
     fixture.session.dispose();
     unused
+}
+
+#[tokio::test]
+async fn plain_reply_ends_a_child_turn_except_in_a_foreman() {
+    use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+    for (agent_type, unused) in [("implement", 1), ("foreman", 0)] {
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        let mut agent = running_agent("child-agent");
+        agent.agent_type = agent_type.into();
+        store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+        let fixture = fixture_with_multi_agent(
+            Default::default(),
+            Vec::new(),
+            None,
+            None,
+            FixtureOverrides {
+                multi_agent: Some((store, "child-agent".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(unused_responses(fixture).await, unused, "{agent_type}");
+    }
 }
 
 #[tokio::test]

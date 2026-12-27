@@ -10,7 +10,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 use crate::core::end_turn_public_text::{find_messages_after_latest_user_prompt, has_public_assistant_text};
 use crate::core::extensions::types::{ExtensionContext, HandlerError, ToolDefinition};
 
-pub const CHILD_REPORT_GUIDELINE: &str = "Before end_turn, provide a nonblank public assistant report for the current task or successfully send it with contact_parent. Private thinking and the end_turn reason are not reports.";
+pub const CHILD_REPORT_GUIDELINE: &str = "Write your report for the current task as a message without a tool call; that message ends the turn, without end_turn. While work remains, put any progress note in the same message as the next tool call. Call end_turn only after a public report or a successful contact_parent. Private thinking and the end_turn reason are not reports.";
 pub const MISSING_CHILD_REPORT_ERROR: &str = "Cannot end child turn without a current-task report. Write the report as public assistant text or successfully send a nonblank body with contact_parent, then call end_turn again.";
 pub const MISSING_CHILD_RESPONSE_ERROR: &str = "Cannot complete child task without a current-task report. Write the report as public assistant text or successfully send a nonblank body with contact_parent before completing.";
 
