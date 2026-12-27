@@ -26,6 +26,7 @@ pub(super) fn build_params(
         cache_control.as_ref(),
         compat.allow_empty_signature,
         adaptive_effort.filter(|_| compat.supports_per_message_effort),
+        compat.moves_system_prompt_after_first_user,
     );
     let top_level_effort = converted.top_level_effort.as_ref().or(adaptive_effort);
 

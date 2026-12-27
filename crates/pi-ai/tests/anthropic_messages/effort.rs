@@ -143,3 +143,41 @@ async fn disabled_thinking_sends_no_effort_message() {
     let body = requests[0]["body"].as_str().unwrap();
     assert!(!body.contains("output_config"), "{body}");
 }
+
+#[tokio::test]
+async fn a_changed_first_message_keeps_a_constant_opening_when_the_proxy_moves_the_system_prompt() {
+    let messages_for = async |moves: bool, first: &str| {
+        let compat = json!({
+            "forceAdaptiveThinking": true, "supportsPerMessageEffort": true,
+            "movesSystemPromptAfterFirstUser": moves
+        });
+        let options = json!({"apiKey": "test-key", "thinkingEnabled": true, "effort": "high"});
+        let script = vec![sse_response(sse(&minimal_events(None)))];
+        let history = json!([user(json!(first))]);
+        let (_, reply, requests) = run_stream(
+            model("vendor", "opus", Some(compat)),
+            context(history, None, None),
+            options,
+            script,
+            None,
+        )
+        .await;
+        let exchange = Exchange {
+            body: serde_json::from_str(requests[0]["body"].as_str().unwrap()).unwrap(),
+            headers: requests[0]["headers"].clone(),
+            reply,
+        };
+        exchange.messages()
+    };
+    let before = messages_for(true, "first request").await;
+    let after_compaction = messages_for(true, "summary").await;
+    assert_eq!(before.len(), 3);
+    assert_eq!(before[..2], after_compaction[..2]);
+    assert_eq!(before[0]["role"], "user");
+    assert_eq!(before[1]["role"], "assistant");
+    assert_eq!(after_compaction[2], json!({"role": "user", "content": "summary"}));
+    assert_eq!(
+        messages_for(false, "summary").await,
+        [json!({"role": "user", "content": "summary"})]
+    );
+}

@@ -88,6 +88,20 @@ pub(super) struct ConvertedMessages {
     pub(super) top_level_effort: Option<AnthropicEffort>,
 }
 
+/// Starts the messages with the same user and assistant message in every request. A proxy that moves
+/// the system prompt behind the first user message then keeps it in the cached prefix after a compaction.
+fn constant_opening() -> Vec<JsValue> {
+    [("user", "Pi session."), ("assistant", "Ready.")]
+        .into_iter()
+        .map(|(role, text)| {
+            let mut message = JsObject::new();
+            message.insert("role".into(), JsValue::String(role.into()));
+            message.insert("content".into(), JsValue::Array(vec![params::text_block(text, None)]));
+            JsValue::Object(message)
+        })
+        .collect()
+}
+
 /// `current_effort` is set when effort changes go into the messages.
 pub(super) fn convert_messages(
     messages: &[Message],
@@ -95,8 +109,13 @@ pub(super) fn convert_messages(
     cache_control: Option<&JsValue>,
     allow_empty_signature: bool,
     current_effort: Option<&AnthropicEffort>,
+    starts_with_constant_opening: bool,
 ) -> ConvertedMessages {
-    let mut params = Vec::new();
+    let mut params = if starts_with_constant_opening {
+        constant_opening()
+    } else {
+        Vec::new()
+    };
     let mut efforts = EffortHistory::default();
     for message in group_tool_results(messages) {
         match message {

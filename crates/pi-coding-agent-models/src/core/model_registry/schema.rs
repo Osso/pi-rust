@@ -189,7 +189,8 @@ fn anthropic_messages_compat_schema() -> Value {
             "sendSessionAffinityHeaders": {"type": "boolean"},
             "supportsCacheControlOnTools": {"type": "boolean"},
             "forceAdaptiveThinking": {"type": "boolean"},
-            "supportsPerMessageEffort": {"type": "boolean"}
+            "supportsPerMessageEffort": {"type": "boolean"},
+            "movesSystemPromptAfterFirstUser": {"type": "boolean"}
         }
     })
 }

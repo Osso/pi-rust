@@ -167,6 +167,7 @@ struct AnthropicCompat {
     supports_temperature: bool,
     allow_empty_signature: bool,
     supports_per_message_effort: bool,
+    moves_system_prompt_after_first_user: bool,
 }
 
 fn anthropic_compat(model: &Model) -> AnthropicCompat {
@@ -184,6 +185,7 @@ fn anthropic_compat(model: &Model) -> AnthropicCompat {
         supports_temperature: compat.truthy("supportsTemperature", true),                            // :944
         allow_empty_signature: compat.truthy("allowEmptySignature", false),                          // :1098
         supports_per_message_effort: compat.truthy("supportsPerMessageEffort", false),
+        moves_system_prompt_after_first_user: compat.truthy("movesSystemPromptAfterFirstUser", false),
     }
 }
 
