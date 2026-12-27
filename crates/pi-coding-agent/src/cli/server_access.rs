@@ -16,7 +16,6 @@ use crate::core::session_control_db::{
 use pi_coding_agent_base::server_wire::server_host_id;
 
 /// A classified socket peer plus the origin details recorded for refusal logs.
-#[cfg(target_os = "linux")]
 pub(in crate::cli) struct SocketPeer {
     pub peer: ClientPeer,
     pub details: PeerDetails,
@@ -495,6 +494,7 @@ fn start_session_is_own(frame: &JsObject, peer: &AgentPeer) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn peer_values_round_trip() {
