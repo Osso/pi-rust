@@ -52,7 +52,18 @@ on the user's desktop while the user is logged on (user decision 2026-12-15). So
   that token cannot start processes on the session 0 window station (`STATUS_DLL_INIT_FAILED`),
   so none is used.
 
+### Installed files
+- [ ] The service runs `C:\Program Files\PiServer\pi.exe`; `pi.exe.rollback` is beside it. Only
+  administrators and SYSTEM can write there: the service runs the file as LocalSystem, so an
+  account that can replace it can become SYSTEM (user decision 2026-12-27).
+- [ ] `C:\Program Files\PiServer\logs` holds `server.log` and `update.log`. The user can only read
+  them; other accounts have no access.
+- Limit: while nobody is logged on, tools run with the full rights of an administrator account
+  (see Privileges) and can change these files.
+
 ## Installation (alessio-desktop)
+
+The service was installed as below. The next update moves it to `C:\Program Files\PiServer`.
 
 ```powershell
 $root = 'C:\Users\adeia\Projects\pi-native-worker'
@@ -91,11 +102,14 @@ pi server on agent-server is also outside those deploys: tell Maintenance when i
    ```
 
    Stopping the service ends every process of the server, so the script starts a one-time SYSTEM
-   task that does the work and removes itself. The task refuses a wrong hash and a running
-   `Wow.exe` before it stops the service. It keeps the old file as `pi.exe.rollback`. When a step
-   fails or the new server does not stay running, it restores the old file and starts the service.
-4. Read the last line of `install\update.log` (`RESULT updated`), then run `pi.exe server health`
-   and check the `hello` features.
+   task that does the work and removes itself. The task copies the staged file into the protected
+   directory and checks the hash of the copy. It refuses a wrong hash and a running `Wow.exe`
+   before it stops the service. It keeps the old file as `pi.exe.rollback` and points the service
+   to the new file. When a step fails or the new server does not stay running, it restores the old
+   file and service path and starts the service. The first move leaves the old file in
+   `install\bin`; it is the rollback copy until the next update.
+4. Read the last line of `C:\Program Files\PiServer\logs\update.log` (`RESULT updated`), then run
+   `pi.exe server health` and check the `hello` features.
 
 A second server for a test needs its own `LOCALAPPDATA`: the pipe name comes from it. With only
 `PI_CODING_AGENT_DIR` changed, clients reach the installed server.
@@ -122,7 +136,8 @@ A second server for a test needs its own `LOCALAPPDATA`: the pipe name comes fro
   directory and appended log, whole-tree termination; ignored S4U test run from a SYSTEM
   scheduled task (`PI_S4U_TEST_USER=adeia`, `--include-ignored`).
 - `scripts/test-update-windows-service.ps1` — Windows, no elevation: the update task with a fake
-  service (success, wrong hash, running game, refused stop, refused start, crashing server).
+  service (success, wrong hash, running game, refused stop, refused start, refused path change,
+  crashing server, first move out of the user directory) and the access rights of the log directory.
 - Live proof on alessio-desktop (2026-12-15): console-session launch, GUI program in session 1,
   `Restart-Service`, restart after killing the server.
 

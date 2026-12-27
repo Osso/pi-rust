@@ -1,29 +1,38 @@
-# Replaces pi.exe of the PiServer Windows service with the staged pi.exe.new.
+# Installs a staged pi.exe for the PiServer Windows service in a directory that only administrators
+# and SYSTEM can write, and points the service to it.
 # See docs/specs/windows-service.md. Stopping the service ends every process of the server, so a
 # one-time SYSTEM task does the work; this script only registers and starts it.
 [CmdletBinding()]
 param(
     [string]$ExpectedSha256,
-    [string]$Install = 'C:\Users\adeia\Projects\pi-native-worker\install',
+    [string]$Staged = 'C:\Users\adeia\Projects\pi-native-worker\install\bin\pi.exe.new',
+    [string]$User = 'adeia',
     [switch]$Help
 )
 
 $TaskName = 'PiServerUpdate'
+$Target = "$env:ProgramFiles\PiServer"
 
 # Runs inside the task. It must not use anything from outside its own body.
 function Update-PiServer {
-    param([string]$Install, [string]$ExpectedSha256, [string]$TaskName, [int]$ObserveSeconds)
+    param([string]$Target, [string]$Staged, [string]$User, [string]$ExpectedSha256, [string]$TaskName, [int]$ObserveSeconds)
     $ErrorActionPreference = 'Stop'
-    $current = "$Install\bin\pi.exe"
-    $staged = "$Install\bin\pi.exe.new"
-    $rollback = "$Install\bin\pi.exe.rollback"
-    $log = "$Install\update.log"
+    $current = "$Target\pi.exe"
+    $new = "$Target\pi.exe.new"
+    $rollback = "$Target\pi.exe.rollback"
+    $log = "$Target\logs\update.log"
     function Write-Log([string]$Text) {
         Add-Content -LiteralPath $log -Encoding ASCII -Value "$((Get-Date).ToUniversalTime().ToString('o')) $Text"
     }
     function Assert-Sha256([string]$Path) {
         $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
         if ($actual -ne $ExpectedSha256) { throw "$Path has SHA-256 $actual, expected $ExpectedSha256" }
+    }
+    function Get-ServicePath { (Get-CimInstance Win32_Service -Filter "Name='PiServer'").PathName }
+    function Set-ServicePath([string]$CommandLine) {
+        $service = Get-CimInstance Win32_Service -Filter "Name='PiServer'"
+        $code = (Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{ PathName = $CommandLine }).ReturnValue
+        if ($code -ne 0) { throw "changing the service path failed with code $code" }
     }
     function Get-ServerPid {
         $service = Get-CimInstance Win32_Service -Filter "Name='PiServer'"
@@ -40,30 +49,36 @@ function Update-PiServer {
 
     $stopped = $false
     $saved = $false
+    $installed = $false
     try {
         Write-Log 'update started'
-        Assert-Sha256 $staged
+        $oldPath = Get-ServicePath
+        # Check the copy: the user can change the staged file at any time.
+        Copy-Item -Force -LiteralPath $Staged -Destination $new
+        Assert-Sha256 $new
         if (Get-Process -Name Wow -ErrorAction SilentlyContinue) { throw 'Wow.exe runs' }
         $stopped = $true
         Stop-Service PiServer
-        Move-Item -Force -LiteralPath $current -Destination $rollback
-        $saved = $true
-        Move-Item -LiteralPath $staged -Destination $current
-        Assert-Sha256 $current
+        if (Test-Path -LiteralPath $current) {
+            Move-Item -Force -LiteralPath $current -Destination $rollback
+            $saved = $true
+        }
+        Move-Item -LiteralPath $new -Destination $current
+        $installed = $true
+        Set-ServicePath "`"$current`" server --windows-service $User `"$Target\logs\server.log`""
         Start-Service PiServer
         Assert-ServerStays
         Write-Log 'RESULT updated'
     } catch {
         Write-Log "failed: $_"
         try {
-            if ($saved) {
+            if ($installed) {
                 Stop-Service PiServer
-                if (Test-Path -LiteralPath $current) {
-                    Move-Item -Force -LiteralPath $current -Destination "$Install\bin\pi.exe.failed"
-                }
-                Move-Item -LiteralPath $rollback -Destination $current
-                Write-Log 'old pi.exe restored'
+                Move-Item -Force -LiteralPath $current -Destination "$Target\pi.exe.failed"
+                Set-ServicePath $oldPath
             }
+            if ($saved) { Move-Item -LiteralPath $rollback -Destination $current }
+            Write-Log 'old pi.exe in place'
         } catch { Write-Log "restore failed: $_" }
         try {
             if ($stopped) { Start-Service PiServer }
@@ -86,17 +101,24 @@ function Start-UpdateTask([string]$Code, $Principal) {
     Start-ScheduledTask -TaskName $TaskName -ErrorAction Stop
 }
 
-function Get-UpdateCode([string]$Install, [string]$ExpectedSha256, [int]$ObserveSeconds) {
+# SYSTEM writes the logs; the user can only read them, other accounts cannot.
+function New-LogDirectory([string]$Path, [string]$User) {
+    New-Item -ItemType Directory -Force $Path | Out-Null
+    icacls $Path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "${User}:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls failed for $Path" }
+}
+
+function Get-UpdateCode([string]$Target, [string]$Staged, [string]$User, [string]$ExpectedSha256, [int]$ObserveSeconds) {
     "function Update-PiServer {$(${function:Update-PiServer})}`n" +
-        "Update-PiServer -Install '$Install' -ExpectedSha256 '$ExpectedSha256' -TaskName '$TaskName' -ObserveSeconds $ObserveSeconds"
+        "Update-PiServer -Target '$Target' -Staged '$Staged' -User '$User' -ExpectedSha256 '$ExpectedSha256' -TaskName '$TaskName' -ObserveSeconds $ObserveSeconds"
 }
 
 # The test loads the functions with `. script`.
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 if ($Help) {
-    'Usage: update-windows-service.ps1 -ExpectedSha256 <hash of bin\pi.exe.new> [-Install <directory>]'
-    'Run elevated. Result: the last line of <directory>\update.log.'
+    'Usage: update-windows-service.ps1 -ExpectedSha256 <hash of the staged file> [-Staged <file>] [-User <account>]'
+    "Run elevated. Result: the last line of $Target\logs\update.log."
     exit 0
 }
 if ($ExpectedSha256 -notmatch '^[0-9A-Fa-f]{64}$') { throw 'Pass -ExpectedSha256 with 64 hex digits; see -Help' }
@@ -105,5 +127,6 @@ if (-not $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrat
     throw 'Run this script in an elevated PowerShell'
 }
 $system = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-Start-UpdateTask (Get-UpdateCode $Install $ExpectedSha256 5) $system
-"Started task $TaskName. Result: last line of $Install\update.log"
+New-LogDirectory "$Target\logs" $User
+Start-UpdateTask (Get-UpdateCode $Target $Staged $User $ExpectedSha256 5) $system
+"Started task $TaskName. Result: last line of $Target\logs\update.log"
