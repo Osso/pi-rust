@@ -309,6 +309,7 @@ pub struct BeforeAgentStartEvent {
     pub prompt: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<ImageContent>>,
+    pub source: InputSource,
     pub system_prompt: JsString,
     pub system_prompt_options: BuildSystemPromptOptions,
 }

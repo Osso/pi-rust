@@ -502,6 +502,7 @@ async fn sends_the_running_objective_as_a_context_message_once() {
             .emit_before_agent_start(
                 &JsString::from("prompt"),
                 None,
+                InputSource::Interactive,
                 &JsString::from("base prompt"),
                 pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
             )

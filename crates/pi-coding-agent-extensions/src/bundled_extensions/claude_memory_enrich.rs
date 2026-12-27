@@ -14,7 +14,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, CustomMessageContent, CustomMessagePayload,
-    ExtensionApi, ExtensionContext, HandlerError,
+    ExtensionApi, ExtensionContext, HandlerError, InputSource,
 };
 use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::secret_filter::SecretFilter;
@@ -63,7 +63,8 @@ async fn enrich_before_agent_start(
     ctx: ExtensionContext,
 ) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
     let prompt = event.prompt.trim().to_owned();
-    if prompt.is_empty() {
+    // Messages from other agents and goal continuations: old excerpts were almost never used there.
+    if prompt.is_empty() || event.source == InputSource::Extension {
         return Ok(None);
     }
 

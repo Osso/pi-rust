@@ -3,7 +3,13 @@ use super::*;
 async fn name_reminder_count(harness: &Harness, prompt: &JsString) -> usize {
     let event = harness
         .runner
-        .emit_before_agent_start(prompt, None, &"system".into(), Default::default())
+        .emit_before_agent_start(
+            prompt,
+            None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
+            &"system".into(),
+            Default::default(),
+        )
         .await;
     let messages = event.and_then(|event| event.messages).unwrap_or_default();
     messages
@@ -118,6 +124,7 @@ async fn request_policy_is_added_only_to_the_configured_session_prompt() {
     let event = BeforeAgentStartEvent {
         prompt: "Hello".into(),
         images: None,
+        source: pi_coding_agent::core::extensions::types::InputSource::Interactive,
         system_prompt: "base prompt".into(),
         system_prompt_options: Default::default(),
     };
@@ -130,6 +137,7 @@ async fn request_policy_is_added_only_to_the_configured_session_prompt() {
     let event = BeforeAgentStartEvent {
         prompt: "Hello".into(),
         images: None,
+        source: pi_coding_agent::core::extensions::types::InputSource::Interactive,
         system_prompt: "base prompt".into(),
         system_prompt_options: Default::default(),
     };

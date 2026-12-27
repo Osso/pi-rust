@@ -123,7 +123,13 @@ fn append_copied_parent_result(manager: &pi_coding_agent::core::session_manager:
 async fn prompt_reminder(harness: &Harness) -> Value {
     let result = harness
         .runner
-        .emit_before_agent_start(&"fixture prompt".into(), None, &"system".into(), Default::default())
+        .emit_before_agent_start(
+            &"fixture prompt".into(),
+            None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
+            &"system".into(),
+            Default::default(),
+        )
         .await;
     match result
         .and_then(|result| result.messages)

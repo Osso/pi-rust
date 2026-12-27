@@ -506,6 +506,7 @@ impl ExtensionRunner {
         &self,
         prompt: &JsString,
         images: Option<Vec<ImageContent>>,
+        source: InputSource,
         system_prompt: &JsString,
         system_prompt_options: BuildSystemPromptOptions,
     ) -> Option<BeforeAgentStartCombinedResult> {
@@ -522,6 +523,7 @@ impl ExtensionRunner {
             let event = BeforeAgentStartEvent {
                 prompt: prompt.to_owned(),
                 images: images.clone(),
+                source,
                 system_prompt: read_shared_prompt(&current_system_prompt),
                 system_prompt_options: system_prompt_options.clone(),
             };

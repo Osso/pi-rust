@@ -169,6 +169,7 @@ async fn run_fixture_step(
                 .emit_before_agent_start(
                     &JsString::from("task"),
                     None,
+                    InputSource::Interactive,
                     &JsString::from(step["prompt"].as_str().unwrap_or("base")),
                     serde_json::from_value(step.get("options").cloned().unwrap_or(json!({}))).unwrap()
                 )

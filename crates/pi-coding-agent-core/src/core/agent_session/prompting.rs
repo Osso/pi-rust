@@ -6,6 +6,7 @@ pub(super) struct PreparedPrompt {
     pub(super) messages: Vec<AgentMessage>,
     pub(super) text: JsString,
     pub(super) images: Option<Vec<ImageContent>>,
+    pub(super) source: Option<InputSource>,
 }
 
 impl AgentSession {
@@ -121,7 +122,12 @@ impl AgentSession {
         }
         self.record_system_prompt_basis()?;
         let messages = self.build_prompt_messages(&text, images.as_deref(), options);
-        Ok(Some(PreparedPrompt { messages, text, images }))
+        Ok(Some(PreparedPrompt {
+            messages,
+            text,
+            images,
+            source: options.source,
+        }))
     }
 
     pub(super) async fn prepare_prompt_input(
@@ -239,6 +245,7 @@ impl AgentSession {
         &self,
         text: &JsString,
         images: Option<&[ImageContent]>,
+        source: Option<InputSource>,
     ) -> Result<Vec<AgentMessage>, AgentSessionError> {
         self.record_system_prompt_basis()?;
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
@@ -249,7 +256,7 @@ impl AgentSession {
                 cwd: self.inner.cwd.clone(),
                 ..Default::default()
             });
-        let result = self.emit_before_agent_start(text, images, &base_options).await;
+        let result = self.emit_before_agent_start(text, images, source, &base_options).await;
         let payloads = result
             .as_ref()
             .and_then(|result| result.messages.clone())
@@ -264,7 +271,7 @@ impl AgentSession {
     }
 
     pub(super) async fn apply_continuation_before_agent_start(&self) -> Result<Vec<AgentMessage>, AgentSessionError> {
-        self.apply_before_agent_start(&JsString::default(), None).await
+        self.apply_before_agent_start(&JsString::default(), None, None).await
     }
 
     pub(super) fn create_before_agent_start_messages(

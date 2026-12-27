@@ -500,6 +500,7 @@ async fn goal_provider_retry_doubles_to_cap_across_continuation_turns() {
             .emit_before_agent_start(
                 &GENERIC_GOAL_CONTINUATION.into(),
                 None,
+                InputSource::Interactive,
                 &"system".into(),
                 pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
             )

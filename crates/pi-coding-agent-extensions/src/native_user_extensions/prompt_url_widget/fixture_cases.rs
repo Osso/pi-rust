@@ -204,6 +204,7 @@ async fn dispatch(extension: &Extension, ctx: ExtensionContext, prompt: Option<&
         let event = BeforeAgentStartEvent {
             prompt: prompt.into(),
             images: None,
+            source: InputSource::Interactive,
             system_prompt: "fixture".into(),
             system_prompt_options: Default::default(),
         };

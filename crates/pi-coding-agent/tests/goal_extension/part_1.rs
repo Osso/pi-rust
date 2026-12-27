@@ -479,6 +479,7 @@ async fn mission_improve_starts_a_continuous_mission_with_set_payload() {
         .emit_before_agent_start(
             &"prompt".into(),
             None,
+            InputSource::Interactive,
             &"base prompt".into(),
             pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
         )

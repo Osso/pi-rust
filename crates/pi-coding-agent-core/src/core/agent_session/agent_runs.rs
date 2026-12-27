@@ -145,9 +145,14 @@ impl AgentSession {
 
     /// Runs `prompt`: its messages are emitted and stored first, then the start hooks run.
     pub(super) async fn run_prepared_prompt(&self, prompt: PreparedPrompt) -> Result<(), AgentSessionError> {
-        let PreparedPrompt { messages, text, images } = prompt;
+        let PreparedPrompt {
+            messages,
+            text,
+            images,
+            source,
+        } = prompt;
         let start_messages = Box::pin(async move {
-            self.apply_before_agent_start(&text, images.as_deref())
+            self.apply_before_agent_start(&text, images.as_deref(), source)
                 .await
                 .map_err(|error| AgentError::new(error.message()))
         });

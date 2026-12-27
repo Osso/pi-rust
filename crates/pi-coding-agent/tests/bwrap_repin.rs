@@ -75,6 +75,7 @@ async fn sandbox_prompt_says_registered_user_skills_are_read_only() {
         .emit_before_agent_start(
             &"prompt".into(),
             None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
             &"Base system prompt".into(),
             BuildSystemPromptOptions {
                 cwd: cwd.as_str().into(),

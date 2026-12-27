@@ -362,6 +362,7 @@ async fn effort_injects_proactive_policy_and_restores_disabled_mode() {
         .emit_before_agent_start(
             &JsString::from("hi"),
             None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
             &JsString::from("base"),
             BuildSystemPromptOptions::default(),
         )
@@ -394,6 +395,7 @@ async fn effort_injects_proactive_policy_and_restores_disabled_mode() {
         .emit_before_agent_start(
             &JsString::from("hi"),
             None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
             &JsString::from("base\n\n<multi_agent_mode>Proactive multi-agent delegation is active.</multi_agent_mode>"),
             BuildSystemPromptOptions::default(),
         )
@@ -430,6 +432,7 @@ async fn effort_restores_mode_from_branch() {
         .emit_before_agent_start(
             &JsString::from("hi"),
             None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
             &JsString::from("base"),
             BuildSystemPromptOptions::default(),
         )
@@ -479,6 +482,7 @@ async fn effort_restores_compacted_disabled_mode_and_hides_subagent_tools() {
         .emit_before_agent_start(
             &JsString::from("continue"),
             None,
+            pi_coding_agent::core::extensions::types::InputSource::Interactive,
             &JsString::from("base"),
             BuildSystemPromptOptions::default(),
         )
@@ -624,6 +628,7 @@ async fn effort_child_runtime_cannot_change_mode_or_receive_policy() {
             .emit_before_agent_start(
                 &JsString::from("hi"),
                 None,
+                pi_coding_agent::core::extensions::types::InputSource::Interactive,
                 &JsString::from("base"),
                 BuildSystemPromptOptions::default()
             )

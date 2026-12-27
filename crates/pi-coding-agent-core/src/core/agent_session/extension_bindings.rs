@@ -425,11 +425,7 @@ impl AgentSession {
             .emit_input(
                 text,
                 images.map(|images| crate::core::extensions::types::InputImages::new(images.to_vec())),
-                match source.unwrap_or(InputSource::Interactive) {
-                    InputSource::Interactive => ExtensionInputSource::Interactive,
-                    InputSource::Rpc => ExtensionInputSource::Rpc,
-                    InputSource::Extension => ExtensionInputSource::Extension,
-                },
+                extension_input_source(source),
                 streaming_behavior.map(|behavior| match behavior {
                     StreamingBehavior::Steer => ExtensionStreamingBehavior::Steer,
                     StreamingBehavior::FollowUp => ExtensionStreamingBehavior::FollowUp,
@@ -442,6 +438,7 @@ impl AgentSession {
         &self,
         text: &JsString,
         images: Option<&[ImageContent]>,
+        source: Option<InputSource>,
         options: &BuildSystemPromptOptions,
     ) -> Option<BeforeAgentStartCombinedResult> {
         let runner = self.extension_runner();
@@ -450,10 +447,19 @@ impl AgentSession {
             .emit_before_agent_start(
                 text,
                 images.map(<[pi_ai::ImageContent]>::to_vec),
+                extension_input_source(source),
                 &base_prompt,
                 options.clone(),
             )
             .await
+    }
+}
+
+fn extension_input_source(source: Option<InputSource>) -> ExtensionInputSource {
+    match source.unwrap_or(InputSource::Interactive) {
+        InputSource::Interactive => ExtensionInputSource::Interactive,
+        InputSource::Rpc => ExtensionInputSource::Rpc,
+        InputSource::Extension => ExtensionInputSource::Extension,
     }
 }
 

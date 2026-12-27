@@ -59,6 +59,17 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
     let (first, second, ()) = tokio::join!(first, second, flow);
     assert_enrichment_message(first.unwrap().unwrap(), "first");
     assert_enrichment_message(second.unwrap().unwrap(), "second");
+    let agent_mail = BeforeAgentStartEvent {
+        source: InputSource::Extension,
+        ..event("agent mail")
+    };
+    assert!(
+        before
+            .call(agent_mail, runner.create_context())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(fs::read_to_string(&started).unwrap(), "first\nsecond\n");
     fs::remove_file(&release).unwrap();
     fs::remove_file(&started).unwrap();
@@ -225,6 +236,7 @@ fn event(prompt: &str) -> BeforeAgentStartEvent {
     BeforeAgentStartEvent {
         prompt: prompt.into(),
         images: None,
+        source: InputSource::Interactive,
         system_prompt: "BASE".into(),
         system_prompt_options: Default::default(),
     }
