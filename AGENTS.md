@@ -2,7 +2,6 @@
 
 - The TypeScript version is retired (user decision 2026-12-05): no frozen-source parity, oracle or differential tests. Fix bugs, quirks and performance as normal changes. Persistence formats (session JSONL, control DB, archives, settings/auth files) and IPC/RPC/provider wire formats may evolve only with a migration or compatible reader for existing user data.
 - Extensions are Rust-native; TypeScript extensions are not loaded.
-- Write and run a failing behavioral test before production code.
 - Replace old paths instead of adding fallbacks.
 - Pin direct dependencies exactly and document their purpose in `docs/dependencies.md`.
 - Run `cargo fmt --check` before every commit.
