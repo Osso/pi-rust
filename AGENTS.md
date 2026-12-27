@@ -6,6 +6,7 @@
 - Replace old paths instead of adding fallbacks.
 - Pin direct dependencies exactly and document their purpose in `docs/dependencies.md`.
 - Run `cargo fmt --check` before every commit.
+- When you edit and test the same target repeatedly, set `CARGO_INCREMENTAL=1` for those commands (edit to built test: 41-71 s instead of 125-167 s, 2026-12-27). The default stays off (user decision 2026-12-04). Delete `target/debug/incremental` when the work is done.
 - A deploy that changes tool names, descriptions or schemas makes every open session write its full prompt cache again. Collect such changes and deploy them together with the next necessary deploy; do not deploy for them alone.
 - Push gated commits to origin/master without asking (user decision 2026-11-30).
 - Slice done: focused tests and targeted clippy pass. Milestone done: `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, readability audit, independent verification.
