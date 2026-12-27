@@ -43,9 +43,9 @@ fn assistant_message(content: Vec<AssistantContent>) -> AgentMessage {
 
 #[test]
 fn prompt_guideline_marks_thinking_as_private() {
-    assert_eq!(
-        PROMPT_GUIDELINES[2],
-        "Private thinking is never shown to the user; put any reply to the user in assistant text."
+    assert!(
+        PROMPT_GUIDELINES
+            .contains(&"Private thinking is never shown to the user; put any reply to the user in assistant text.")
     );
 }
 
