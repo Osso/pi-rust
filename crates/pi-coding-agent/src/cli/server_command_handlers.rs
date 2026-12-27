@@ -54,8 +54,10 @@ use crash_restart::{remove_owned_worker, spawn_worker_ownership_cleanup};
 pub use crash_restart::{restart_crashed_sessions, restore_owned_sessions};
 use session_branch::{handle_branch_session, handle_import_session};
 use session_conversation::handle_get_session_conversation;
+pub(in crate::cli) use session_rpc::check_remote_input;
 use session_rpc::handle_session_rpc;
-pub(in crate::cli) use session_rpc::{check_remote_input, ungranted_origin};
+#[cfg(target_os = "linux")]
+pub(in crate::cli) use session_rpc::ungranted_origin;
 pub(in crate::cli) use session_start::read_configured_grant_store;
 #[cfg(target_os = "linux")]
 pub(in crate::cli) use session_start::remote_parent_ref;
@@ -238,6 +240,7 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
         "store_remote_grant" => store_remote_grant(context),
         "check_mailbox_session" => check_mailbox_session(context),
         "check_remote_computer_use" => super::server_computer_use_commands::check_remote(context),
+        #[cfg(target_os = "linux")]
         "check_remote_authsudo" => super::server_session_grants::check_remote_authsudo(context).await,
         _ => dispatch_session_and_device_command(command, context).await,
     }

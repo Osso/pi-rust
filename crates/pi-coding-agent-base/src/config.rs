@@ -44,6 +44,12 @@ pub fn is_project_worker() -> bool {
     running_binary_is(Path::new("/opt/pi-project/pi-rust"))
 }
 
+/// Managed projects exist only on Linux.
+#[cfg(not(target_os = "linux"))]
+pub fn is_project_worker() -> bool {
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn running_binary_is(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;

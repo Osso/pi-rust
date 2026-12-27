@@ -7,13 +7,7 @@ pub use hub::{WorkerHubRegistry, close_worker};
 #[cfg(not(target_os = "linux"))]
 pub struct WorkerHubRegistry;
 #[cfg(not(target_os = "linux"))]
-pub fn close_worker(
-    _channels: &crate::cli::server_command::WorkerHubChannels,
-    _hub: &Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
-    _workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
-    _session_id: &JsString,
-) {
-}
+pub fn close_worker(_cleanup: &crate::cli::server_command::WorkerHubCleanup, _session_id: &JsString) {}
 use super::*;
 use crate::cli::server_command::WorkerRequest;
 use crate::cli::server_stall_log::watch_polls;
@@ -50,6 +44,7 @@ struct WorkerSender {
     project: bool,
     tool_session: bool,
     session_id: JsString,
+    #[cfg(target_os = "linux")]
     cwd: JsString,
 }
 
@@ -64,10 +59,12 @@ fn read_sender(state: &ServerState, source: &SharedWorker) -> WorkerSender {
         project: worker.project_worker,
         tool_session: worker.tool_session,
         session_id: id.clone(),
+        #[cfg(target_os = "linux")]
         cwd: worker.cwd.clone(),
     }
 }
 
+#[cfg(target_os = "linux")]
 fn project_sender(sender: WorkerSender) -> io::Result<(JsString, String)> {
     let denied = || io::Error::other("Unregistered project sender");
     if !sender.registered || !sender.project || sender.tool_session {
@@ -184,7 +181,10 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
             _ => Err(io::Error::other(format!("Unknown worker method {method}"))),
         };
     }
-    dispatch_project(state, sender, &method, &frame["payload"]).await
+    #[cfg(target_os = "linux")]
+    return dispatch_project(state, sender, &method, &frame["payload"]).await;
+    #[cfg(not(target_os = "linux"))]
+    Err(io::Error::other(format!("Unknown worker method {method}")))
 }
 
 /// Any registered worker may search: the daemon holds the Exa key, so no project needs a copy.
@@ -233,6 +233,7 @@ fn schedule_request(
     Ok(reply)
 }
 
+#[cfg(target_os = "linux")]
 async fn dispatch_project(
     state: &ServerState,
     sender: WorkerSender,
@@ -241,11 +242,8 @@ async fn dispatch_project(
 ) -> io::Result<JsValue> {
     let (sender, project) = project_sender(sender)?;
     match method {
-        #[cfg(target_os = "linux")]
         "mailbox_list" => project_mailbox::list(state),
-        #[cfg(target_os = "linux")]
         "mailbox_send" => project_mailbox::send(state, sender, &project, payload.clone()).await,
-        #[cfg(target_os = "linux")]
         "mailbox_target" => project_mailbox::target(state, payload),
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",

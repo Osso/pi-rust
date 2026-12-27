@@ -210,6 +210,7 @@ pub(in crate::cli) async fn check_remote_input(
 
 /// The origin (`<host>/<session id>`) of a remote tool session or child admitted without a
 /// remote grant, which therefore never inherits computer use or browser use; `None` with a grant.
+#[cfg(target_os = "linux")]
 pub(in crate::cli) fn ungranted_origin(worker: &SharedWorker) -> Result<Option<String>, JsString> {
     if worker
         .lock()
@@ -229,6 +230,7 @@ pub(in crate::cli) fn ungranted_origin(worker: &SharedWorker) -> Result<Option<S
 }
 
 /// `pi-host://<host>/<session id>/<agent>` → `<host>/<session id>`.
+#[cfg(target_os = "linux")]
 fn caller_origin(caller: &str) -> Option<String> {
     let mut parts = caller.strip_prefix("pi-host://")?.splitn(3, '/');
     Some(format!("{}/{}", parts.next()?, parts.next()?))

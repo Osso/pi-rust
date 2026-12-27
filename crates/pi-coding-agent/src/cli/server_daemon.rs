@@ -76,9 +76,9 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 mod connections;
 mod idle_unload;
 mod scheduled_resume;
-pub(crate) use idle_unload::{
-    ensure_session_loaded, idle_unloaded_main, lock_session_activity, unload_manual, wakeable_main,
-};
+#[cfg(target_os = "linux")]
+pub(crate) use idle_unload::wakeable_main;
+pub(crate) use idle_unload::{ensure_session_loaded, idle_unloaded_main, lock_session_activity, unload_manual};
 #[cfg(target_os = "linux")]
 pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]

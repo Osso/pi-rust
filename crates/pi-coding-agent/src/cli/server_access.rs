@@ -1,6 +1,7 @@
 //! Per-session Pi server control: which socket peer a command comes from, and which commands a
 //! Server-side peer identity and authorization for the Pi server control capability.
 
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
 
 use pi_js_compat::js_format;
@@ -15,6 +16,7 @@ use crate::core::session_control_db::{
 use pi_coding_agent_base::server_wire::server_host_id;
 
 /// A classified socket peer plus the origin details recorded for refusal logs.
+#[cfg(target_os = "linux")]
 pub(in crate::cli) struct SocketPeer {
     pub peer: ClientPeer,
     pub details: PeerDetails,
@@ -63,14 +65,6 @@ fn attested_session_id(state: &Arc<ServerState>, pid: u32) -> Option<String> {
     (reply["status"] == "known")
         .then(|| reply["sessionId"].as_str().map(str::to_owned))
         .flatten()
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(in crate::cli) fn classify_socket_peer(_state: &Arc<ServerState>, _pid: Option<u32>) -> SocketPeer {
-    SocketPeer {
-        peer: ClientPeer::User,
-        details: PeerDetails::default(),
-    }
 }
 
 #[cfg(target_os = "linux")]

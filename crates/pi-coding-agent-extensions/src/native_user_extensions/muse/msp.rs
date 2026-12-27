@@ -1,4 +1,8 @@
 use super::*;
+#[cfg(unix)]
+use std::os::unix::fs::symlink as symlink_file;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -133,7 +137,7 @@ impl Host {
         let xdg = tempfile::tempdir()?;
         let dir = xdg.path().join("muse");
         fs::create_dir(&dir)?;
-        std::os::unix::fs::symlink(cfg.home.join(".config/muse/auth.json"), dir.join("auth.json"))?;
+        symlink_file(cfg.home.join(".config/muse/auth.json"), dir.join("auth.json"))?;
         let mut cmd = cfg.command();
         cmd.current_dir(cwd).env("XDG_CONFIG_HOME", xdg.path());
         let server = match &context.tools {

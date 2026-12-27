@@ -34,13 +34,14 @@ pub(super) async fn run(args: &[String]) -> Result<String, String> {
 
 /// Returns the host ID that the server at `path` reports.
 async fn request_hello(path: &Path) -> Result<String, String> {
-    let mut socket = LocalStream::connect(path)
+    let (reader, mut writer) = LocalStream::connect(path)
         .await
-        .map_err(|error| format!("connect {}: {error}", path.display()))?;
+        .map_err(|error| format!("connect {}: {error}", path.display()))?
+        .into_split();
     let hello = json!({"type":"hello","id":REQUEST_ID,"version":PROTOCOL_VERSION});
     let lost = |error: io::Error| format!("connection lost: {error}");
-    socket.write_all(format!("{hello}\n").as_bytes()).await.map_err(lost)?;
-    let mut lines = BufReader::new(socket).lines();
+    writer.write_all(format!("{hello}\n").as_bytes()).await.map_err(lost)?;
+    let mut lines = BufReader::new(reader).lines();
     while let Some(line) = lines.next_line().await.map_err(lost)? {
         let frame: Value = serde_json::from_str(&line).map_err(|error| format!("invalid answer: {error}"))?;
         if frame["id"] == REQUEST_ID {
