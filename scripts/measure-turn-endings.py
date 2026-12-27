@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Count how agent turns end in saved Pi transcripts. Prints numbers and entry IDs, never message text.
 
+Each line is one session kind and model. Kinds: child (has a parent session), main, main+goal (a goal was active).
+
 plain_then_end     a reply without a tool call, then a request that only calls end_turn
-plain_then_work    a reply without a tool call, then a request that works on: ending there stops too early
+plain_then_plain   a reply without a tool call, then another message without a tool call
+plain_then_work    a reply without a tool call, then a request that calls other tools: ending there stops too early
 plain_ends         a reply without a tool call that ended the turn
 end_with_text      end_turn in the same message as full reply text
 end_narrated       end_turn in the same message as a reply that arrived only as a summary
@@ -17,6 +20,9 @@ import json
 import pathlib
 
 
+GOAL_KINDS = {"goal_context": "main+goal", "goal_ended": "main"}
+
+
 def is_narration(block):
     try:
         return b"narration" in base64.b64decode(block.get("thinkingSignature", "") + "===")
@@ -25,14 +31,20 @@ def is_narration(block):
 
 
 def read_messages(path, since):
+    """Yields each message with its entry ID and the kind of session it belongs to at that point."""
+    kind = "main"
     with path.open(errors="replace") as lines:
         for line in lines:
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
+            if entry.get("type") == "session" and entry.get("parentSession"):
+                kind = "child"
+            elif kind != "child" and entry.get("customType") in GOAL_KINDS:
+                kind = GOAL_KINDS[entry["customType"]]
             if entry.get("type") == "message" and entry.get("timestamp", "") >= since:
-                yield entry["id"], entry["message"]
+                yield entry["id"], entry["message"], kind
 
 
 def tool_names(message):
@@ -46,7 +58,10 @@ def has_text(message):
 def classify_plain_reply(following):
     if following is None or following["role"] != "assistant":
         return "plain_ends"
-    return "plain_then_end" if tool_names(following) == ["end_turn"] else "plain_then_work"
+    names = tool_names(following)
+    if not names:
+        return "plain_then_plain"
+    return "plain_then_end" if names == ["end_turn"] else "plain_then_work"
 
 
 def classify_end(message):
@@ -57,13 +72,13 @@ def classify_end(message):
 
 def measure(path, since, counts, works_on):
     messages = list(read_messages(path, since))
-    for index, (entry_id, message) in enumerate(messages):
+    for index, (entry_id, message, session_kind) in enumerate(messages):
         following = messages[index + 1][1] if index + 1 < len(messages) else None
         if message["role"] == "toolResult" and message.get("toolName") == "end_turn" and message.get("isError"):
-            counts["(all)"]["end_refused"] += 1
+            counts[session_kind, "(all)"]["end_refused"] += 1
         if message["role"] != "assistant" or message.get("stopReason") in ("error", "aborted", "length"):
             continue
-        model = counts[message.get("model", "?")]
+        model = counts[session_kind, message.get("model", "?")]
         names = tool_names(message)
         if not names and has_text(message):
             kind = classify_plain_reply(following)
@@ -71,7 +86,7 @@ def measure(path, since, counts, works_on):
             if kind == "plain_then_end":
                 model["extra_cache_read"] += following.get("usage", {}).get("cacheRead", 0)
             elif kind == "plain_then_work":
-                works_on.append(f"{path.stem} {entry_id} {tool_names(following)}")
+                works_on.append(f"{path.stem} {entry_id} {session_kind} {tool_names(following)}")
         elif "end_turn" in names and (kind := classify_end(message)):
             model[kind] += 1
 
@@ -88,8 +103,8 @@ def main():
     for path in files:
         measure(path, arguments.since, counts, works_on)
     print(f"{len(files)} files")
-    for model, numbers in sorted(counts.items()):
-        print(model, dict(sorted(numbers.items())))
+    for (session_kind, model), numbers in sorted(counts.items()):
+        print(session_kind, model, dict(sorted(numbers.items())))
     if arguments.list:
         print("\n".join(works_on))
 
