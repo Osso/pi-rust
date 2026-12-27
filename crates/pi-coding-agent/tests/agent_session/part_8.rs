@@ -546,6 +546,7 @@ async fn thinking_phase_deadline_restarts_for_each_model_request() {
         },
     )
     .await;
+    store_goal(&fixture, r#"{"objective":"finish"}"#);
     fixture.faux.set_responses(vec![
         respond_after(
             faux_assistant_message(

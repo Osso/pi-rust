@@ -1,5 +1,15 @@
 use super::*;
 
+/// Whether a stored goal is neither completed nor paused.
+pub fn is_running_goal(goal_json: Option<&JsString>) -> bool {
+    let Some(text) = goal_json else { return false };
+    let Ok(value) = pi_js_compat::js_json::parse_lossless(text.to_utf8_lossy()) else {
+        return false;
+    };
+    let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
+    !present("completedAt") && !present("pausedAt")
+}
+
 impl SessionManager {
     pub fn get_metadata_control_db_path(&self) -> Option<&JsString> {
         self.metadata_control_db_path.as_ref()
@@ -18,6 +28,11 @@ impl SessionManager {
             return Ok(self.in_memory_goal_json.clone());
         };
         read_session_goal(control_db_path, session_file).map_err(control_db_error)
+    }
+
+    /// Whether this session has a goal that is neither completed nor paused.
+    pub fn has_running_goal(&self) -> Result<bool, SessionManagerError> {
+        Ok(is_running_goal(self.get_session_goal_json()?.as_ref()))
     }
 
     /// `getSessionGoalJsonForSession`.

@@ -701,3 +701,38 @@ async fn text_reply_after_a_refused_narrated_reply_ends_the_turn() {
     assert_eq!(fixture.faux.get_pending_response_count(), 1);
     fixture.session.dispose();
 }
+
+/// Prompts a session whose model sends a plain reply and then `end_turn`; returns the unused responses.
+async fn unused_responses_after_plain_reply(goal: Option<&str>) -> usize {
+    let fixture = fixture().await;
+    if let Some(goal) = goal {
+        store_goal(&fixture, goal);
+    }
+    fixture.faux.set_responses(vec![
+        faux_assistant_message("The small board is cheaper.", Default::default()).into(),
+        faux_assistant_message(vec![end_turn_tool_call("end")], Default::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt("Which board?", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let unused = fixture.faux.get_pending_response_count();
+    fixture.session.dispose();
+    unused
+}
+
+#[tokio::test]
+async fn plain_reply_ends_a_main_turn_unless_a_goal_is_running() {
+    assert_eq!(unused_responses_after_plain_reply(None).await, 1);
+    assert_eq!(
+        unused_responses_after_plain_reply(Some(r#"{"objective":"compare","pausedAt":"2026-12-27T00:00:00Z"}"#)).await,
+        1,
+        "a paused goal does not continue"
+    );
+    assert_eq!(
+        unused_responses_after_plain_reply(Some(r#"{"objective":"compare"}"#)).await,
+        0,
+        "a running goal asks the model once more"
+    );
+}

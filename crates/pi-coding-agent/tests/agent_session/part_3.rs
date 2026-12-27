@@ -298,6 +298,7 @@ async fn get_last_assistant_text_includes_signed_public_narration() {
 async fn get_last_assistant_text_skips_textless_errors_and_end_turns() {
     let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
     let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    store_goal(&fixture, r#"{"objective":"answer"}"#);
     let answer = faux_assistant_message(
         vec![
             pi_ai::providers::faux::faux_text("Here is the answer."),

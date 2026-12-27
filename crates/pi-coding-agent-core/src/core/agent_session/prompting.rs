@@ -168,9 +168,7 @@ impl AgentSession {
     }
 
     pub(super) fn is_supervised_main_session(&self) -> bool {
-        !self.inner.no_supervisor
-            && self.inner.multi_agent_agent_id.as_ref().is_none_or(JsString::is_empty)
-            && !self.inner.multi_agent_requires_agent_id
+        !self.inner.no_supervisor && self.inner.is_main_session()
     }
 
     pub(super) fn record_codex_restriction_user_request(

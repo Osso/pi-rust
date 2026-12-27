@@ -686,6 +686,7 @@ mod session_info;
 pub use context::*;
 use fork_tree::*;
 pub use loading::*;
+pub use metadata::is_running_goal;
 use metadata_listing::*;
 pub use migration::*;
 pub use records::*;

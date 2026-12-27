@@ -71,6 +71,15 @@ pub(super) fn assert_restriction_context(entry: &pi_coding_agent::core::session_
     );
 }
 
+/// Stores the session goal as JSON. With a running goal a plain reply does not end the turn.
+pub(super) fn store_goal(fixture: &Fixture, goal: &str) {
+    fixture
+        .session
+        .session_manager()
+        .set_session_goal_json(&goal.into())
+        .expect("store goal");
+}
+
 pub(super) async fn fixture() -> Fixture {
     fixture_with(Default::default(), Vec::new(), None, Some(Vec::new())).await
 }

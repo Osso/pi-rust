@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use pi_js_compat::js_json::{JsString, encode_node_utf8, parse_lossless};
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use tokio::sync::watch;
 
 use crate::cli::server_command::{ServerState, SharedWorker};
@@ -18,6 +18,7 @@ use crate::core::session_control_db::{
     list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
     write_session_stop_reason,
 };
+use crate::core::session_manager::is_running_goal;
 
 const DEFAULT_IDLE_UNLOAD_MS: u64 = 5 * 60 * 1000;
 const IDLE_TICK: Duration = Duration::from_millis(500);
@@ -376,7 +377,7 @@ fn idle_candidate(
     if metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
         return Ok(Some("archived"));
     }
-    if !matches!(mode, Unload::Scheduled { .. }) && active_goal(metadata.goal_json.as_ref()) {
+    if !matches!(mode, Unload::Scheduled { .. }) && is_running_goal(metadata.goal_json.as_ref()) {
         return Ok(Some("active_goal"));
     }
     if active_agents {
@@ -529,15 +530,6 @@ fn still_idle(
         return Err("pending_mailbox".into());
     }
     Ok(())
-}
-
-fn active_goal(goal_json: Option<&JsString>) -> bool {
-    let Some(text) = goal_json else { return false };
-    let Ok(value) = parse_lossless(text.to_utf8_lossy()) else {
-        return false;
-    };
-    let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
-    !present("completedAt") && !present("pausedAt")
 }
 
 /// Whether `id` names a resumable main session that was stopped by idle unload.

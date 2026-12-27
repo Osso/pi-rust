@@ -290,6 +290,27 @@ async fn refresh_next_turn(
     Ok(Some(session.build_next_turn_update(previous_context.messages)))
 }
 
+impl Inner {
+    pub(super) fn is_main_session(&self) -> bool {
+        self.multi_agent_agent_id.as_ref().is_none_or(JsString::is_empty) && !self.multi_agent_requires_agent_id
+    }
+
+    /// Whether the last message is a complete reply after which no further model request is needed.
+    /// With a running goal a plain reply is often a progress report, so the loop asks once more.
+    fn reply_ends_turn(&self, messages: &[AgentMessage]) -> Result<bool, AgentError> {
+        if !is_plain_reply(messages) || self.agent.has_queued_messages() {
+            return Ok(false);
+        }
+        if completes_narrated_reply(messages) {
+            return Ok(true);
+        }
+        let has_running_goal = lock(&self.session_manager)
+            .has_running_goal()
+            .map_err(|error| AgentError::new(error.message().clone()))?;
+        Ok(self.is_main_session() && !has_running_goal)
+    }
+}
+
 impl AgentSession {
     /// Builds a session and installs agent hooks, subscriptions, and tools.
     pub fn new(mut config: AgentSessionConfig) -> Result<Self, AgentSessionError> {
@@ -507,10 +528,9 @@ impl AgentSession {
                     if loop_detected {
                         return Ok(true);
                     }
-                    let reply_completed = weak.upgrade().is_some_and(|inner| {
-                        completes_narrated_reply(&turn.context.messages) && !inner.agent.has_queued_messages()
-                    });
-                    if reply_completed {
+                    if let Some(inner) = weak.upgrade()
+                        && inner.reply_ends_turn(&turn.context.messages)?
+                    {
                         return Ok(true);
                     }
                     match previous {
