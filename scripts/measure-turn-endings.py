@@ -18,8 +18,10 @@ import base64
 import collections
 import json
 import pathlib
+import re
 
 
+WRAPPED_END_TURN = re.compile(r"(?:print\()?\s*pi\.tools\.call\(\s*['\"]end_turn['\"].*", re.DOTALL)
 GOAL_KINDS = {"goal_context": "main+goal", "goal_ended": "main"}
 
 
@@ -47,8 +49,25 @@ def read_messages(path, since):
                 yield entry["id"], entry["message"], kind
 
 
+def tool_name(call):
+    """The called tool; a pyrun_eval that only wraps end_turn counts as end_turn."""
+    code = str(call.get("arguments", {}).get("code", ""))
+    return "end_turn" if WRAPPED_END_TURN.fullmatch(code.strip()) else call["name"]
+
+
 def tool_names(message):
-    return [block["name"] for block in message["content"] if block["type"] == "toolCall"]
+    return [tool_name(block) for block in message["content"] if block["type"] == "toolCall"]
+
+
+def count_later_calls(messages, index):
+    """Tool calls other than end_turn after this message and before the next user message."""
+    count = 0
+    for _, message, _ in messages[index + 1 :]:
+        if message["role"] == "user":
+            break
+        if message["role"] == "assistant":
+            count += sum(name != "end_turn" for name in tool_names(message))
+    return count
 
 
 def has_text(message):
@@ -86,7 +105,10 @@ def measure(path, since, counts, works_on):
             if kind == "plain_then_end":
                 model["extra_cache_read"] += following.get("usage", {}).get("cacheRead", 0)
             elif kind == "plain_then_work":
-                works_on.append(f"{path.stem} {entry_id} {session_kind} {tool_names(following)}")
+                works_on.append(
+                    f"{path.stem} {entry_id} {session_kind} {message.get('model')} "
+                    f"calls={count_later_calls(messages, index)} {tool_names(following)}"
+                )
         elif "end_turn" in names and (kind := classify_end(message)):
             model[kind] += 1
 
@@ -95,7 +117,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sessions", type=pathlib.Path, nargs="+", help="session directories, searched recursively")
     parser.add_argument("--since", default="", help="ignore entries before this ISO time")
-    parser.add_argument("--list", action="store_true", help="also list the plain_then_work entries")
+    parser.add_argument("--list", action="store_true", help="also list the plain_then_work entries with their number of later tool calls")
     arguments = parser.parse_args()
     counts = collections.defaultdict(collections.Counter)
     works_on = []
