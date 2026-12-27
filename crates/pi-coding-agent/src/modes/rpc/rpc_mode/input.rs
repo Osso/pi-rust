@@ -417,7 +417,7 @@ async fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Resu
     if let Some(error) = state.model_error(&state.current_session()) {
         return Err(error.into());
     }
-    crate::core::extensions::types::cancel_worker_resume_schedule(&state.current_session().session_id()).await?;
+    crate::core::extensions::types::refresh_worker_resume_schedule(&state.current_session().session_id()).await?;
     start_prompt(
         state,
         command.get("id").cloned(),
@@ -517,7 +517,7 @@ async fn dispatch_prompting(
     match tag {
         "steer" | "follow_up" => {
             let (message, images) = core_user_message(command, tag, true)?;
-            crate::core::extensions::types::cancel_worker_resume_schedule(&session.session_id()).await?;
+            crate::core::extensions::types::refresh_worker_resume_schedule(&session.session_id()).await?;
             let images = images.as_deref();
             if tag == "steer" {
                 session

@@ -13,10 +13,10 @@ use crate::cli::server_session_agents::read_active_session_agents;
 use crate::cli::server_stall_log::{watch_call, watch_polls};
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, cancel_scheduled_resume,
-    clear_idle_unload_on_start, has_pending_supervisor_requests, list_idle_unloaded_session_ids,
-    list_pending_runtime_mailbox_session_ids, list_resume_session_metadata, list_session_capability,
-    read_session_capability, read_session_metadata, write_session_stop_reason, write_when_unlocked,
+    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_idle_unload_on_start,
+    has_pending_supervisor_requests, list_idle_unloaded_session_ids, list_pending_runtime_mailbox_session_ids,
+    list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
+    write_session_stop_reason,
 };
 
 const DEFAULT_IDLE_UNLOAD_MS: u64 = 5 * 60 * 1000;
@@ -591,12 +591,6 @@ async fn load_for_wake(state: &ServerState, id: &JsString, reason: Wake) -> Resu
         return Err("Session is no longer unloaded".into());
     }
     require_resumable(id)?;
-    if matches!(reason, Wake::Mail) {
-        let db = control_db_path().map_err(|error| error.message().clone())?;
-        write_when_unlocked(&db, || cancel_scheduled_resume(&db, id))
-            .await
-            .map_err(|error| error.message().clone())?;
-    }
     crate::cli::server_command_handlers::reopen_owned_session(state, id, None).await?;
     (state.publish_updates)();
     find_worker(state, id).ok_or_else(|| JsString::from("Session did not start after wake"))

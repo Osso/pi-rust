@@ -22,6 +22,10 @@ pub(super) fn request(
     payload: &JsValue,
 ) -> io::Result<JsValue> {
     let db = control_db_path().map_err(io::Error::other)?;
+    if method == "has_scheduled_resume" {
+        let schedules = list_scheduled_resumes(&db).map_err(io::Error::other)?;
+        return Ok(JsValue::Bool(schedules.iter().any(|row| row.session_id == session_id)));
+    }
     if method == "cancel_scheduled_resume" {
         cancel_scheduled_resume(&db, &session_id).map_err(io::Error::other)?;
         return Ok(JsValue::Null);
@@ -68,12 +72,11 @@ pub(super) async fn tick(state: &ServerState) -> io::Result<HashMap<JsString, Js
 async fn deliver(state: &ServerState, db: &JsString, row: &ScheduledResume) -> io::Result<()> {
     let _activity = idle_unload::lock_session_activity().await;
     let id = &row.session_id;
-    let project = if let Some(worker) = find_worker(state, id) {
+    if let Some(worker) = find_worker(state, id) {
         let worker = worker.lock().expect("worker lock");
         if worker.tool_session || worker.session_path.as_ref() != Some(&row.session_path) {
             return Ok(());
         }
-        worker.project_worker
     } else {
         if !idle_unload::idle_unloaded_main(state, id).map_err(|e| io::Error::other(e.to_utf8_lossy()))? {
             return Ok(());
@@ -88,8 +91,7 @@ async fn deliver(state: &ServerState, db: &JsString, row: &ScheduledResume) -> i
         if path.as_ref() != Some(&row.session_path) {
             return Err(io::Error::other("Scheduled session path does not match the saved main"));
         }
-        project.is_some()
-    };
-    dispatch_scheduled_resume(db, row, project).map_err(io::Error::other)?;
+    }
+    dispatch_scheduled_resume(db, row).map_err(io::Error::other)?;
     Ok(())
 }

@@ -312,7 +312,7 @@ impl AgentSession {
         if prompt_messages.is_empty() {
             return Ok(false);
         }
-        crate::core::extensions::types::cancel_worker_resume_schedule(recipient_session_id).await?;
+        crate::core::extensions::types::refresh_worker_resume_schedule(recipient_session_id).await?;
         let mut prompts = group_mailbox_prompts(prompt_messages, recipient_session_id)?;
         if mode == MailboxDeliveryMode::Steer {
             self.steer_mailbox_prompts(&prompts)?;

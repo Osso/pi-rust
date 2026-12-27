@@ -45,8 +45,7 @@ async fn request_schedule(
     let (stream, result) = provider.request().await;
     let last = result["messages"].as_array().unwrap().last().unwrap();
     assert!(last.to_string().contains("Scheduled"), "{last}");
-    // Mail cancels a schedule without another notice, so the result must tell the model now.
-    assert!(last.to_string().contains("cancels this schedule"), "{last}");
+    assert!(last.to_string().contains("does not change this schedule"), "{last}");
     stream
 }
 
@@ -80,7 +79,7 @@ async fn schedule(
 }
 
 #[tokio::test]
-async fn scheduled_resume_yields_to_steering_mail_before_release() {
+async fn steering_mail_before_release_keeps_the_schedule() {
     use pi_coding_agent::core::session_control_db::{enqueue_stored_runtime_mailbox_message, list_scheduled_resumes};
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
@@ -105,7 +104,7 @@ async fn scheduled_resume_yields_to_steering_mail_before_release() {
         "{}",
         context["messages"]
     );
-    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap()[0].prompt, FOLLOW_UP);
     reply_with_tool(
         stream,
         "finish",
@@ -119,14 +118,14 @@ async fn scheduled_resume_yields_to_steering_mail_before_release() {
 }
 
 #[tokio::test]
-async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
+async fn an_early_message_keeps_the_schedule_and_the_goal_pause() {
     use pi_coding_agent::core::session_control_db::{list_scheduled_resumes, read_session_metadata};
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
     let session = start_controlled_session(&fixture, &mut client).await;
     let objective = "Verify the domain transfer";
-    let at = jiff::Timestamp::now() + Duration::from_secs(60);
+    let at = jiff::Timestamp::now() + Duration::from_secs(10);
     schedule(&fixture, &mut client, &session, &provider, at, Some(objective)).await;
     let schedules = list_scheduled_resumes(&fixture.db()).unwrap();
     assert_eq!(schedules.len(), 1);
@@ -147,7 +146,7 @@ async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
     assert_eq!(after["objective"], objective);
     assert_eq!(after["createdAt"], before["createdAt"]);
     assert!(after["pausedAt"].is_null() && after["completedAt"].is_null());
-    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap()[0].prompt, FOLLOW_UP);
     reply_with_tool(
         stream,
         "finish",
@@ -156,6 +155,12 @@ async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
         Some("Checked early."),
     )
     .await;
+    // The next request is the follow-up, not a goal continuation.
+    let (stream, context) = provider.request().await;
+    assert!(jiff::Timestamp::now() >= at);
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    drop(stream);
     drop(client);
     fixture.stop(&mut server).await;
 }
@@ -283,7 +288,7 @@ async fn opening_a_waiting_session_keeps_its_schedule_goal_pause_and_worker() {
 }
 
 #[tokio::test]
-async fn a_prompt_in_an_opened_waiting_session_cancels_its_schedule() {
+async fn a_prompt_in_an_opened_waiting_session_keeps_its_schedule_until_the_model_cancels() {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
@@ -297,6 +302,9 @@ async fn a_prompt_in_an_opened_waiting_session_cancels_its_schedule() {
     worker_rpc(&mut client, &opened, json!({"type":"prompt","message":"Check now"})).await;
     let (stream, context) = provider.request().await;
     assert_eq!(count_user_text(&context, "Check now"), 1);
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap()[0].prompt, FOLLOW_UP);
+    reply_with_tool(stream, "cancel", "schedule_resume", json!({}), None).await;
+    let (stream, _) = provider.request().await;
     assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
     reply_with_tool(
         stream,

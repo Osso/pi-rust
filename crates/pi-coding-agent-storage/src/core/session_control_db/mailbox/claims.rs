@@ -444,7 +444,7 @@ pub fn read_pending_relay_text(
     with_control_db(path, |db| read_pending_relay_text_for_recipient(db, &recipient))
 }
 
-pub(in super::super) fn read_pending_relay_text_for_recipient(
+fn read_pending_relay_text_for_recipient(
     db: &Connection,
     recipient: &RuntimeMailboxAddress,
 ) -> Result<Vec<super::super::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
@@ -523,7 +523,7 @@ pub fn has_pending_main_mail(path: &JsString, id: &JsString) -> Result<bool, Con
     with_control_db(path, |db| has_deliverable_runtime_mailbox_message(db, &recipient))
 }
 
-pub(crate) fn has_deliverable_runtime_mailbox_message(
+fn has_deliverable_runtime_mailbox_message(
     db: &Connection,
     recipient: &RuntimeMailboxAddress,
 ) -> Result<bool, ControlDbError> {

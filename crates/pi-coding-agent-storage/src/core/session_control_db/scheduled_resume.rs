@@ -1,9 +1,6 @@
 //! Durable self-resume schedules and their atomic conversion into runtime mailbox text.
 
-use super::mailbox::{
-    has_deliverable_runtime_mailbox_message, notify_runtime_mailbox_listener,
-    persist_runtime_mailbox_message_in_transaction, read_pending_relay_text_for_recipient,
-};
+use super::mailbox::{notify_runtime_mailbox_listener, persist_runtime_mailbox_message_in_transaction};
 use super::{
     ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
     RuntimeMailboxStoreRef, with_control_db, with_immediate_transaction,
@@ -95,8 +92,7 @@ pub(super) fn cancel_scheduled_resume_rows(
 }
 
 /// Consume a matching due schedule. Return true only if new mail was committed.
-/// Earlier pending mail that the recipient can receive consumes the schedule without adding mail.
-pub fn dispatch_scheduled_resume(db: &JsString, row: &ScheduledResume, project: bool) -> Result<bool, ControlDbError> {
+pub fn dispatch_scheduled_resume(db: &JsString, row: &ScheduledResume) -> Result<bool, ControlDbError> {
     let dispatch = with_control_db(db, |db| {
         with_immediate_transaction(db, |db| {
             if !take_due_schedule(db, row)? {
@@ -106,9 +102,6 @@ pub fn dispatch_scheduled_resume(db: &JsString, row: &ScheduledResume, project: 
                 session_id: row.session_id.clone(),
                 agent_id: None,
             };
-            if has_earlier_mail(db, &recipient, project)? {
-                return Ok(None);
-            }
             let input = build_self_mail(recipient, &row.prompt)?;
             Ok(Some(persist_runtime_mailbox_message_in_transaction(db, &input)?))
         })
@@ -133,13 +126,6 @@ fn take_due_schedule(db: &Connection, row: &ScheduledResume) -> Result<bool, Con
             now
         ],
     )? == 1)
-}
-
-fn has_earlier_mail(db: &Connection, recipient: &RuntimeMailboxAddress, project: bool) -> Result<bool, ControlDbError> {
-    if project {
-        return Ok(!read_pending_relay_text_for_recipient(db, recipient)?.is_empty());
-    }
-    has_deliverable_runtime_mailbox_message(db, recipient)
 }
 
 fn build_self_mail(

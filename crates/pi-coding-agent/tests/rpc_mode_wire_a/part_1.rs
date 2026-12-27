@@ -521,7 +521,7 @@ fn rpc_unknown_command_retains_raw_type_and_error_text() {
 const RESUME_TOOL_ALLOWLIST: (&str, &str) = ("PI_HARNESS_TOOLS_JSON", r#"["schedule_resume"]"#);
 
 #[test]
-fn daemon_worker_schedule_resume_cancels_on_next_prompt() {
+fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
     let params = json!({"at":"2099-01-01T14:00:00-06:00", "prompt":"Continue the task"});
     let responses = json!([
         {"tool":{"name":"schedule_resume","id":"schedule-call","arguments":params}},
@@ -540,8 +540,8 @@ fn daemon_worker_schedule_resume_cancels_on_next_prompt() {
     session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
 
     session.send(r#"{"id":"prompt","type":"prompt","message":"Work now instead"}"#);
-    let cancel = respond_to_resume_request(&mut session, "cancel_scheduled_resume");
-    assert_eq!(cancel["payload"], json!({}));
+    let refresh = respond_to_resume_request(&mut session, "has_scheduled_resume");
+    assert_eq!(refresh["payload"], json!({}));
     assert_success(&session.response("prompt"));
     session
         .rust

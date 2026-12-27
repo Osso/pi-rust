@@ -27,8 +27,8 @@ fn scheduled_resume_dispatches_once_to_ordinary_self_mail() {
     let db = database(&dir);
     let mut row = resume();
     schedule_resume(&db, &row).unwrap();
-    assert!(dispatch_scheduled_resume(&db, &row, false).unwrap());
-    assert!(!dispatch_scheduled_resume(&db, &row, false).unwrap());
+    assert!(dispatch_scheduled_resume(&db, &row).unwrap());
+    assert!(!dispatch_scheduled_resume(&db, &row).unwrap());
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
 
     let recipient = main_address(&row.session_id);
@@ -46,7 +46,7 @@ fn scheduled_resume_dispatches_once_to_ordinary_self_mail() {
 
     row.prompt = "Run again".into();
     schedule_resume(&db, &row).unwrap();
-    assert!(dispatch_scheduled_resume(&db, &row, false).unwrap());
+    assert!(dispatch_scheduled_resume(&db, &row).unwrap());
     let second = take_runtime_mailbox_messages_for_delivery(&db, &recipient, |_| Ok(true), 2).unwrap();
     assert_eq!(second.len(), 1);
     assert_ne!(message.store_ref.message_id, second[0].store_ref.message_id);
@@ -69,13 +69,13 @@ fn scheduled_resume_replaces_and_rejects_stale_or_future_dispatch() {
         list_scheduled_resumes(&db).unwrap().as_slice(),
         std::slice::from_ref(&current)
     );
-    assert!(!dispatch_scheduled_resume(&db, &old, false).unwrap());
+    assert!(!dispatch_scheduled_resume(&db, &old).unwrap());
     let future = ScheduledResume {
         due_ms: i64::MAX,
         ..current
     };
     schedule_resume(&db, &future).unwrap();
-    assert!(!dispatch_scheduled_resume(&db, &future, false).unwrap());
+    assert!(!dispatch_scheduled_resume(&db, &future).unwrap());
     assert_eq!(
         list_scheduled_resumes(&db).unwrap().as_slice(),
         std::slice::from_ref(&future)
@@ -86,33 +86,20 @@ fn scheduled_resume_replaces_and_rejects_stale_or_future_dispatch() {
 }
 
 #[test]
-fn scheduled_resume_yields_to_earlier_pending_main_mail() {
+fn scheduled_resume_is_delivered_beside_earlier_pending_mail() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);
     let row = resume();
     schedule_resume(&db, &row).unwrap();
     enqueue_earlier_mail(&db, &row, "project-mail:host");
-    assert!(!dispatch_scheduled_resume(&db, &row, true).unwrap());
+    assert!(dispatch_scheduled_resume(&db, &row).unwrap());
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
-    let mail = list_runtime_mailbox_messages(&db).unwrap();
-    assert_eq!(mail.len(), 1);
-    assert_eq!(mail[0].body, "Start early");
-}
-
-#[test]
-fn scheduled_resume_project_ignores_mail_that_cannot_be_relayed() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = database(&dir);
-    let row = resume();
-    schedule_resume(&db, &row).unwrap();
-    enqueue_earlier_mail(&db, &row, "/sessions/another-session.jsonl");
-    assert!(has_pending_main_mail(&db, &row.session_id).unwrap());
-    assert!(read_pending_relay_text(&db, &row.session_id).unwrap().is_empty());
-    assert!(dispatch_scheduled_resume(&db, &row, true).unwrap());
     let pending = read_pending_relay_text(&db, &row.session_id).unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].message["body"].as_string(), Some(&row.prompt));
-    assert_eq!(pending[0].recipient_host, None);
+    let bodies: Vec<_> = pending
+        .iter()
+        .map(|mail| mail.message["body"].as_string().unwrap().clone())
+        .collect();
+    assert_eq!(bodies, ["Start early".into(), row.prompt]);
 }
 
 fn enqueue_earlier_mail(db: &JsString, row: &ScheduledResume, path: &str) {
@@ -141,7 +128,7 @@ fn scheduled_resume_survives_mailbox_write_failure() {
         Ok(())
     })
     .unwrap();
-    let error = dispatch_scheduled_resume(&db, &row, false).unwrap_err();
+    let error = dispatch_scheduled_resume(&db, &row).unwrap_err();
     assert!(error.to_string().contains("reject mail"));
     assert_eq!(list_scheduled_resumes(&db).unwrap(), [row]);
     assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
@@ -199,7 +186,7 @@ fn scheduled_resume_follows_a_session_move_but_not_a_stale_dispatch() {
     let target: JsString = "/moved/main.jsonl".into();
     schedule_resume(&db, &row).unwrap();
     relocate_session_control_data(&db, &row.session_path, &target).unwrap();
-    assert!(!dispatch_scheduled_resume(&db, &row, false).unwrap());
+    assert!(!dispatch_scheduled_resume(&db, &row).unwrap());
     assert_eq!(
         list_scheduled_resumes(&db).unwrap(),
         [ScheduledResume {

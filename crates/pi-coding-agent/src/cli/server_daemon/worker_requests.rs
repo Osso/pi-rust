@@ -155,7 +155,10 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     }
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();
-    if matches!(method.as_str(), "schedule_resume" | "cancel_scheduled_resume") {
+    if matches!(
+        method.as_str(),
+        "schedule_resume" | "has_scheduled_resume" | "cancel_scheduled_resume"
+    ) {
         return schedule_request(source, sender, &method, &frame["payload"]);
     }
     if method == "inspect_session" {

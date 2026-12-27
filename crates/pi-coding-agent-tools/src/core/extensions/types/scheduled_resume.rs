@@ -36,7 +36,9 @@ pub fn restore_worker_resume_schedule(session_id: JsString) {
     }
 }
 
-pub async fn cancel_worker_resume_schedule(session_id: &JsString) -> Result<(), CallbackError> {
+/// Incoming input keeps a waiting schedule. The follow-up itself is input too: the daemon removes its
+/// schedule before it delivers it, and the goal continues again.
+pub async fn refresh_worker_resume_schedule(session_id: &JsString) -> Result<(), CallbackError> {
     let Some(pipe) = WORKER_PIPE.get() else {
         return Ok(());
     };
@@ -45,11 +47,14 @@ pub async fn cancel_worker_resume_schedule(session_id: &JsString) -> Result<(), 
     if resume.paused_session().as_ref() != Some(session_id) {
         return Ok(());
     }
-    pipe.rpc
-        .request("cancel_scheduled_resume", pi_js_compat::js_json!({}))
+    let waits = pipe
+        .rpc
+        .request("has_scheduled_resume", pi_js_compat::js_json!({}))
         .await
         .map_err(CallbackError::from)?;
-    *resume.paused_session() = None;
+    if waits.as_bool() != Some(true) {
+        *resume.paused_session() = None;
+    }
     Ok(())
 }
 
@@ -67,8 +72,8 @@ pub fn last_turn_scheduled_resume<'a>(messages: impl Iterator<Item = &'a AgentMe
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleResumeParams {
-    at: JsString,
-    prompt: JsString,
+    at: Option<JsString>,
+    prompt: Option<JsString>,
 }
 
 async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentToolResult, HandlerError> {
@@ -79,14 +84,33 @@ async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentT
         .ok_or_else(|| HandlerError::new("schedule_resume requires a daemon worker"))?;
     let resume = &pipe.scheduled_resume;
     let _request = resume.request.lock().await;
-    let payload = pi_js_compat::js_json!({"at":params.at,"prompt":params.prompt});
+    let (at, prompt) = match (params.at, params.prompt) {
+        (Some(at), Some(prompt)) => (at, prompt),
+        (None, None) => {
+            pipe.rpc
+                .request("cancel_scheduled_resume", pi_js_compat::js_json!({}))
+                .await
+                .map_err(HandlerError::new)?;
+            *resume.paused_session() = None;
+            return Ok(crate::core::tools::result::text_result(
+                "No schedule waits now.",
+                JsValue::Null,
+            ));
+        }
+        _ => {
+            return Err(HandlerError::new(
+                "schedule_resume needs both at and prompt, or neither to cancel",
+            ));
+        }
+    };
+    let payload = pi_js_compat::js_json!({"at":at,"prompt":prompt});
     pipe.rpc
         .request(SCHEDULE_RESUME_TOOL, payload)
         .await
         .map_err(HandlerError::new)?;
     *resume.paused_session() = Some(session_id);
     Ok(crate::core::tools::result::text_result(
-        "Scheduled. Tell the user, then call end_turn now. Do not continue the goal in this turn. Any message that arrives before that time cancels this schedule: after you handle the message, call schedule_resume again if you still need it.",
+        "Scheduled. Tell the user, then call end_turn now. Do not continue the goal in this turn. A message that arrives before that time does not change this schedule: handle the message and end the turn. If it makes the follow-up unnecessary, call schedule_resume without arguments to cancel.",
         JsValue::Null,
     ))
 }
@@ -95,14 +119,13 @@ pub fn worker_resume_tool(session_id: JsString) -> ToolDefinition {
     ToolDefinition {
         name: SCHEDULE_RESUME_TOOL.to_owned(),
         label: "Schedule Resume".into(),
-        description: "Schedule this session to resume at an absolute RFC3339 date and time with an offset. Supply the prompt for that turn. This ends current work until the next incoming prompt.".into(),
+        description: "Schedule this session to resume at an absolute RFC3339 date and time with an offset. Supply the prompt for that turn. This ends current work until the next incoming prompt. A new call replaces the waiting schedule; a call without arguments cancels it.".into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
                 "at": {"type": "string", "format": "date-time", "description": "Absolute RFC3339 date and time, including offset"},
                 "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank prompt to deliver when this session resumes"}
             },
-            "required": ["at", "prompt"],
             "additionalProperties": false
         }),
         prompt_snippet: None,

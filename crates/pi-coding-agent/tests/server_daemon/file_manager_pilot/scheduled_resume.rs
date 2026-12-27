@@ -145,7 +145,7 @@ async fn managed_scheduled_resume_delivers_once_after_unload() {
 }
 
 #[tokio::test]
-async fn managed_scheduled_resume_yields_to_earlier_main_mail() {
+async fn managed_scheduled_resume_follows_earlier_main_mail() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client, original_runtime, deadline) = schedule_and_unload(&fixture).await;
     let host = start_daemon_session(&fixture, &mut client).await;
@@ -170,6 +170,10 @@ async fn managed_scheduled_resume_yields_to_earlier_main_mail() {
 
     let until = (deadline + Duration::from_secs(2)).duration_since(jiff::Timestamp::now());
     tokio::time::sleep(Duration::try_from(until).expect("deadline observation window remains")).await;
-    assert_eq!(mail_receipts(&fixture), [receipt]);
+    let receipts = mail_receipts(&fixture);
+    assert_eq!(receipts.len(), 2, "{receipts:?}");
+    assert_eq!(receipts[0], receipt);
+    assert_eq!(receipts[1]["mail"]["relayed"]["message"]["body"], PROMPT);
+    assert!(receipts[1]["receivedAtMs"].as_i64().unwrap() >= deadline.as_millisecond());
     fixture.stop(&mut server).await;
 }

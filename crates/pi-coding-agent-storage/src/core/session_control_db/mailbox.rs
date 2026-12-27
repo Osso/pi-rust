@@ -27,16 +27,12 @@ use claims::runtime_mailbox_claimant_is_live;
 pub use remote_parent::{is_relay_parent_request, route_remote_parent_request};
 use session_health::upsert_session_health_for_listener;
 
-pub(super) use claims::{
-    RuntimeMailboxCandidate, candidate_authority_is_current, read_pending_relay_text_for_recipient,
-};
+pub(super) use claims::{RuntimeMailboxCandidate, candidate_authority_is_current};
 pub use claims::{
     claim_runtime_mailbox_messages, has_pending_main_mail, has_pending_runtime_mailbox_message,
     read_pending_relay_text, recover_dead_runtime_mailbox_claims, take_runtime_mailbox_messages_for_delivery,
 };
-pub(crate) use claims::{
-    has_deliverable_runtime_mailbox_message, has_pending_coordination_mail, is_coordination_payload, is_relay_main_text,
-};
+pub(crate) use claims::{has_pending_coordination_mail, is_coordination_payload, is_relay_main_text};
 pub use delivery::{
     RuntimeMailboxDeliveryRead, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
     fail_runtime_mailbox_message, list_pending_runtime_mailbox_session_ids, list_runtime_mailbox_messages,
