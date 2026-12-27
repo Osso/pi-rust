@@ -97,7 +97,7 @@ async fn required_request_auth_adds_login_guidance_for_a_bearer_provider_without
     fixture.session.dispose();
     assert_eq!(
         failure.message(),
-        &pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("openai").unwrap()
+        &pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("openai")
     );
 }
 

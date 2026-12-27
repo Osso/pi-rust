@@ -386,7 +386,7 @@ fn select_session_model(
     let fallback_message = if result.model.is_none() {
         Some(match result.fallback_message {
             Some(message) => message,
-            None => format_no_models_available_message().map_err(CallbackError::from)?,
+            None => format_no_models_available_message(),
         })
     } else {
         None

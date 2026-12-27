@@ -307,8 +307,9 @@ impl AgentSession {
     pub(super) fn missing_auth_error(&self, model: &Model) -> AgentSessionError {
         let members = self.inner.model_registry.pool_member_providers(model);
         if !members.is_empty() {
-            return crate::core::auth_guidance::format_no_pool_member_api_key_message(&model.id, &members)
-                .map_or_else(AgentSessionError::from, error);
+            return error(crate::core::auth_guidance::format_no_pool_member_api_key_message(
+                &model.id, &members,
+            ));
         }
         if self.inner.model_registry.is_using_oauth(model) {
             return error(format!(
@@ -317,7 +318,7 @@ impl AgentSession {
             ));
         }
         let login = self.inner.model_registry.login_provider_id(&model.provider);
-        crate::core::auth_guidance::format_no_api_key_found_message(&login).map_or_else(AgentSessionError::from, error)
+        error(crate::core::auth_guidance::format_no_api_key_found_message(&login))
     }
 
     pub(super) fn finish_exhausted_retry(&self, message: &AssistantMessage) {

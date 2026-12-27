@@ -138,7 +138,7 @@ async fn prompt_and_idle_steer_with_placeholder_model_report_auth_guidance() {
     let result = create_session_without_model_credentials(temp.path()).await;
     assert_eq!(
         result.model_fallback_message.as_ref(),
-        Some(pi_coding_agent::core::auth_guidance::format_no_models_available_message().unwrap()).as_ref()
+        Some(pi_coding_agent::core::auth_guidance::format_no_models_available_message()).as_ref()
     );
     assert_eq!(result.session.model().id, "unknown");
     assert_eq!(
@@ -155,7 +155,7 @@ async fn prompt_and_idle_steer_with_placeholder_model_report_auth_guidance() {
         .steer_from("hello", Some(&[]), pi_ai::types::InputSource::Rpc)
         .await
         .expect_err("idle steer requires auth");
-    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown").unwrap();
+    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown");
     assert_eq!((prompt.message(), steer.message()), (&expected, &expected));
     result.session.dispose();
 }

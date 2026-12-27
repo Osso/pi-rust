@@ -104,12 +104,7 @@ mod list_model_output_tests {
     async fn list_models_empty_no_match_and_availability_error() {
         let console = Console::default();
         list_models(&Catalog(Ok(Vec::new())), None, &console).await.unwrap();
-        let docs = pi_coding_agent::config::get_docs_path().unwrap();
-        let expected = pi_js_compat::js_format!(
-            "No models available. Use /login to log into a provider via OAuth or API key. See:\n  {}/providers.md\n  {}/models.md\n",
-            docs,
-            docs
-        );
+        let expected = JsString::from("No models available. Use /login to log into a provider via OAuth or API key.\n");
         assert_eq!(*console.0.lock().unwrap(), vec![("stdout", expected)]);
         let console = Console::default();
         let catalog = Catalog(Ok(vec![model("gpt", "openai", 1000.0, 100.0, false, false)]));
@@ -299,7 +294,7 @@ async fn runtime_factory_creates_services_and_reports_missing_models() {
 
     assert_eq!(
         result.model_fallback_message.as_ref(),
-        Some(format_no_models_available_message().unwrap()).as_ref()
+        Some(format_no_models_available_message()).as_ref()
     );
     assert_eq!(result.services.cwd, cwd_string);
     assert!(

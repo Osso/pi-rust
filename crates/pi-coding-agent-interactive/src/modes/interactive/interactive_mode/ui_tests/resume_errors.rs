@@ -270,7 +270,7 @@ fn remove_faux_credentials(mode: &InteractiveMode) -> JsString {
     let registry = mode.session().model_registry().clone();
     registry.auth_storage().logout("faux").unwrap();
     registry.unregister_provider("faux").unwrap();
-    let expected_error = crate::core::auth_guidance::format_no_api_key_found_message("faux").unwrap();
+    let expected_error = crate::core::auth_guidance::format_no_api_key_found_message("faux");
     assert_eq!(
         mode.session().validate_model_authentication().unwrap_err().message(),
         &expected_error

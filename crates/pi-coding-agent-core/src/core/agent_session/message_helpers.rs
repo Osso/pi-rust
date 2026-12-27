@@ -276,8 +276,7 @@ pub(super) fn estimate_current_tokens(messages: &[AgentMessage], use_provider_us
 
 pub(super) fn normalize_required_request_auth_error(message: JsString, provider: &str) -> AgentSessionError {
     if message.starts_with("No API key found") {
-        return crate::core::auth_guidance::format_no_api_key_found_message(provider)
-            .map_or_else(AgentSessionError::from, error);
+        return error(crate::core::auth_guidance::format_no_api_key_found_message(provider));
     }
     error(message)
 }

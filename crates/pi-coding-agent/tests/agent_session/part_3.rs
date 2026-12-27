@@ -440,7 +440,7 @@ async fn navigate_tree_with_placeholder_model_checks_entry_and_runs_hook_before_
         .navigate_tree(&target, summarize.clone())
         .await
         .expect_err("built-in summary requires auth");
-    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown").unwrap();
+    let expected = pi_coding_agent::core::auth_guidance::format_no_api_key_found_message("unknown");
     assert_eq!(error.message(), &expected);
     assert_eq!(tree_hook_calls.load(Ordering::SeqCst), 1);
     assert_eq!(session.session_manager().get_leaf_id(), Some(&old_leaf));

@@ -47,12 +47,11 @@ pub(crate) fn guidance_payload() -> Value {
     use pi_coding_agent::core::auth_guidance;
     let no_api_key: Vec<pi_js_compat::js_json::JsString> = ["anthropic", "unknown", ""]
         .iter()
-        .map(|provider| auth_guidance::format_no_api_key_found_message(provider).unwrap())
+        .map(|provider| auth_guidance::format_no_api_key_found_message(provider))
         .collect();
     json!({
-        "loginHelp": auth_guidance::get_provider_login_help().unwrap(),
-        "noModels": auth_guidance::format_no_models_available_message().unwrap(),
-        "noModelSelected": auth_guidance::format_no_model_selected_message().unwrap(),
+        "noModels": auth_guidance::format_no_models_available_message(),
+        "noModelSelected": auth_guidance::format_no_model_selected_message(),
         "noApiKey": no_api_key,
     })
 }

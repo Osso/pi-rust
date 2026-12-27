@@ -42,7 +42,7 @@ pub async fn list_models(
 ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
     let models = runtime.get_available()?;
     if models.is_empty() {
-        let message = format_no_models_available_message().map_err(crate::config::ConfigError::into_native_error)?;
+        let message = format_no_models_available_message();
         io.stdout(&pi_js_compat::js_format!("{}\n", message));
         return Ok(());
     }
