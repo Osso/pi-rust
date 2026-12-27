@@ -535,8 +535,11 @@ fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
     assert_success(&session.command(json!({"id":"first", "type":"prompt", "message":"Resume later"})));
     let schedule = respond_to_resume_request(&mut session, "schedule_resume");
     assert_eq!(schedule["payload"], params);
-    let outcome = session.rust.wait_for(|line| line.contains("Scheduled. Tell the user"));
-    assert!(outcome.contains("end_turn"), "{outcome}");
+    let outcome = session.rust.wait_for(|line| line.contains("Scheduled. Only the work"));
+    assert!(
+        outcome.contains("Do all other work of the request or goal now"),
+        "{outcome}"
+    );
     session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
 
     session.send(r#"{"id":"prompt","type":"prompt","message":"Work now instead"}"#);

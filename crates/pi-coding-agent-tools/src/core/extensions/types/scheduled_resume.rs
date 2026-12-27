@@ -110,7 +110,7 @@ async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentT
         .map_err(HandlerError::new)?;
     *resume.paused_session() = Some(session_id);
     Ok(crate::core::tools::result::text_result(
-        "Scheduled. Tell the user, then call end_turn now. Do not continue the goal in this turn. A message that arrives before that time does not change this schedule: handle the message and end the turn. If it makes the follow-up unnecessary, call schedule_resume without arguments to cancel.",
+        "Scheduled. Only the work that needs this time waits. Do all other work of the request or goal now, in this turn: the goal does not continue by itself while the schedule waits. When no such work remains, tell the user what waits and end the turn. A message that arrives before that time does not change this schedule. If the follow-up becomes unnecessary, call schedule_resume without arguments to cancel.",
         JsValue::Null,
     ))
 }
