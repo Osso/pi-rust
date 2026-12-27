@@ -113,6 +113,11 @@ def measure(path, since, counts, works_on):
             model[kind] += 1
 
 
+def newest_copies(paths):
+    """One file per session: a moved project can hold a second copy in a .pi-move-* directory."""
+    return list({path.stem: path for path in sorted(paths, key=lambda path: path.stat().st_mtime)}.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sessions", type=pathlib.Path, nargs="+", help="session directories, searched recursively")
@@ -121,7 +126,7 @@ def main():
     arguments = parser.parse_args()
     counts = collections.defaultdict(collections.Counter)
     works_on = []
-    files = [path for root in arguments.sessions for path in root.rglob("*.jsonl") if ".pi-move-" not in str(path)]
+    files = newest_copies(path for root in arguments.sessions for path in root.rglob("*.jsonl"))
     for path in files:
         measure(path, arguments.since, counts, works_on)
     print(f"{len(files)} files")

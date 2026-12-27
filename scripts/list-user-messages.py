@@ -55,7 +55,7 @@ def list_messages(path, since, width):
             last = message
             names = [block["name"] for block in message["content"] if block["type"] == "toolCall"]
             calls += len(names)
-        if message["role"] != "user":
+        if message["role"] != "user" or message.get("inputSource") == "extension":
             continue
         text = " ".join(text_of(message["content"]).split())
         if not text or text.startswith("From: - "):
@@ -67,13 +67,18 @@ def list_messages(path, since, width):
         calls = 0
 
 
+def newest_copies(paths):
+    """One file per session: a moved project can hold a second copy in a .pi-move-* directory."""
+    return list({path.stem: path for path in sorted(paths, key=lambda path: path.stat().st_mtime)}.values())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sessions", type=pathlib.Path, nargs="+", help="session directories, searched recursively")
     parser.add_argument("--since", default="", help="ignore messages before this ISO time")
     parser.add_argument("--width", type=int, default=400, help="longest printed message text (default: 400)")
     arguments = parser.parse_args()
-    files = [path for root in arguments.sessions for path in root.rglob("*.jsonl") if ".pi-move-" not in str(path)]
+    files = newest_copies(path for root in arguments.sessions for path in root.rglob("*.jsonl"))
     found = sorted(line for path in files for line in list_messages(path, arguments.since, arguments.width))
     print("\n".join(found))
     print(f"{len(found)} messages in {len(files)} files")
