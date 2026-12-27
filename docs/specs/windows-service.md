@@ -82,21 +82,20 @@ pi server on agent-server is also outside those deploys: tell Maintenance when i
    cp ../target/release/pi.exe ../install/bin/pi.exe.new
    ```
 
-3. Replace the file in an elevated PowerShell. Tools cannot do this step while the user is logged
-   on: `Stop-Service` fails with `Cannot open PiServer service on computer '.'` (access denied).
+3. Run `scripts/update-windows-service.ps1 -ExpectedSha256 <hash of pi.exe.new>` elevated. Tools
+   cannot stop the service while the user is logged on (`OpenService FAILED 5: Access is denied`);
+   the user must accept the UAC prompt:
 
    ```powershell
-   $ErrorActionPreference = 'Stop'
-   $bin = 'C:\Users\adeia\Projects\pi-native-worker\install\bin'
-   Stop-Service PiServer
-   Move-Item -Force "$bin\pi.exe" "$bin\pi.exe.rollback"
-   Move-Item "$bin\pi.exe.new" "$bin\pi.exe"
-   Start-Service PiServer
-   Get-FileHash "$bin\pi.exe"
+   Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File "<script>" -ExpectedSha256 <hash>'
    ```
 
-4. Compare the hash with the build, then run `pi.exe server health` and check the `hello` features.
-   To roll back, stop the service, move `pi.exe.rollback` back to `pi.exe` and start the service.
+   Stopping the service ends every process of the server, so the script starts a one-time SYSTEM
+   task that does the work and removes itself. The task refuses a wrong hash and a running
+   `Wow.exe` before it stops the service. It keeps the old file as `pi.exe.rollback`. When a step
+   fails or the new server does not stay running, it restores the old file and starts the service.
+4. Read the last line of `install\update.log` (`RESULT updated`), then run `pi.exe server health`
+   and check the `hello` features.
 
 A second server for a test needs its own `LOCALAPPDATA`: the pipe name comes from it. With only
 `PI_CODING_AGENT_DIR` changed, clients reach the installed server.
@@ -122,6 +121,8 @@ A second server for a test needs its own `LOCALAPPDATA`: the pipe name comes fro
 - `crates/pi-coding-agent/tests/windows_service.rs` — Windows: launch with environment, working
   directory and appended log, whole-tree termination; ignored S4U test run from a SYSTEM
   scheduled task (`PI_S4U_TEST_USER=adeia`, `--include-ignored`).
+- `scripts/test-update-windows-service.ps1` — Windows, no elevation: the update task with a fake
+  service (success, wrong hash, running game, refused stop, refused start, crashing server).
 - Live proof on alessio-desktop (2026-12-15): console-session launch, GUI program in session 1,
   `Restart-Service`, restart after killing the server.
 
