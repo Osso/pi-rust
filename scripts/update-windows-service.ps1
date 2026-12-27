@@ -28,16 +28,17 @@ function Update-PiServer {
         $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
         if ($actual -ne $ExpectedSha256) { throw "$Path has SHA-256 $actual, expected $ExpectedSha256" }
     }
-    function Get-ServicePath { (Get-CimInstance Win32_Service -Filter "Name='PiServer'").PathName }
+    # Not Win32_Service: one query took 30 s on alessio-desktop.
+    function Get-ServicePath { Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Services\PiServer' -Name ImagePath }
     function Set-ServicePath([string]$CommandLine) {
-        $service = Get-CimInstance Win32_Service -Filter "Name='PiServer'"
-        $code = (Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{ PathName = $CommandLine }).ReturnValue
-        if ($code -ne 0) { throw "changing the service path failed with code $code" }
+        # Windows PowerShell passes inner quotes to a program only when they are escaped.
+        $output = sc.exe config PiServer binPath= $CommandLine.Replace('"', '\"')
+        if ((Get-ServicePath) -ne $CommandLine) { throw "changing the service path failed: $output" }
+        Write-Log "service path: $CommandLine"
     }
     function Get-ServerPid {
-        $service = Get-CimInstance Win32_Service -Filter "Name='PiServer'"
-        if ($service.State -ne 'Running') { return $null }
-        (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($service.ProcessId) AND Name='pi.exe'").ProcessId
+        $servicePid = [regex]::Match("$(sc.exe queryex PiServer)", 'PID\s*:\s*(\d+)').Groups[1].Value
+        (Get-CimInstance Win32_Process -Filter "ParentProcessId=$servicePid AND Name='pi.exe'").ProcessId
     }
     function Assert-ServerStays {
         Start-Sleep -Seconds $ObserveSeconds
@@ -56,9 +57,11 @@ function Update-PiServer {
         # Check the copy: the user can change the staged file at any time.
         Copy-Item -Force -LiteralPath $Staged -Destination $new
         Assert-Sha256 $new
+        Write-Log 'staged file copied, hash correct'
         if (Get-Process -Name Wow -ErrorAction SilentlyContinue) { throw 'Wow.exe runs' }
         $stopped = $true
         Stop-Service PiServer
+        Write-Log 'service stopped'
         if (Test-Path -LiteralPath $current) {
             Move-Item -Force -LiteralPath $current -Destination $rollback
             $saved = $true
@@ -67,6 +70,7 @@ function Update-PiServer {
         $installed = $true
         Set-ServicePath "`"$current`" server --windows-service $User `"$Target\logs\server.log`""
         Start-Service PiServer
+        Write-Log 'service started'
         Assert-ServerStays
         Write-Log 'RESULT updated'
     } catch {

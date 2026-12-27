@@ -16,17 +16,15 @@ function Start-Service {
 }
 function Get-Process { if ('@FAIL@' -eq 'wow') { 'Wow' } }
 function Get-CimInstance {
-    param($Class, $Filter)
-    if ($Class -eq 'Win32_Service') { return [pscustomobject]@{ State = 'Running'; ProcessId = 1; PathName = Get-Content -LiteralPath '@ROOT@\service-path' } }
     $id = 7
     if ('@FAIL@' -eq 'crash') { $id = Get-Random }
     [pscustomobject]@{ ProcessId = $id }
 }
-function Invoke-CimMethod {
-    param($InputObject, $MethodName, $Arguments)
-    if ('@FAIL@' -eq 'path' -and $Arguments.PathName -like '*server.log*') { return [pscustomobject]@{ ReturnValue = 2 } }
-    Set-Content -LiteralPath '@ROOT@\service-path' -Value $Arguments.PathName
-    [pscustomobject]@{ ReturnValue = 0 }
+function Get-ItemPropertyValue { Get-Content -LiteralPath '@ROOT@\service-path' }
+function sc.exe {
+    if ($args[0] -eq 'queryex') { return '        PID                : 1' }
+    if ('@FAIL@' -eq 'path' -and $args[3] -like '*server.log*') { return 'Access is denied.' }
+    Set-Content -LiteralPath '@ROOT@\service-path' -Value $args[3].Replace('\"', '"')
 }
 '@
 
