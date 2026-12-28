@@ -1,10 +1,20 @@
 #!/usr/bin/env python3
-"""Count sub-agents that gave their task to a nested sub-agent as their first action, per project and model."""
+"""Count sub-agents that gave their task to a nested sub-agent as their first action, per project, agent type and model."""
 
 import argparse
 import collections
 import json
+import re
 from pathlib import Path
+
+
+SPAWN_RESULT = re.compile(r"\((agent_\d+)\) \[type: ([^,\]]+)")
+
+
+def spawned_types(path):
+    """Agent types by agent ID, from the spawn results in one transcript."""
+    with path.open(errors="replace") as lines:
+        return {agent: kind for line in lines if "[type: " in line for agent, kind in SPAWN_RESULT.findall(line)}
 
 
 def read_child(path):
@@ -20,6 +30,9 @@ def read_child(path):
                 if not entry.get("parentSession"):
                     return None
                 child["day"] = entry.get("timestamp", "")[:10]
+                child["parent"] = Path(entry["parentSession"]).name
+            if entry.get("customType") == "child_assignment":
+                child["agent"] = (entry.get("data") or {}).get("agentId")
             message = entry.get("message") or {}
             if message.get("role") == "assistant":
                 add_reply(child, message)
@@ -45,14 +58,16 @@ def main():
     parser.add_argument("roots", nargs="+", type=Path, help="session folders")
     parser.add_argument("--since", default="2026-12-14", help="first day (YYYY-MM-DD)")
     options = parser.parse_args()
+    paths = [path for root in options.roots for path in root.rglob("*.jsonl")]
+    types = {path.name: spawned_types(path) for path in paths}
     groups = collections.defaultdict(list)
-    for root in options.roots:
-        for path in root.rglob("*.jsonl"):
-            child = read_child(path)
-            if child and child["requests"] and child["day"] >= options.since:
-                groups[(path.parent.name[-40:], child["model"])].append(child)
-    print("agents spawned first requests Mtokens start-median last-spawn-day folder model")
-    for (folder, model), children in sorted(groups.items(), key=lambda item: -len(item[1])):
+    for path in paths:
+        child = read_child(path)
+        if child and child["requests"] and child["day"] >= options.since:
+            kind = types.get(child["parent"], {}).get(child.get("agent"), "?")
+            groups[(path.parent.name[-40:], kind, child["model"])].append(child)
+    print("agents spawned first requests Mtokens start-median last-start-day last-spawn-day folder type model")
+    for (folder, kind, model), children in sorted(groups.items(), key=lambda item: -len(item[1])):
         spawners = [child for child in children if child["first_spawn"] is not None]
         starts = sorted(child["start"] for child in children)
         print(
@@ -62,8 +77,10 @@ def main():
             sum(child["requests"] for child in children),
             round(sum(child["tokens"] for child in children) / 1e6, 1),
             starts[len(starts) // 2],
+            max(child["day"] for child in children),
             max((child["day"] for child in spawners), default="-"),
             folder,
+            kind,
             model,
         )
 
