@@ -133,6 +133,40 @@ fn child_system_prompt_delegation_keeps_only_explore() {
 }
 
 #[test]
+fn pyrun_guideline_names_only_methods_whose_tool_is_active() {
+    let guideline = |tools: &[&str]| {
+        let prompt = build_system_prompt(&BuildSystemPromptOptions {
+            selected_tools: Some(tools.iter().map(|tool| (*tool).to_owned()).collect()),
+            ..options("/repo/project")
+        })
+        .unwrap()
+        .to_utf8_lossy();
+        prompt
+            .lines()
+            .find(|line| line.contains("Pi runtime bridge"))
+            .map(str::to_owned)
+    };
+    let main = [
+        "pyrun_eval",
+        "spawn_agent",
+        "list_agents",
+        "wait_agent",
+        "agent_viewer",
+        "send_agent_message",
+    ];
+    // The text of a main session is part of its prompt cache.
+    assert_eq!(
+        guideline(&main).unwrap(),
+        "- Use pi.agents.spawn(...), pi.agents.list(...), pi.agents.wait(), pi.agents.current(), pi.agents.select(agent_id) (non-interactive modes only; the user owns the TUI view), pi.messages.last(), pi.messages.enqueue(...), and pi.messages.send(...) for the supported Pi runtime bridge; pi.agents.wait() waits for any active agent and returns no agent output."
+    );
+    assert_eq!(
+        guideline(&["pyrun_eval", "spawn_agent"]).unwrap(),
+        "- Use pi.agents.spawn(...), pi.messages.last(), and pi.messages.enqueue(...) for the supported Pi runtime bridge."
+    );
+    assert_eq!(guideline(&["pyrun_eval"]), None);
+}
+
+#[test]
 fn includes_tool_snippets_only_for_selected_tools() {
     let prompt = build_system_prompt(&BuildSystemPromptOptions {
         selected_tools: Some(vec!["read".to_owned(), "dynamic_tool".to_owned()]),

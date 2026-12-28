@@ -56,11 +56,42 @@ fn append_date_and_cwd(prompt: &JsString, date: &JsString, cwd: &JsString) -> Js
     js_format!("{}\nCurrent date: {}\nCurrent working directory: {}", prompt, date, cwd)
 }
 
+/// The Pyrun bridge refuses a method while its tool is not active, so only usable methods are named.
+const PYRUN_AGENT_METHODS: [(&str, &str); 8] = [
+    ("spawn_agent", "pi.agents.spawn(...)"),
+    ("list_agents", "pi.agents.list(...)"),
+    ("wait_agent", "pi.agents.wait()"),
+    ("agent_viewer", "pi.agents.current()"),
+    (
+        "agent_viewer",
+        "pi.agents.select(agent_id) (non-interactive modes only; the user owns the TUI view)",
+    ),
+    ("pyrun_eval", "pi.messages.last()"),
+    ("pyrun_eval", "pi.messages.enqueue(...)"),
+    ("send_agent_message", "pi.messages.send(...)"),
+];
+
 fn build_pyrun_agent_guidelines(tools: &[&str]) -> Vec<JsString> {
     if !tools.contains(&"spawn_agent") || !tools.contains(&"pyrun_eval") {
         return Vec::new();
     }
-    vec!["Use pi.agents.spawn(...), pi.agents.list(...), pi.agents.wait(), pi.agents.current(), pi.agents.select(agent_id) (non-interactive modes only; the user owns the TUI view), pi.messages.last(), pi.messages.enqueue(...), and pi.messages.send(...) for the supported Pi runtime bridge; pi.agents.wait() waits for any active agent and returns no agent output.".into()]
+    let mut methods: Vec<&str> = PYRUN_AGENT_METHODS
+        .iter()
+        .filter(|(tool, _)| tools.contains(tool))
+        .map(|(_, method)| *method)
+        .collect();
+    let last = methods.pop().expect("the message methods are always listed");
+    let wait_note = if tools.contains(&"wait_agent") {
+        "; pi.agents.wait() waits for any active agent and returns no agent output"
+    } else {
+        ""
+    };
+    vec![js_format!(
+        "Use {}, and {} for the supported Pi runtime bridge{}.",
+        methods.join(", "),
+        last,
+        wait_note
+    )]
 }
 
 fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {
