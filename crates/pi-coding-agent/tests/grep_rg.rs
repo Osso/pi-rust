@@ -287,6 +287,20 @@ fn grep_worker_result(workspace: &std::path::Path, args: json::JsValue) -> json:
 }
 
 #[test]
+fn grep_finds_nul_bytes_in_a_binary_file() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("mesh.unit"), b"first\nid\x01\0\0\xffend\n").unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    for pattern in [r"(?-u)id\x01\x00\x00\xFF", r"id\x01\x{0}\x{00}", r"id\x01\u0000"] {
+        let result = grep_result(&tool, json!({"pattern": pattern, "path": "mesh.unit"}));
+        let text = grep_text(&result).to_utf8_lossy();
+        assert!(text.starts_with("mesh.unit:2: id\u{1}"), "{pattern}: {text}");
+    }
+    let absent = grep_result(&tool, json!({"pattern": r"id\x02\x00", "path": "mesh.unit"}));
+    assert_eq!(grep_text(&absent), "No matches found");
+}
+
+#[test]
 fn sandboxed_grep_matches_local_ripgrep() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

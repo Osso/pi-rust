@@ -117,6 +117,13 @@ fn record_match_line(matches: &mut MatchCollection, line: &str, search: &GrepSea
     matches.add(entry, search.effective_limit, search.context)
 }
 
+/// ripgrep refuses a pattern with a NUL byte unless it treats binary files as text.
+fn has_nul_escape(pattern: &JsString) -> bool {
+    [r"\x00", r"\x{0}", r"\x{00}", r"\u0000"]
+        .iter()
+        .any(|escape| pattern.contains(*escape))
+}
+
 fn rg_arguments(search: &GrepSearch) -> Vec<JsString> {
     let input = &search.input;
     let mut args = vec![
@@ -136,6 +143,8 @@ fn rg_arguments(search: &GrepSearch) -> Vec<JsString> {
     }
     if input.literal {
         args.push("--fixed-strings".into());
+    } else if has_nul_escape(&input.pattern) {
+        args.push("--text".into());
     }
     if let Some(glob) = input.glob.as_ref().filter(|glob| !glob.is_empty()) {
         args.extend(grep_glob_args(glob));
