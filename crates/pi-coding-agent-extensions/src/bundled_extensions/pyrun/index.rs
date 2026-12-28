@@ -55,13 +55,10 @@ enum PyrunGuideline {
 }
 use PyrunGuideline::{AnyRunner, PyrunJsonl};
 
-const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 19] = [
+const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 17] = [
     AnyRunner("Use host to run Pyrun on another pi server machine; cwd can select its working directory."),
     AnyRunner(
         "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file.",
-    ),
-    AnyRunner(
-        "Pi delegates Python/Pyrun runtime semantics to the Pyrun JSONL runner; Pi does not implement helper behavior locally.",
     ),
     AnyRunner("Do not use MCP for Pi's built-in pyrun_eval path; use the JSONL runner boundary."),
     AnyRunner("Use pi.footer.snapshot() to read the current Pi footer snapshot inside Pyrun."),
@@ -78,7 +75,7 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 19] = [
         "Use pi.commands.list() to list slash commands and pi.commands.run(name, args=\"\") to run registered slash commands from Pyrun.",
     ),
     PyrunJsonl(
-        "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them.",
+        "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time, collections, glob, hashlib, shutil, struct and difflib are preloaded; import other modules.",
     ),
     AnyRunner(
         "When a bwrap sandbox profile is active, Pyrun executes inside that sandbox and Pi bridge helpers are unavailable.",
@@ -87,13 +84,10 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 19] = [
         "run.<program>(*args) executes immediately, sends stdout/stderr to the tool output by default, and returns ONLY the exit code (int). Example: `exit_code = run.git('status')`.",
     ),
     PyrunJsonl(
-        "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `result = cli.git('status').capture().run()`.",
+        "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `result = cli.git('status').cwd(repo).env(KEY='value').capture().run()`.",
     ),
     PyrunJsonl(
         "Use tools.ssh({ host, user, port, password }) for SSH commands that need password auth; it wraps sshpass automatically.",
-    ),
-    PyrunJsonl(
-        "run.* and cli.*.run() display output through the tool result and return only the exit code. Use cli.*.capture().run() for captured stdout/stderr and structured command results.",
     ),
     AnyRunner(
         "Agents MUST NOT rerun the same command only to recover logs; inspect the saved CommandResult/full logs instead.",

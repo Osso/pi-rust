@@ -35,7 +35,7 @@ async fn the_model_gets_the_language_guide_of_pyrun_rs_only() {
     let print_guide = r#"[ "$1" = --guide ] && printf '# Guide\n\n| a | b |\n'"#;
 
     let cpython = register_with_runner(dir.path(), "pyrun-jsonl", print_guide).await;
-    assert_eq!(cpython.len(), 19);
+    assert_eq!(cpython.len(), 17);
     assert!(!cpython.iter().any(|line| line.contains("# Guide")));
 
     let pyrun_rs = register_with_runner(dir.path(), "pyrun-rs-jsonl", print_guide).await;
@@ -49,7 +49,6 @@ async fn the_model_gets_the_language_guide_of_pyrun_rs_only() {
         "run.<program>",
         "cli.<program>",
         "Use tools.ssh",
-        "run.* and cli.*.run()",
         "Do not compose shell strings",
     ];
     let without_helpers: Vec<String> = cpython

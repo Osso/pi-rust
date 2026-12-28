@@ -94,9 +94,9 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
         ))
     );
     let guidelines = tool.prompt_guidelines.as_ref().unwrap();
-    assert_eq!(guidelines.len(), 19);
+    assert_eq!(guidelines.len(), 17);
     assert!(guidelines.iter().any(|line| {
-        line == "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them."
+        line == "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time, collections, glob, hashlib, shutil, struct and difflib are preloaded; import other modules."
     }));
     assert!(guidelines.iter().any(|line| {
         line == "Each pyrun_eval runs in its own Python process, which ends with the call. Keep state that a later call needs in a file."
