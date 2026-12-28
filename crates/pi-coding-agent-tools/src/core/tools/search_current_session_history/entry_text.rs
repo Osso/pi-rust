@@ -133,6 +133,13 @@ pub(super) enum SearchableEntry<'a> {
     Summary(&'static str, Option<&'a JsString>),
 }
 
+/// The entry types for which `searchable_entry` returns a value.
+pub(super) fn is_searchable_type(kind: &JsString) -> bool {
+    ["message", "custom_message", "compaction", "branch_summary"]
+        .iter()
+        .any(|searchable| kind == *searchable)
+}
+
 pub(super) fn searchable_entry(object: &JsObject) -> Option<SearchableEntry<'_>> {
     let kind = object.get("type")?.as_string()?;
     if kind == "message" {

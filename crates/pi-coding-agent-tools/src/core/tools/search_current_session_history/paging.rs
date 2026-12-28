@@ -1,5 +1,6 @@
 //! Search execution: indexing entries, matching, page selection with context entries, and the result payload.
 
+use super::line_filter::LineFilter;
 use super::*;
 
 #[cfg(test)]
@@ -25,21 +26,33 @@ fn index_searchable_entries<'a>(
     options: &HistorySearchOptions,
 ) -> Result<SearchIndex<'a>, ToolError> {
     let matches = options.normalized_query.lowercase_field_matcher();
+    let line_filter = LineFilter::new(&options.normalized_query);
     let mut entries = Vec::new();
     let reader = source
         .session
-        .scan_reverse(options.since, options.until, |position, entry| {
-            let object = entry.object();
-            let Some(searchable) = entry_text::searchable_entry(&object) else {
-                return;
-            };
-            let matched = searchable.matches(&matches);
-            entries.push(IndexedEntry {
-                matched,
-                id: entry.id().cloned(),
-                position,
-            });
-        })
+        .scan_reverse(
+            options.since,
+            options.until,
+            |line| line_filter.may_match(line),
+            |position, entry| {
+                let (id, matched) = match entry {
+                    ScannedEntry::Skipped { id, entry_type } => {
+                        if !entry_type.is_some_and(|kind| entry_text::is_searchable_type(&kind)) {
+                            return;
+                        }
+                        (id, false)
+                    }
+                    ScannedEntry::Decoded(entry) => {
+                        let object = entry.object();
+                        let Some(searchable) = entry_text::searchable_entry(&object) else {
+                            return;
+                        };
+                        (entry.id().cloned(), searchable.matches(&matches))
+                    }
+                };
+                entries.push(IndexedEntry { matched, id, position });
+            },
+        )
         .map_err(|cause| ToolError::new(cause.message()))?;
     if !options.newest_first {
         entries.reverse();

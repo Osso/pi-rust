@@ -11,7 +11,7 @@ mod memory_tests;
 mod restore;
 mod search;
 pub use restore::RestoreHistory;
-pub use search::{HistoryPageReader, HistoryPosition};
+pub use search::{HistoryPageReader, HistoryPosition, ScannedEntry};
 use std::io::{Read, Seek, SeekFrom};
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
@@ -68,21 +68,38 @@ impl ReverseEntries {
     }
 
     /// Next ancestor with id `expected` (any entry when `None`) that `keep` accepts, newest first.
-    /// Follow the parent link even when a filter rejects this line. Timestamps can run backwards.
     fn next_ancestor(
         &mut self,
         expected: &mut Option<JsString>,
         keep: &EntryFilter,
     ) -> Result<Option<(SessionEntry, FileRange)>, SessionManagerError> {
+        while let Some(ancestor) = self.next_ancestor_line(expected, keep)? {
+            if let Some(entry) = parse_entry(&ancestor.line) {
+                return Ok(Some((entry, ancestor.range)));
+            }
+            if expected.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
+    /// As `next_ancestor`, without decoding the payload.
+    /// Follow the parent link even when a filter rejects this line. Timestamps can run backwards.
+    fn next_ancestor_line(
+        &mut self,
+        expected: &mut Option<JsString>,
+        keep: &EntryFilter,
+    ) -> Result<Option<AncestorLine>, SessionManagerError> {
         while let Some((start, line)) = self.lines.read_line(&mut self.file).map_err(error)? {
-            let Some(link) = chain_link(&line, keep).filter(|link| link.follows(expected.as_ref())) else {
+            let Some(mut link) = chain_link(&line, keep).filter(|link| link.follows(expected.as_ref())) else {
                 continue;
             };
-            *expected = link.parent_id;
-            if link.accepted
-                && let Some(entry) = parse_entry(&line)
-            {
-                return Ok(Some((entry, FileRange { start, len: line.len() })));
+            *expected = link.parent_id.take();
+            if link.accepted {
+                let range = FileRange { start, len: line.len() };
+                let line = line.into_owned();
+                return Ok(Some(AncestorLine { link, range, line }));
             }
             if expected.is_none() {
                 return Ok(None);
@@ -240,9 +257,16 @@ impl EntryFilter {
 /// An excluded entry still connects its child to its parent.
 struct ChainLink {
     id: Option<JsString>,
+    entry_type: Option<JsString>,
     parent_id: Option<JsString>,
     accepted: bool,
     custom_type: Option<JsString>,
+}
+
+struct AncestorLine {
+    link: ChainLink,
+    range: FileRange,
+    line: Vec<u8>,
 }
 
 impl ChainLink {
@@ -258,6 +282,7 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
         let entry = parse_entry(line)?;
         return Some(ChainLink {
             id: entry.id().cloned(),
+            entry_type: Some(entry.entry_type()),
             parent_id: entry.parent_id().filter(|id| !id.is_empty()).cloned(),
             accepted: keep.accepts_entry(&entry),
             custom_type: entry.custom_type().cloned(),
@@ -268,6 +293,7 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
     }
     Some(ChainLink {
         id: skeleton.id.as_deref().map(JsString::from),
+        entry_type: skeleton.entry_type.as_deref().map(JsString::from),
         parent_id: skeleton
             .parent_id
             .as_deref()

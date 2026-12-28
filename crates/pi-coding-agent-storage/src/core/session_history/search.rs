@@ -15,6 +15,16 @@ enum Location {
     File(FileRange),
 }
 
+/// An entry of the reverse scan.
+pub enum ScannedEntry<'a> {
+    Decoded(&'a SessionEntry),
+    /// The stored line cannot match, so its payload was not decoded.
+    Skipped {
+        id: Option<JsString>,
+        entry_type: Option<JsString>,
+    },
+}
+
 pub struct HistoryPageReader<'a> {
     branch: &'a [SessionEntry],
     transcript: Option<ReverseEntries>,
@@ -45,11 +55,13 @@ impl HistorySession {
     }
 
     /// Visit every in-bounds ancestor in reverse order without retaining the decoded transcript.
+    /// A stored line that `may_match` rejects is not decoded: decoding takes most of the scan time.
     pub fn scan_reverse(
         &self,
         since: Option<f64>,
         until: Option<f64>,
-        mut visit: impl FnMut(HistoryPosition, &SessionEntry),
+        may_match: impl Fn(&[u8]) -> bool,
+        mut visit: impl FnMut(HistoryPosition, ScannedEntry<'_>),
     ) -> Result<HistoryPageReader<'_>, SessionManagerError> {
         let keep = EntryFilter::time_bounds(since, until);
         let (branch, path, mut parent) = match self {
@@ -58,14 +70,20 @@ impl HistorySession {
         };
         for (index, entry) in branch.iter().enumerate().rev() {
             if keep.accepts_entry(entry) {
-                visit(HistoryPosition(Location::Branch(index)), entry);
+                visit(HistoryPosition(Location::Branch(index)), ScannedEntry::Decoded(entry));
             }
         }
         let mut transcript = None;
         if matches!(self, Self::Parent { .. }) || (parent.is_some() && !path.is_empty()) {
             let mut reader = ReverseEntries::open(path)?;
-            while let Some((entry, range)) = reader.next_ancestor(&mut parent, &keep)? {
-                visit(HistoryPosition(Location::File(range)), &entry);
+            while let Some(AncestorLine { link, range, line }) = reader.next_ancestor_line(&mut parent, &keep)? {
+                let position = HistoryPosition(Location::File(range));
+                if !may_match(&line) {
+                    let ChainLink { id, entry_type, .. } = link;
+                    visit(position, ScannedEntry::Skipped { id, entry_type });
+                } else if let Some(entry) = parse_entry(&line) {
+                    visit(position, ScannedEntry::Decoded(&entry));
+                }
                 if parent.is_none() {
                     break;
                 }

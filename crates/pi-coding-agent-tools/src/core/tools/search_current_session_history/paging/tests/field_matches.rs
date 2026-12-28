@@ -58,3 +58,40 @@ fn parent_unicode_lowercase_matches_only_searched_text() {
         assert_eq!(details["entries"][0]["id"].as_string().unwrap(), "unicode", "{query:?}");
     }
 }
+
+#[test]
+fn text_stored_in_another_form_than_the_query_still_matches() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let history = r#"{"type":"message","id":"escaped","parentId":null,"message":{"role":"user","content":"\u0041lpha a\/b 5 \u212b"}}
+{"type":"message","id":"kelvin","parentId":"escaped","message":{"role":"user","content":"300 KELVIN"}}
+{"type":"message","id":"quoted","parentId":"kelvin","message":{"role":"user","content":"say \"hi\"\nC:\\dir Été"}}
+{"type":"message","id":"hosted","parentId":"quoted","message":{"role":"assistant","content":[{"type":"anthropicHostedTool","raw":{"type":"server_tool_use","name":"web_search","input":{"query":"HOSTED"}}}]}}
+{"type":"message","id":"plain","parentId":"hosted","message":{"role":"toolResult","toolName":"read","content":[{"type":"text","text":"Plain (text) 42"}]}}"#;
+    std::fs::write(file.path(), history.replace("KELVIN", "\u{212A}elvin")).unwrap();
+    let source = parent_source(&file);
+    let matched_ids = |query: &str| -> Vec<String> {
+        let params = serde_json::from_value(json!({"query":query})).unwrap();
+        let details = execute_search(&source, &params).unwrap().details.unwrap();
+        let entries = details["entries"].as_array().unwrap();
+        entries
+            .iter()
+            .map(|entry| entry["id"].as_string().unwrap().to_utf8_lossy())
+            .collect()
+    };
+    for (query, id) in [
+        ("alpha", "escaped"),
+        ("A/B", "escaped"),
+        ("å", "escaped"),
+        ("300 kelvin", "kelvin"),
+        ("say \"HI\"", "quoted"),
+        ("hi\"\nc:\\dir", "quoted"),
+        ("été", "quoted"),
+        ("hosted", "hosted"),
+        ("PLAIN (text)", "plain"),
+        ("42", "plain"),
+    ] {
+        assert_eq!(matched_ids(query), [id], "{query}");
+    }
+    // Text of the stored record that is not part of the entry's content is not a match.
+    assert!(matched_ids("parentId").is_empty());
+}

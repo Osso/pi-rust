@@ -21,13 +21,14 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::session_history::{HistoryPageReader, HistoryPosition, HistorySession};
+use crate::core::session_history::{HistoryPageReader, HistoryPosition, HistorySession, ScannedEntry};
 use crate::core::session_manager::SessionEntry;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 
 mod cursor;
 mod entry_text;
 mod excerpt;
+mod line_filter;
 mod paging;
 mod render;
 mod time_bounds;

@@ -101,9 +101,16 @@ fn history_walk_bounds_large_reverse_record_scratch() {
         let parent = HistorySession::Parent { path };
         let since = pi_js_compat::date::date_parse_utf16(JsString::from("2026-01-01T00:00:01Z").units());
         parent
-            .scan_reverse(Some(since), None, |_, entry| {
-                ids.push(entry.id().unwrap().clone());
-            })
+            .scan_reverse(
+                Some(since),
+                None,
+                |_| true,
+                |_, entry| {
+                    if let super::ScannedEntry::Decoded(entry) = entry {
+                        ids.push(entry.id().unwrap().clone());
+                    }
+                },
+            )
             .unwrap();
         assert_eq!(ids, ["cwd"]);
     });
