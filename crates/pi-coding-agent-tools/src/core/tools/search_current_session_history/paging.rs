@@ -134,14 +134,14 @@ fn next_cursor(options: &HistorySearchOptions, total_matches: usize, page: &Sear
 
 fn build_search_result(
     source: &HistorySearchSource,
-    details: SearchCurrentSessionHistoryDetails,
+    normalized_query: &JsString,
+    details: &SearchCurrentSessionHistoryDetails,
 ) -> Result<AgentToolResult, ToolError> {
-    let total_matches = details.total_matches;
-    let details_value = pi_js_compat::js_json::to_value(&details).map_err(|error| ToolError::new(error.to_string()))?;
-    let text = if total_matches == 0 {
+    let (details_value, page_text) = excerpt::render_fitting(details, normalized_query)?;
+    let text = if details.total_matches == 0 {
         source.kind.no_match_text().to_owned()
     } else {
-        pi_js_compat::js_json::stringify_lossless_pretty(&details_value)
+        page_text
     };
     Ok(text_result(text, details_value))
 }
@@ -165,7 +165,8 @@ pub(super) fn execute_search(
     let cursor = next_cursor(&options, match_indexes.len(), &page);
     build_search_result(
         source,
-        SearchCurrentSessionHistoryDetails {
+        &options.normalized_query,
+        &SearchCurrentSessionHistoryDetails {
             query,
             total_matches: match_indexes.len(),
             returned_matches: page.match_indexes.len(),

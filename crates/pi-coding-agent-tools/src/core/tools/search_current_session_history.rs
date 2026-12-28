@@ -27,6 +27,7 @@ use crate::modes::interactive::theme::{Theme, ThemeColor};
 
 mod cursor;
 mod entry_text;
+mod excerpt;
 mod paging;
 mod render;
 mod time_bounds;
@@ -70,7 +71,7 @@ struct SearchCurrentSessionHistoryParams {
     cursor: Option<JsString>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionHistorySearchEntry {
     id: JsString,
@@ -83,7 +84,7 @@ struct SessionHistorySearchEntry {
     compacted: Option<bool>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SearchCurrentSessionHistoryDetails {
     query: JsString,

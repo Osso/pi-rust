@@ -232,6 +232,45 @@ async fn matches_literal_multiline_and_escaped_characters_in_message_content() {
 }
 
 #[tokio::test]
+async fn a_page_of_long_entries_fits_the_visible_result_and_shows_each_match() {
+    let (_temp_dir, mut manager) = manager_fixture();
+    for index in 0..5 {
+        let text = format!(
+            "{}before NEEDLE {index} after{}",
+            "a \"b\"\n".repeat(4_000),
+            "c".repeat(9_000)
+        );
+        manager
+            .append_message(user_message(&text, index))
+            .expect("append long entry");
+    }
+    manager
+        .append_message(user_message("short needle", 9))
+        .expect("append short entry");
+    let manager = Arc::new(Mutex::new(manager));
+
+    let page = search(&manager, json!({ "query": "Needle" })).await;
+    let [pi_ai::types::TextOrImageContent::Text(text)] = page.content.as_slice() else {
+        panic!("expected one text result");
+    };
+    let size = text.text.to_utf8_lossy().len();
+    assert!((6_000..=10 * 1024).contains(&size), "{size}");
+    let contents = matched_contents(&page);
+    assert_eq!(contents.len(), 6);
+    for (index, content) in contents[..5].iter().enumerate() {
+        assert!(content.contains(&format!("before NEEDLE {index} after")), "{content}");
+        assert!(
+            content.starts_with("[... ") && content.ends_with(" characters omitted ...]"),
+            "{content}"
+        );
+    }
+    assert_eq!(contents[5], "short needle");
+
+    let one = search(&manager, json!({ "query": "needle", "limit": 1 })).await;
+    assert!(matched_contents(&one)[0].len() > 4 * contents[0].len());
+}
+
+#[tokio::test]
 async fn paginates_matches_while_returning_full_matching_content() {
     let (_temp_dir, mut manager) = manager_fixture();
     manager
