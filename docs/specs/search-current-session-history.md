@@ -6,7 +6,7 @@
 
 ### Search sources and matches
 - [x] Search only the active branch of the current session or the direct parent's persisted session. Parent search reads the file-owned leaf ancestry directly, without loading the parent into the child runtime.
-- [x] Require a persisted current session. Require child identity and a persisted parent session for parent search.
+- [x] Require a persisted current session. Require child identity and a persisted parent session for parent search. When the parent transcript file does not exist (its conversation has not started), say that the parent has no saved history (`parent_search_explains_a_parent_whose_conversation_has_not_started`).
 - [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, `custom_message` content, and summary text. Exclude `custom` records, thinking, signatures, images, and calls/results from either history-search tool.
 - [x] (2026-12-12) Index nested tool arguments without using one call frame per level. Visit array items in order and object keys in JavaScript enumeration order, each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` counts a match 10,000 levels deep without rendering that entry on the first page.
 - [x] (2026-12-12) Match each field separately. During indexing, borrow imported records and check argument keys and values without building a list of all search texts. Build output only for selected matches and neighbors.

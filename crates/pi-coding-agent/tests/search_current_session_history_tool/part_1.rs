@@ -625,6 +625,22 @@ async fn parent_search_omits_abandoned_branch_entries() {
 }
 
 #[tokio::test]
+async fn parent_search_explains_a_parent_whose_conversation_has_not_started() {
+    let (_temp_dir, manager) = manager_fixture();
+    let path = manager.get_session_file().cloned().expect("parent path");
+    let context = parent_context(Some(path), Some("child")).await;
+
+    let error = search_parent(json!({"query":"needle"}), context)
+        .await
+        .expect_err("unwritten parent transcript");
+
+    assert_eq!(
+        error.message,
+        "The parent session has no saved history: its transcript file does not exist. Continue without it."
+    );
+}
+
+#[tokio::test]
 async fn parent_search_streams_a_large_transcript_without_loading_it() {
     let (_temp_dir, mut manager) = manager_fixture();
     manager

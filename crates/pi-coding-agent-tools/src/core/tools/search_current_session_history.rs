@@ -12,6 +12,7 @@ use pi_agent_core::{
 use pi_ai::request::BoxFuture;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
+use pi_js_compat::node_fs::exists_sync;
 use pi_tui::tui::ComponentRef;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as SchemaValue;
@@ -290,6 +291,12 @@ fn resolve_parent_history_source(context: &ExtensionContext) -> Result<HistorySe
         .map(|target| target.session_path)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| ToolError::new("search_parent_session_history requires a persisted parent session"))?;
+    // Pi writes a transcript only when its conversation starts; a timer can start a child before that.
+    if !exists_sync(&parent_session_path) {
+        return Err(ToolError::new(
+            "The parent session has no saved history: its transcript file does not exist. Continue without it.",
+        ));
+    }
     Ok(HistorySearchSource {
         kind: SearchSourceKind::ParentSession,
         session: HistorySession::Parent {
