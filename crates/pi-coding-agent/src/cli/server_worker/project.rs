@@ -90,7 +90,7 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
         ),
         ("turn".into(), turn_summary(&worker.turn)),
         ("checkStatus".into(), JsValue::String("ok".into())),
-        ("eligibleToReceive".into(), JsValue::Bool(false)),
+        ("eligibleToReceive".into(), JsValue::Bool(true)),
     ]);
     if let Some(model) = &worker.project_model {
         summary.insert("model".into(), JsValue::String(model.clone()));

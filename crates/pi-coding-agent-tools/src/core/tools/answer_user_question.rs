@@ -7,7 +7,7 @@ use crate::core::extensions::types::{
 };
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
-    enqueue_stored_runtime_mailbox_message, record_user_question_answer,
+    USER_QUESTION_STORE_PATH, enqueue_stored_runtime_mailbox_message, read_user_question, record_user_question_answer,
 };
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use pi_agent_core::{
@@ -26,7 +26,6 @@ pub const NAME: &str = "answer_user_question";
 pub const LABEL: &str = "answer_user_question";
 pub const DESCRIPTION: &str = "Record an answer to a question sent by the user.";
 pub const PROMPT_SNIPPET: &str = "Answer user questions with answer_user_question";
-const USER_QUESTION_STORE_PATH: &str = "user-questions";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnswerUserQuestionToolInput {
@@ -176,12 +175,12 @@ impl ContextTool<Option<ExtensionContext>> for AnswerUserQuestionTool {
         Box::pin(async move {
             let params: AnswerUserQuestionToolInput =
                 js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
-            execute_answer_user_question(&params, context)
+            execute_answer_user_question(&params, context).await
         })
     }
 }
 
-fn execute_answer_user_question(
+async fn execute_answer_user_question(
     params: &AnswerUserQuestionToolInput,
     context: Option<ExtensionContext>,
 ) -> Result<AgentToolResult, ToolError> {
@@ -190,19 +189,54 @@ fn execute_answer_user_question(
     }
     let context =
         context.ok_or_else(|| ToolError::new("Cannot read properties of undefined (reading 'controlDbPath')"))?;
-    let control_db_path = context
-        .control_db_path()?
-        .filter(|path| !path.is_empty())
-        .ok_or_else(|| ToolError::new("answer_user_question requires a control database"))?;
-    let supervisor = read_supervisor_settings(&context)?;
-    match supervisor_route(&supervisor)? {
-        None => record_local_answer(&control_db_path, params)?,
-        Some(supervisor) => send_remote_user_question_answer(&control_db_path, &supervisor, params)?,
+    if let Some(rpc) = context.worker_rpc()? {
+        // The question store is on the host; a managed project has a private control database.
+        let payload = pi_js_compat::js_json!({"id":params.id,"answer":params.answer.clone()});
+        rpc.request(NAME, payload).await.map_err(ToolError::new)?;
+    } else {
+        let control_db_path = context
+            .control_db_path()?
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| ToolError::new("answer_user_question requires a control database"))?;
+        route_answer(&control_db_path, &read_supervisor_settings(&context)?, params)?;
     }
     Ok(super::result::text_result(
         js_format!("Recorded answer to user question {}.", js_number_to_string(params.id)),
         pi_js_compat::js_json!({"id":params.id,"answer":params.answer}),
     ))
+}
+
+/// Records the answer here, or sends it to the configured remote Supervisor host.
+fn route_answer(
+    control_db_path: &JsString,
+    supervisor: &JsObject,
+    params: &AnswerUserQuestionToolInput,
+) -> Result<(), ToolError> {
+    match supervisor_route(supervisor)? {
+        None => record_local_answer(control_db_path, params),
+        Some(supervisor) => send_remote_user_question_answer(control_db_path, &supervisor, params),
+    }
+}
+
+/// Daemon side of an answer from a managed project: it may answer only a question sent to it.
+pub fn answer_from_project(
+    control_db_path: &JsString,
+    sender: &JsString,
+    supervisor: &JsObject,
+    params: &AnswerUserQuestionToolInput,
+) -> Result<(), ToolError> {
+    if is_blank_answer(&params.answer) {
+        return Err(ToolError::new("answer_user_question answer must be nonblank"));
+    }
+    let question = read_user_question(control_db_path.clone(), params.id as i64)
+        .map_err(|error| ToolError::new(error.to_string()))?;
+    if question.is_some_and(|question| &question.target_session_id == sender) {
+        return record_local_answer(control_db_path, params);
+    }
+    match supervisor_route(supervisor)? {
+        None => Err(unknown_question_error(params.id)),
+        Some(supervisor) => send_remote_user_question_answer(control_db_path, &supervisor, params),
+    }
 }
 
 fn is_blank_answer(answer: &JsString) -> bool {

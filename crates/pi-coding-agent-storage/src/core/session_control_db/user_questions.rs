@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{ControlDbError, with_control_db};
 
+/// Mailbox store path of the messages that carry user questions and their answers.
+pub const USER_QUESTION_STORE_PATH: &str = "user-questions";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UserQuestionStatus {

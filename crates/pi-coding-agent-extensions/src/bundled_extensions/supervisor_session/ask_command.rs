@@ -11,8 +11,7 @@ use crate::core::extensions::types::{
     CommandHandler, ExtensionApi, ExtensionCommandContext, ExtensionUiContext, HandlerError, NotifyType,
 };
 use crate::core::session_control_db::{list_question_requests, list_user_questions};
-use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
-use crate::core::user_questions::ask_user_question;
+use crate::core::user_questions::{ask_user_question, list_askable_sessions};
 
 const USAGE: &str = "Usage: /ask [<session-id-prefix> <question>]";
 const DESCRIPTION: &str = "Ask another session a question; the answer shows in pi questions";
@@ -141,16 +140,10 @@ fn list_ask_targets(center: &QuestionCenter) -> Result<Vec<AskTarget>, JsString>
 }
 
 fn list_local_ask_targets(center: &QuestionCenter) -> Result<Vec<AskTarget>, JsString> {
-    let options = SessionDirectoryOptions {
-        include_ended: Some(false),
-        ..Default::default()
-    };
-    let sessions = list_sessions(&center.control_db_path, &options).map_err(control_db_error_message)?;
+    let sessions = list_askable_sessions(&center.control_db_path, center.supervisor_session_id.as_ref())
+        .map_err(control_db_error_message)?;
     Ok(sessions
         .into_iter()
-        .filter(|session| {
-            session.eligible_to_receive && center.supervisor_session_id.as_ref() != Some(&session.session_id)
-        })
         .map(|session| {
             let name = session.name.or(session.goal).or(session.cwd).unwrap_or_default();
             AskTarget {

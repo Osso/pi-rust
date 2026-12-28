@@ -92,6 +92,18 @@ pub(super) fn target(state: &ServerState, payload: &JsValue) -> io::Result<JsVal
     Ok(JsValue::Bool(wakeable))
 }
 
+/// Records a project main's answer in the question store of this host.
+pub(super) fn answer_user_question(sender: &JsString, payload: &JsValue) -> io::Result<JsValue> {
+    let answer = js_json::from_value(payload).map_err(io::Error::other)?;
+    let db = control_db_path().map_err(io::Error::other)?;
+    let supervisor = crate::cli::server_question_utils::supervisor_settings()
+        .map_err(io::Error::other)?
+        .unwrap_or_default();
+    crate::core::tools::answer_user_question::answer_from_project(&db, sender, &supervisor, &answer)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(JsValue::Null)
+}
+
 pub(super) async fn send(
     state: &ServerState,
     sender: JsString,

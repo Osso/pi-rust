@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use crate::shared_tool_context as tool_context;
 use pi_ai::types::TextOrImageContent;
 use pi_coding_agent::core::extensions::types::{
-    ContextTool, ExtensionContext, ToolRenderContext, ToolRenderResultOptions,
+    BoxFuture, ContextTool, ExtensionContext, ToolRenderContext, ToolRenderResultOptions, WorkerTransport,
 };
 use pi_coding_agent::core::session_control_db::{
     PostUserQuestionInput, UserQuestionStatus, post_user_question, read_user_question,
@@ -96,6 +96,45 @@ async fn local_answers_are_recorded_revised_and_unknown_ids_are_rejected() {
         error.message.to_utf8().unwrap(),
         format!("Unknown user question {}", js_number_to_string(i64::MAX as f64))
     );
+}
+
+struct HostStore;
+
+impl WorkerTransport for HostStore {
+    fn request<'a>(&'a self, method: &'a str, payload: JsValue) -> BoxFuture<'a, Result<JsValue, JsString>> {
+        assert_eq!(method, NAME);
+        let known = payload == pi_js_compat::js_json!({"id":7,"answer":"Yes"});
+        Box::pin(async move {
+            known
+                .then_some(JsValue::Null)
+                .ok_or_else(|| "Unknown user question 8".into())
+        })
+    }
+
+    fn subscribe(&self, _: JsString) -> tokio::sync::mpsc::UnboundedReceiver<JsValue> {
+        panic!("unexpected subscription")
+    }
+
+    fn unregister(&self, _: &JsString) {
+        panic!("unexpected subscription")
+    }
+}
+
+#[tokio::test]
+async fn a_managed_project_sends_its_answer_to_the_question_store_of_the_host() {
+    let session = tool_context::in_memory_session("/tmp", "managed-answer-session");
+    let (mut runner, context) = tool_context::TestContextBuilder::new("/tmp", session).build().await;
+    runner.set_worker_rpc(Some(Arc::new(HostStore)));
+
+    let answer = JsString::from("Yes");
+    let result = run_tool(Some(context.clone()), 7.0, answer.clone())
+        .await
+        .expect("host records the answer");
+    assert_recorded_result(&result, 7.0, &answer);
+    let error = run_tool(Some(context), 8.0, answer)
+        .await
+        .expect_err("host refuses the ID");
+    assert_eq!(error.message.to_utf8().unwrap(), "Unknown user question 8");
 }
 
 #[test]

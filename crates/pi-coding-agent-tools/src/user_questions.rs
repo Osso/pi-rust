@@ -3,18 +3,40 @@
 use pi_coding_agent_settings::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_storage::core::session_control_db::{
     ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, PostUserQuestionInput, RuntimeMailboxAddress,
-    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, UserQuestion, enqueue_stored_runtime_mailbox_message,
-    post_user_question, read_user_question,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, USER_QUESTION_STORE_PATH, UserQuestion,
+    enqueue_stored_runtime_mailbox_message, post_user_question, read_user_question,
 };
+use pi_coding_agent_storage::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use pi_coding_agent_storage::core::session_health::SessionDirectoryEntry;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
+#[cfg(target_os = "linux")]
+use crate::core::tools::list_sessions::project;
 use crate::utils::paths::process_cwd;
 
-const USER_QUESTION_STORE_PATH: &str = "user-questions";
 const USER_QUESTION_SENDER_FALLBACK: &str = "pi-questions";
 const ANSWER_TOOL_INSTRUCTION: &str = "\nAnswer it with answer_user_question { id: ";
 const ANSWER_TOOL_SUFFIX: &str = ", answer }.";
+
+/// Mains on this host that take a user question: running ones and idle-unloaded managed projects.
+pub fn list_askable_sessions(
+    control_db_path: &JsString,
+    supervisor_session_id: Option<&JsString>,
+) -> Result<Vec<SessionDirectoryEntry>, ControlDbError> {
+    let options = SessionDirectoryOptions {
+        include_ended: Some(false),
+        ..SessionDirectoryOptions::default()
+    };
+    let sessions = list_sessions(control_db_path, &options)?;
+    #[cfg(target_os = "linux")]
+    let sessions = project::merge(sessions, project::on_host().map_err(ControlDbError::new)?);
+    let askable = |session: &SessionDirectoryEntry| {
+        (session.eligible_to_receive || session.unloaded == Some(true))
+            && supervisor_session_id != Some(&session.session_id)
+    };
+    Ok(sessions.into_iter().filter(askable).collect())
+}
 
 /// Stores a user question and sends it to its target session.
 pub fn ask_user_question(

@@ -7,6 +7,8 @@ mod release_control;
 mod scheduled_resume;
 #[path = "file_manager_pilot/subscription_quota.rs"]
 mod subscription_quota;
+#[path = "file_manager_pilot/user_questions.rs"]
+mod user_questions;
 #[path = "file_manager_pilot/web_search.rs"]
 mod web_search;
 
@@ -1322,7 +1324,7 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
         assert_eq!(session["sessionPath"], format!("{ROOT}/.pi/pilot.jsonl"));
         assert_eq!(session["cwd"], cwd);
         assert_eq!(session["owner"], "server");
-        assert_eq!(session["eligibleToReceive"], false);
+        assert_eq!(session["eligibleToReceive"], true);
         let manifest = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
         assert!(manifest.contains("\"pilot\""));
         let attach = daemon_request(

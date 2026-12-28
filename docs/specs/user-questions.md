@@ -12,6 +12,7 @@ User questions let a person send durable questions to a running main Pi session 
 ### Agent answers
 - [x] Register `answer_user_question` as a default-active, sequential tool. Preserve its input metadata, reject blank answers, and report an unknown local question ID.
 - [x] Record or revise local answers in the user-question store. Queue remote answers to the Supervisor host with a unique message ID for each revision.
+- [x] A question can go to a managed project main. The daemon delivers it from the host store as it delivers host mail, and wakes an idle-unloaded main; an explicitly stopped main does not wake. The tool in the project sends the answer to the daemon, which records it in the host store only when the question was sent to that main; otherwise the ID is unknown, or the answer goes to the configured remote Supervisor host (`user_question_wakes_an_unloaded_project_main_and_takes_only_its_answer`, `a_managed_project_sends_its_answer_to_the_question_store_of_the_host`).
 - [x] Exclude `answer_user_question` from child-agent tool sets and standalone-disabled capabilities.
 
 ### Other consumers
@@ -43,6 +44,7 @@ User questions let a person send durable questions to a running main Pi session 
 - `crates/pi-coding-agent-storage/src/core/session_control_db/retention.rs::question_retention_includes_the_exact_three_day_cutoff`.
 - `crates/pi-coding-agent/tests/supervisor_session.rs` — question persistence and delivery.
 - `crates/pi-coding-agent/tests/answer_user_question.rs` — local and remote behavior, validation, revision wire output, and renderers; included by `suite_tools`.
+- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot/user_questions.rs` — questions to managed project mains.
 - `crates/pi-coding-agent/tests/core_constants.rs` and `agents_core_session_factories.rs` — tool capability tests.
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs` — answer source and revision persistence.
 - `crates/pi-coding-agent/src/cli/questions_control.rs` and `questions_list.rs` — CLI behavior and table rendering tests.

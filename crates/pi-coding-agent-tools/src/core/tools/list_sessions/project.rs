@@ -78,6 +78,11 @@ pub async fn running(rpc: Option<&WorkerRpc>) -> Result<Vec<SessionDirectoryEntr
     if crate::config::is_project_worker() {
         return Err("Project worker RPC is unavailable".into());
     }
+    on_host()
+}
+
+/// Project mains of the daemon on this host.
+pub fn on_host() -> Result<Vec<SessionDirectoryEntry>, JsString> {
     let Some(path) = active_host_socket()? else {
         return Ok(Vec::new());
     };
@@ -88,10 +93,7 @@ pub async fn running(rpc: Option<&WorkerRpc>) -> Result<Vec<SessionDirectoryEntr
     js_json::from_value(entries).map_err(|e| JsString::from(e.to_string()))
 }
 
-pub(super) fn merge(
-    mut local: Vec<SessionDirectoryEntry>,
-    live: Vec<SessionDirectoryEntry>,
-) -> Vec<SessionDirectoryEntry> {
+pub fn merge(mut local: Vec<SessionDirectoryEntry>, live: Vec<SessionDirectoryEntry>) -> Vec<SessionDirectoryEntry> {
     let ids: std::collections::HashSet<_> = live.iter().map(|row| &row.session_id).collect();
     local.retain(|row| !ids.contains(&row.session_id));
     local.extend(live);

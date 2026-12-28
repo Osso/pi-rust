@@ -10,7 +10,6 @@ use crate::core::session_control_db::{
     UserQuestionStatus, list_question_requests, list_session_metadata, list_user_questions, read_supervisor_request,
     read_user_question,
 };
-use crate::core::session_directory::{SessionDirectoryOptions, list_sessions};
 use crate::core::settings_manager::SettingsManager;
 use crate::core::tools::ask_questions::{Question, validate_questions};
 use crate::core::{question_answers, user_questions};
@@ -296,7 +295,7 @@ pub fn ask_agent(
     }
 }
 
-/// Lists eligible running local sessions and remote sessions already present in stored questions.
+/// Lists the sessions of this host that take a question, managed projects included, and remote sessions already present in stored questions.
 pub fn list_ask_targets(center: &QuestionCenter) -> Result<Vec<AskTarget>, ControlDbError> {
     let mut session_ids = HashSet::new();
     let mut targets = list_local_ask_targets(center, &mut session_ids)?;
@@ -308,17 +307,11 @@ fn list_local_ask_targets(
     center: &QuestionCenter,
     session_ids: &mut HashSet<JsString>,
 ) -> Result<Vec<AskTarget>, ControlDbError> {
-    let sessions = list_sessions(
-        &center.control_db_path,
-        &SessionDirectoryOptions {
-            include_ended: Some(false),
-            ..SessionDirectoryOptions::default()
-        },
-    )?;
+    let sessions =
+        user_questions::list_askable_sessions(&center.control_db_path, center.supervisor_session_id.as_ref())?;
     let mut targets = Vec::new();
     for session in sessions {
-        let is_supervisor = center.supervisor_session_id.as_ref() == Some(&session.session_id);
-        if !session.eligible_to_receive || is_supervisor || !session_ids.insert(session.session_id.clone()) {
+        if !session_ids.insert(session.session_id.clone()) {
             continue;
         }
         let name = session.name.or(session.goal).or(session.cwd).unwrap_or_default();

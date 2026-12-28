@@ -47,7 +47,7 @@ Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `
 
 ### Ask commands
 These are normal server commands (available on the socket too), the server equivalents of `pi control questions ask/list`, using the same question-center functions as the CLI:
-- [x] `ask_question { sessionId, text, hostId? }` → `{ ref }`, with the same effect as `pi control questions ask <sessionId> [--host <hostId>] <text>`. The question is stored locally (on the hub for a hub connection). Here `hostId` identifies the target session's host, not the host that stores the question.
+- [x] `ask_question { sessionId, text, hostId? }` → `{ ref }`, with the same effect as `pi control questions ask <sessionId> [--host <hostId>] <text>`. The question is stored locally (on the hub for a hub connection). Here `hostId` identifies the target session's host, not the host that stores the question. The target is not checked: a question to an unknown or explicitly stopped session stays open. Rows of `list_sessions` with `eligibleToReceive: true` or `unloaded: true` take a question, managed projects included.
 - [x] `list_asked_questions` → `{ entries: [...] }`, the user-to-agent entries of `pi control questions list --json` from the local store, with the same fields.
 
 ### Conversation command
