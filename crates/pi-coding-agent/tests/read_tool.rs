@@ -214,5 +214,35 @@ async fn config_root_read(cwd: &str, root: &str, path: &JsString) -> Result<JsSt
         .map_err(|error| error.message)
 }
 
+#[tokio::test]
+async fn read_waits_for_a_running_write_of_the_same_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("plan.md");
+    std::fs::write(&file, "old\n").unwrap();
+    let path = JsString::from(file.to_str().unwrap());
+    let truncated = Notify::new();
+    let write = pi_coding_agent::with_file_mutation_queue(&path, || async {
+        std::fs::write(&file, "one\n").unwrap();
+        truncated.notify_one();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
+    });
+    let read = async {
+        truncated.notified().await;
+        ReadTool::new(directory.path().to_str().unwrap())
+            .execute(
+                "call".into(),
+                json!({"path": path.clone(), "offset": 3, "limit": 1}),
+                None,
+                Arc::new(|_| Ok(())),
+                None,
+            )
+            .await
+    };
+    let (written, result) = tokio::join!(write, read);
+    written.unwrap();
+    assert!(text(&result.unwrap()).to_utf8().unwrap().starts_with("three"));
+}
+
 #[path = "read_tool/part_1.rs"]
 mod part_1;

@@ -22,6 +22,7 @@ use pi_tui::Text;
 use pi_tui::tui::ComponentRef;
 use serde_json::Value as SchemaValue;
 
+use super::file_mutation_queue::with_file_mutation_queue;
 use super::path_utils::resolve_read_path_async;
 use super::render_utils::{get_text_output, render_args_path, render_tool_path, replace_tabs};
 use super::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size};
@@ -224,7 +225,12 @@ async fn execute_read(
         .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
     check_aborted(signal.as_ref())?;
 
-    let (content, details) = read_content(tool, &input, &absolute_path, signal.as_ref(), context).await?;
+    // `edit` and `write` truncate the file before they fill it, so a read must wait for them.
+    let (content, details) = with_file_mutation_queue(&absolute_path, || {
+        read_content(tool, &input, &absolute_path, signal.as_ref(), context)
+    })
+    .await
+    .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))??;
     check_aborted(signal.as_ref())?;
     Ok(AgentToolResult {
         content,
