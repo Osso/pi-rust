@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Count sub-agent starts by type and direct file searches of main sessions, per project and model."""
+"""Count sub-agent starts by type and day, and direct file searches, of main sessions per project and model."""
 
 import argparse
 import collections
@@ -27,7 +27,14 @@ def count_main_session(path, since, groups):
                 return
             message = entry.get("message") or {}
             if message.get("role") == "assistant" and entry.get("timestamp", "") >= since:
-                count_calls(message, groups[(path.parent.name[-40:], message.get("model"))])
+                counts, days, sessions = groups[(path.parent.name[-40:], message.get("model"))]
+                count_calls(message, counts)
+                days[entry["timestamp"][:10]] += sum(is_spawn(part) for part in message.get("content") or [])
+                sessions.add(path.name)
+
+
+def is_spawn(part):
+    return isinstance(part, dict) and part.get("type") == "toolCall" and part.get("name") == "spawn_agent"
 
 
 def count_calls(message, counts):
@@ -49,12 +56,13 @@ def main():
     parser.add_argument("roots", nargs="+", type=Path, help="session folders")
     parser.add_argument("--since", default="2026-12-22", help="first day (YYYY-MM-DD)")
     options = parser.parse_args()
-    groups = collections.defaultdict(collections.Counter)
+    groups = collections.defaultdict(lambda: (collections.Counter(), collections.Counter(), set()))
     for root in options.roots:
         for path in root.rglob("*.jsonl"):
             count_main_session(path, options.since, groups)
-    for (folder, model), counts in sorted(groups.items(), key=lambda item: -item[1].total()):
-        print(folder, model, dict(counts.most_common()))
+    for (folder, model), (counts, days, sessions) in sorted(groups.items(), key=lambda item: -item[1][0].total()):
+        print(folder, model, f"sessions {len(sessions)}", dict(counts.most_common()))
+        print("    agents started per day:", dict(sorted(days.items())))
 
 
 if __name__ == "__main__":
