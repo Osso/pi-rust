@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Count failed, cut and slow tool calls in saved Pi transcripts.
+
+First table, one line per tool: calls, failed calls, results cut to their last part, hours, thousand
+characters of output. Second table: failure texts that occur at least --min times, with quoted text, paths
+and numbers replaced, the count, the number of sessions and the newest entry ID.
+"""
+
+import argparse
+import collections
+import datetime
+import json
+import pathlib
+import re
+
+VARIABLE_TEXT = re.compile(r"""(["'`]).*?\1|\S*[/\\]\S*|\S*\d\S*""")
+
+
+def seconds(timestamp):
+    return datetime.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).timestamp()
+
+
+def read_messages(path, since):
+    with path.open(errors="replace") as lines:
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if entry.get("type") == "message" and entry.get("timestamp", "") >= since:
+                yield entry
+
+
+def result_text(message):
+    return "".join(block.get("text", "") for block in message["content"] if block["type"] == "text")
+
+
+def failure_class(text):
+    """The last line that says something, without the parts that differ between calls."""
+    lines = [line.strip() for line in text.splitlines() if re.search("[A-Za-z]{3}", line)]
+    return VARIABLE_TEXT.sub("#", lines[-1])[:110] if lines else "(no text)"
+
+
+def measure(path, since, tools, failures):
+    started = {}
+    for entry in read_messages(path, since):
+        message = entry["message"]
+        if message["role"] == "assistant":
+            calls = [block["id"] for block in message["content"] if block["type"] == "toolCall"]
+            started.update(dict.fromkeys(calls, seconds(entry["timestamp"])))
+        if message["role"] != "toolResult" or message["toolCallId"] not in started:
+            continue
+        text = result_text(message)
+        counts = tools[message["toolName"]]
+        counts["calls"] += 1
+        counts["failed"] += bool(message.get("isError"))
+        counts["cut"] += "[Showing last " in text[-400:]
+        counts["seconds"] += seconds(entry["timestamp"]) - started[message["toolCallId"]]
+        counts["characters"] += len(text)
+        if message.get("isError"):
+            failures[message["toolName"], failure_class(text)].append((path.stem[-36:], entry["id"]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("roots", nargs="+", type=pathlib.Path, help="session directories, searched recursively")
+    parser.add_argument("--since", default="", help="ISO time in UTC, for example 2026-12-25")
+    parser.add_argument("--min", type=int, default=3, help="smallest count of a printed failure text (default 3)")
+    options = parser.parse_args()
+
+    tools = collections.defaultdict(collections.Counter)
+    failures = collections.defaultdict(list)
+    for root in options.roots:
+        for path in root.rglob("*.jsonl"):
+            measure(path, options.since, tools, failures)
+
+    print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}")
+    for name, counts in sorted(tools.items(), key=lambda item: -item[1]["calls"]):
+        hours, kchars = counts["seconds"] / 3600, counts["characters"] // 1000
+        print(f"{name:34}{counts['calls']:7}{counts['failed']:7}{counts['cut']:6}{hours:8.2f}{kchars:8}")
+    print("\ncount sessions newest entry, tool: failure text")
+    for (name, text), places in sorted(failures.items(), key=lambda item: -len(item[1])):
+        if len(places) >= options.min:
+            sessions = len({session for session, _ in places})
+            print(f"{len(places):5} {sessions:4} {places[-1][0]}:{places[-1][1]} {name}: {text}")
+
+
+if __name__ == "__main__":
+    main()
