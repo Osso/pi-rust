@@ -103,6 +103,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
             busy: false,
             since: "2026-01-01T00:00:00.000Z".into(),
             outcome: None,
+            supervisor_wait: false,
         },
         sequence: 0,
         request_number: 0,
@@ -307,6 +308,43 @@ fn assert_unattached_turn_outcomes(workers: &IndexMap<JsString, Arc<Mutex<Worker
     assert!(turn().get("outcome").is_none());
 }
 
+fn assert_supervisor_wait(workers: &IndexMap<JsString, Arc<Mutex<Worker>>>, id: &JsString) {
+    let turn = || session_summary_for_id(workers, id).unwrap().unwrap()["turn"].clone();
+    let send = |event: serde_json::Value| parse_worker_line(&mut workers[id].lock().unwrap(), &event.to_string());
+    let status = |data: serde_json::Value| {
+        send(json!({"type":"entry_appended","entry":{"type":"custom","customType":"supervisor-status","data":data}}))
+    };
+    let goal = |text: Option<&str>| {
+        send(json!({"type":"extension_ui_request","id":"g","method":"setStatus","statusKey":"goal","statusText":text}))
+    };
+    let start = || send(json!({"type":"agent_start"}));
+    let wait = || status(json!({"message":"Waiting: job","reviewAt":"2026-12-28T09:00:00.000Z"}));
+    let waits = || turn().get("supervisorWait").cloned();
+
+    start();
+    wait();
+    assert_eq!(waits(), None, "a busy turn is not a wait");
+    send(json!({"type":"agent_settled"}));
+    assert_eq!(waits(), Some(JsValue::Bool(true)));
+    let since = turn()["since"].clone();
+    goal(Some("goal: ship"));
+    status(json!({"message":"Waiting for Supervisor…","displayId":"d"}));
+    assert_eq!(waits(), Some(JsValue::Bool(true)), "the later review is still a wait");
+    status(json!({"message":"Goal waiting: user decision","displayId":"d"}));
+    assert_eq!(waits(), None);
+    wait();
+    assert_eq!(turn()["since"], since);
+    for ended in [None, Some("goal paused: ship")] {
+        wait();
+        goal(ended);
+        assert_eq!(waits(), None);
+    }
+    wait();
+    start();
+    send(json!({"type":"agent_settled"}));
+    assert_eq!(waits(), None, "a new turn ends the wait");
+}
+
 #[test]
 fn managed_turn_activity_reports_unattached_outcomes() {
     let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
@@ -403,6 +441,7 @@ fn turn_activity_delta_only_changes_on_busy_transitions() {
     }
     worker.lock().unwrap().clients.clear();
     assert_unattached_turn_outcomes(&workers, &id);
+    assert_supervisor_wait(&workers, &id);
     retire_runtime_mailbox_listener(&db, &recipient, pid).unwrap();
     let ended = summary();
     assert_eq!(ended["status"], JsValue::String("ended".into()));

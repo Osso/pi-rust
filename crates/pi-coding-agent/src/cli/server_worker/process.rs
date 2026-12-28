@@ -251,6 +251,7 @@ pub(super) fn build_worker_state(
             busy: false,
             since: now_iso(),
             outcome: None,
+            supervisor_wait: false,
         },
         sequence: 0,
         request_number: 0,

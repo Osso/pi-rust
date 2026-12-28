@@ -298,6 +298,8 @@ pub struct SessionTurn {
     pub since: JsString,
     /// Provisional until agent_settled; never published while busy.
     pub outcome: Option<&'static str>,
+    /// A goal waits for its next Supervisor review; never published while busy.
+    pub supervisor_wait: bool,
 }
 
 /// An open `select`, `confirm`, `input` or `editor` dialog of a worker.

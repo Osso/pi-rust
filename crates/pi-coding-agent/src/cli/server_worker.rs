@@ -1,5 +1,7 @@
 //! Worker processes, RPC framing, and session summaries for `server-worker.ts`.
 
+use crate::bundled_extensions::goal::rendering::SUPERVISOR_STATUS_TYPE;
+use crate::bundled_extensions::goal::supervisor_review::WAITING_FOR_SUPERVISOR_STATUS;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -565,6 +567,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
         return;
     }
     update_worker_turn(&mut worker.turn, &frame_type, &frame);
+    update_supervisor_wait(&mut worker.turn, &frame_type, &frame);
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
     forward_worker_event(worker, frame);
@@ -605,6 +608,9 @@ fn turn_summary(turn: &SessionTurn) -> JsValue {
     {
         fields.insert("outcome".into(), JsValue::String(outcome.into()));
     }
+    if !turn.busy && turn.supervisor_wait {
+        fields.insert("supervisorWait".into(), JsValue::Bool(true));
+    }
     JsValue::Object(fields)
 }
 
@@ -629,6 +635,30 @@ fn update_worker_turn(turn: &mut SessionTurn, kind: &JsString, frame: &JsValue) 
         turn.since = now_iso();
         if frame.get("aborted") == Some(&JsValue::Bool(true)) {
             turn.outcome = Some("aborted");
+        }
+    }
+}
+
+/// A status with a review time starts the wait. A new turn, a review result and a goal that no longer
+/// runs end it; the review itself is part of the wait.
+fn update_supervisor_wait(turn: &mut SessionTurn, kind: &JsString, frame: &JsValue) {
+    if kind == "agent_start" {
+        turn.supervisor_wait = false;
+    } else if kind == "extension_ui_request" {
+        if project::goal_status(frame).is_some_and(|running| !running) {
+            turn.supervisor_wait = false;
+        }
+    } else if kind == "entry_appended" {
+        let entry = &frame["entry"];
+        let data = &entry["data"];
+        if entry["customType"]
+            .as_string()
+            .is_some_and(|kind| kind == SUPERVISOR_STATUS_TYPE)
+            && data["message"]
+                .as_string()
+                .is_none_or(|text| text != WAITING_FOR_SUPERVISOR_STATUS)
+        {
+            turn.supervisor_wait = data["reviewAt"].as_string().is_some();
         }
     }
 }

@@ -121,6 +121,12 @@ pub(super) fn enqueue_request(worker: &Worker, frame: JsValue, bytes: usize) {
     }
 }
 
+/// Whether the goal runs, when this UI request reports the goal status.
+pub(super) fn goal_status(frame: &JsValue) -> Option<bool> {
+    (frame["method"].as_string()? == "setStatus" && frame["statusKey"].as_string()? == "goal")
+        .then(|| running_goal(frame.get("statusText")))
+}
+
 fn running_goal(status: Option<&JsValue>) -> bool {
     status
         .and_then(JsValue::as_string)
@@ -143,10 +149,8 @@ fn observe_project_name(worker: &mut Worker, name: Option<&JsString>) {
 // Apply snapshots and events in wire order, before waking the caller awaiting a reply.
 pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
     if kind == "extension_ui_request" {
-        if frame["method"].as_string().is_some_and(|method| method == "setStatus")
-            && frame["statusKey"].as_string().is_some_and(|key| key == "goal")
-        {
-            worker.project_goal_active = running_goal(frame.get("statusText"));
+        if let Some(running) = goal_status(frame) {
+            worker.project_goal_active = running;
         }
         return;
     }

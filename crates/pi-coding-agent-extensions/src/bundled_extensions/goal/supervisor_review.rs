@@ -15,7 +15,7 @@ use super::goal_types::{GoalReviewInput, GoalReviewKind, GoalSupervisorResponse,
 use super::rendering::AppendSupervisorStatus;
 
 const GOAL_REVIEW_TIMEOUT_MS: i64 = 15 * 60_000;
-const WAITING_FOR_SUPERVISOR_STATUS: &str = "Waiting for Supervisor…";
+pub const WAITING_FOR_SUPERVISOR_STATUS: &str = "Waiting for Supervisor…";
 
 fn supervisor_review_error_reason(error: &HandlerError) -> JsString {
     if !error.message.trim().is_empty() {
