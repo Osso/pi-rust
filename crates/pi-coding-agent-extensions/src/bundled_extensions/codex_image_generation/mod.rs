@@ -47,8 +47,8 @@ pub struct GeneratedImage {
     pub image: ImageContent,
     /// The model named in a proxy reply; the hosted Codex tool reports none.
     pub model: Option<JsString>,
-    /// The token usage of a proxy reply, from which the price of the image is calculated.
-    pub usage: Option<Value>,
+    /// `size`, `quality` and `usage` of a proxy reply, from which the price of the image is calculated.
+    pub billing: Option<Value>,
 }
 
 pub type RunImageGeneration = Arc<
@@ -250,7 +250,11 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
     Ok(GeneratedImage {
         image: ImageContent::new(data, "image/png"),
         model: Some(model.unwrap_or_else(|| "not reported".into())),
-        usage: response.data.get("usage").cloned(),
+        billing: Some(pi_js_compat::js_json!({
+            "size": response.data["size"].clone(),
+            "quality": response.data["quality"].clone(),
+            "usage": response.data["usage"].clone(),
+        })),
     })
 }
 
@@ -274,7 +278,7 @@ async fn run_image_generation(request: ImageGenerationRequest) -> Result<Generat
     Ok(GeneratedImage {
         image,
         model: None,
-        usage: None,
+        billing: None,
     })
 }
 
@@ -327,7 +331,7 @@ fn image_generation_execute(
         let run_generation = run_generation.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            let GeneratedImage { image, model, usage } =
+            let GeneratedImage { image, model, billing } =
                 execute_image_generation(&params, &ctx, signal, &run_generation, timeout_ms).await?;
             let output_path = save_generated_image(&image, &ctx.cwd()?)?;
             let mut text = js_format!("Generated image: {}", output_path);
@@ -339,7 +343,7 @@ fn image_generation_execute(
                     TextOrImageContent::Text(TextContent::new(text)),
                     TextOrImageContent::Image(image),
                 ],
-                details: usage.map(|usage| pi_js_compat::js_json!({ "usage": usage })),
+                details: billing,
                 is_error: None,
                 terminate: None,
             })

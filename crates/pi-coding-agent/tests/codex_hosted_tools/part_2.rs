@@ -9,7 +9,7 @@ async fn image_generation_saves_png_and_returns_content() {
             Ok(GeneratedImage {
                 image: ImageContent::new("aW1hZ2U=", "image/png"),
                 model: None,
-                usage: None,
+                billing: None,
             })
         })
     });
@@ -78,7 +78,7 @@ async fn image_generation_rejects_image_data_that_decodes_to_no_bytes() {
             Ok(GeneratedImage {
                 image: ImageContent::new("!!!!", "image/png"),
                 model: None,
-                usage: None,
+                billing: None,
             })
         })
     });
@@ -163,7 +163,7 @@ async fn image_generation_validates_prompt_and_model() {
             Ok(GeneratedImage {
                 image: ImageContent::new("aQ==", "image/png"),
                 model: None,
-                usage: None,
+                billing: None,
             })
         })
     });

@@ -106,7 +106,9 @@ async fn generate_from_session_api(
 async fn image_generation_posts_to_proxy_and_saves_png() {
     let output = tempfile::tempdir().unwrap();
     let body = serde_json::json!({
-        "model":"gpt-image-2.6-sunburst","data":[{"b64_json":PNG}],"usage":{"input_tokens":9,"output_tokens":1056}
+        "model":"gpt-image-2.6-sunburst","size":"1024x1024","quality":"medium",
+        "data":[{"b64_json":PNG,"encrypted_edit_state":"secret-state","generation_id":"gen-1"}],
+        "usage":{"input_tokens":9,"output_tokens":1056}
     });
     let result = generate(output.path(), 200, body).await.unwrap();
     let text = text_of(&result).to_utf8().unwrap();
@@ -114,7 +116,7 @@ async fn image_generation_posts_to_proxy_and_saves_png() {
     assert_eq!(model, "Model: gpt-image-2.6-sunburst");
     assert_eq!(
         result.details,
-        Some(json!({"usage":{"input_tokens":9,"output_tokens":1056}}))
+        Some(json!({"size":"1024x1024","quality":"medium","usage":{"input_tokens":9,"output_tokens":1056}}))
     );
     let path = std::path::Path::new(path.strip_prefix("Generated image: ").unwrap());
     assert_eq!(path.parent(), Some(output.path()));
