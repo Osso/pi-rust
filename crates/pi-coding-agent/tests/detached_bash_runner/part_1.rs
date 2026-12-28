@@ -97,7 +97,7 @@ async fn owns_payload_exit_and_commits_one_exact_terminal_input() {
     let result_details = agent.result.expect("result");
     assert_eq!(
         result_details.summary.as_ref(),
-        Some(&JsString::from("Process exited successfully."))
+        Some(&JsString::from("Process exited successfully.\nLast output:\ndone"))
     );
     assert_eq!(
         result_details.file_refs.expect("file refs")[0].path,

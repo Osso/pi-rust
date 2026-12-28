@@ -121,6 +121,9 @@ pub struct DetachedJobTerminalInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration_ms: Option<i64>,
     pub outcome: DetachedJobOutcome,
+    /// The last lines that the job printed, for the message that reports its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_output: Option<JsString>,
     pub output: DetachedJobTerminalOutput,
 }
 
@@ -565,6 +568,10 @@ fn detached_job_agent_details(
         Some(DetachedJobOutcome::Completed { summary, .. }) => summary.clone(),
         Some(DetachedJobOutcome::Failed { error, .. }) => Some(error.message.clone()),
         _ => None,
+    };
+    let summary = match (summary, &terminal.last_output) {
+        (Some(summary), Some(last_output)) => Some(js_format!("{}\nLast output:\n{}", summary, last_output)),
+        (summary, _) => summary,
     };
     let mut result = JsObject::new();
     result.insert("fileRefs".into(), detached_job_file_refs(agent, terminal)?);

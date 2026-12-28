@@ -127,6 +127,7 @@ fn finish_job_in(db: &JsString, session_path: &JsString, process_identity: Proce
             exit_code: Some(0),
             summary: Some("ok".into()),
         },
+        last_output: None,
         output: DetachedJobTerminalOutput {
             label: "Bash output".into(),
             path: OUTPUT_PATH.into(),

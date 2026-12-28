@@ -222,7 +222,11 @@ async fn run_detached_pyrun_settlement(
     let Some(identity) = identity else {
         return Ok(None);
     };
-    finalize_detached_pyrun_settlement(manifest, settlement, identity)
+    let last_output = output
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .last_output(settlement.result.as_ref());
+    finalize_detached_pyrun_settlement(manifest, settlement, last_output, identity)
         .await
         .map(Some)
 }
@@ -636,12 +640,13 @@ async fn wait_for_pyrun_ownership_decision(
 async fn finalize_detached_pyrun_settlement(
     manifest: &DetachedPyrunLaunchManifest,
     settlement: PyrunSettlement,
+    last_output: Option<JsString>,
     identity: DetachedJobOwnershipIdentity,
 ) -> Result<i64, JsString> {
     let outcome = pyrun_settlement_outcome(&settlement);
     let terminal_at = crate::core::compaction::now_millis();
     let terminal_at_iso = JsString::from(crate::utils::iso_time::format_iso_millis(terminal_at));
-    let terminal = create_detached_job_terminal_input(
+    let mut terminal = create_detached_job_terminal_input(
         &manifest.data.artifacts,
         &identity,
         outcome,
@@ -650,6 +655,7 @@ async fn finalize_detached_pyrun_settlement(
         manifest.data.tool_call_id.as_ref(),
     )
     .map_err(|error| error.message())?;
+    terminal.last_output = last_output;
     let control_db_path = manifest.data.control_db_path.clone();
     let session_path = manifest.data.session_path.clone();
     let finalized = finalize_detached_job_with_retry(&terminal, move |terminal| {

@@ -29,6 +29,7 @@ use pi_js_compat::js_format;
 
 use crate::core::detached_job_runner::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, create_detached_job_terminal_input,
+    last_output_lines,
 };
 use crate::core::multi_agent_store::AgentError;
 use crate::core::runtime_process::{ProcessIdentity, read_process_identity};
@@ -337,7 +338,7 @@ async fn finalize_detached_bash_job(
         Some(now) => now(),
         None => iso_time::now_iso_string().into(),
     };
-    let terminal = create_detached_job_terminal_input(
+    let mut terminal = create_detached_job_terminal_input(
         &manifest.data.artifacts,
         identity,
         detached_bash_outcome(controlled),
@@ -346,6 +347,7 @@ async fn finalize_detached_bash_job(
         manifest.data.tool_call_id.as_ref(),
     )
     .map_err(|error| DetachedBashRunnerError::new(error.message()))?;
+    terminal.last_output = read_last_output(&manifest.data.artifacts.output_path);
     let finalized = finalize_detached_job_with_retry(&terminal, |terminal| {
         finalize_detached_job(
             &manifest.data.control_db_path,
@@ -366,6 +368,18 @@ fn mask_job_output(output_path: &JsString) {
     if let Err(error) = SecretFilter::from_host().scan_file(path.as_ref(), true, |_| ()) {
         eprintln!("Could not replace secret values in {path}: {error}");
     }
+}
+
+/// Without a readable log the message still reports the end and the exit code.
+fn read_last_output(output_path: &JsString) -> Option<JsString> {
+    use std::io::{Read, Seek, SeekFrom};
+    const READ_BYTES: u64 = 8 * 1024;
+    let mut file = std::fs::File::open(encode_node_utf8(output_path)).ok()?;
+    let size = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(size.saturating_sub(READ_BYTES))).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    last_output_lines(&String::from_utf8_lossy(&tail).as_ref().into())
 }
 
 fn runner_result_from_finalization(

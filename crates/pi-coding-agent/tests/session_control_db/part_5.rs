@@ -505,6 +505,7 @@ fn gap_control_store_detached_finalization_suppression_and_replay() {
                     exit_code: Some(0),
                     summary: Some("finished".into()),
                 },
+                last_output: None,
                 output: DetachedJobTerminalOutput {
                     label: "Bash output".into(),
                     path: "/fixture/result.log".into(),
@@ -633,6 +634,7 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
                     exit_code: Some(0),
                     summary: Some("ok".into()),
                 },
+                last_output: Some("3 passed".into()),
                 output: DetachedJobTerminalOutput {
                     label: "Bash output".into(),
                     path: "/tmp/output.log".into(),
@@ -654,7 +656,7 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
     assert_eq!(terminal_agent.lifecycle, AgentLifecycle::Completed);
     assert_eq!(terminal_agent.worker, None);
     let result = terminal_agent.result.expect("result");
-    assert_eq!(result.summary, Some("ok".into()));
+    assert_eq!(result.summary, Some("ok\nLast output:\n3 passed".into()));
     assert_eq!(result.duration_ms, Some(42));
     assert_eq!(result.tool_call_id, Some("tool-1".into()));
     let file_refs = result.file_refs.expect("file refs");
@@ -663,7 +665,7 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
     // Read the stored body before any Pi call reopens the DB.
     assert_eq!(
         super::part_3::stored_terminal_notice_bodies(&db),
-        ["Background job bash_1 finished (completed).\nSummary: ok\nOutput: /tmp/output.log"]
+        ["Background job bash_1 finished (completed).\nSummary: ok\nLast output:\n3 passed\nOutput: /tmp/output.log"]
     );
     let messages = list_runtime_mailbox_messages(&db).expect("messages");
     assert_eq!(messages.len(), 1);

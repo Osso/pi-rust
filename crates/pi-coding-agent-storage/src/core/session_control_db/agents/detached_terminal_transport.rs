@@ -57,7 +57,8 @@ fn local_job_notice_body(agent_id: &JsString, event_kind: &str, terminal_agent: 
         let error = agent.get("error").and_then(|error| error.get("message"));
         let summary = agent.get("result").and_then(|result| result.get("summary"));
         match (error.and_then(Value::as_string), summary.and_then(Value::as_string)) {
-            (Some(error), _) => lines.push(js_format!("Error: {}", error)),
+            // The summary of a failed job is its error with the last output.
+            (Some(error), summary) => lines.push(js_format!("Error: {}", summary.unwrap_or(error))),
             (None, Some(summary)) => lines.push(js_format!("Summary: {}", summary)),
             (None, None) => {}
         }

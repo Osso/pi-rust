@@ -186,6 +186,7 @@ async fn a_failed_pyrun_job_notice_shows_the_evaluation_error_once() {
         r#"
 import json, sys
 request = json.loads(sys.stdin.readline())
+print(json.dumps({"type": "console", "stream": "stdout", "text": "step 3\n"}), flush=True)
 print(json.dumps({"type": "error", "executed": request["code"], "console": [], "error": "Error: PYBOOM"}), flush=True)
 "#,
     );
@@ -215,7 +216,9 @@ print(json.dumps({"type": "error", "executed": request["code"], "console": [], "
         .unwrap();
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(
-        notices[0].starts_with("Background job agent_pyboom finished (failed).\nError: PYBOOM\nOutput: "),
+        notices[0].starts_with(
+            "Background job agent_pyboom finished (failed).\nError: PYBOOM\nLast output:\nstep 3\nOutput: "
+        ),
         "{notices:?}"
     );
 }

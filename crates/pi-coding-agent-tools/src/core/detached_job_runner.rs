@@ -27,6 +27,10 @@ use crate::core::session_control_db::{
 pub use crate::core::session_control_db::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, DetachedJobTerminalOutput,
 };
+use crate::core::tools::truncate::{TruncationOptions, truncate_tail};
+
+const LAST_OUTPUT_BYTES: f64 = 1000.0;
+const LAST_OUTPUT_LINES: f64 = 5.0;
 
 /// Output artifact paths for a detached job.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -271,6 +275,7 @@ pub fn create_detached_job_terminal_input(
         tool_call_id: tool_call_id.cloned(),
         duration_ms,
         outcome,
+        last_output: None,
         output: DetachedJobTerminalOutput {
             label: identity.output_label.clone(),
             path: artifacts.output_path.clone(),
@@ -278,6 +283,16 @@ pub fn create_detached_job_terminal_input(
             size: size as i64,
         },
     })
+}
+
+/// The last lines of a job's output, short enough for the message that reports its end.
+pub fn last_output_lines(output: &JsString) -> Option<JsString> {
+    let options = TruncationOptions {
+        max_bytes: LAST_OUTPUT_BYTES,
+        max_lines: LAST_OUTPUT_LINES,
+    };
+    let tail = truncate_tail(output.trim(), options).content;
+    (!tail.is_empty()).then_some(tail)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {

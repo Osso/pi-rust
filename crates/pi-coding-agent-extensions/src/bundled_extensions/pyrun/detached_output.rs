@@ -10,10 +10,14 @@ use pi_js_compat::{
 
 use crate::utils::secret_filter::SecretFilter;
 
-use super::runner::CanonicalPyrunProgressUpdate;
+use super::detached_progress::is_console_progress_update;
+use super::eval_tool::{cap_console_text, format_result_value};
+use super::runner::{CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate};
+use crate::core::detached_job_runner::last_output_lines;
 
 const OUTPUT_BYTE_LIMIT: usize = 50 * 1024 * 1024;
 const HEAD_BYTE_LIMIT: usize = OUTPUT_BYTE_LIMIT / 2;
+const CONSOLE_TAIL_BYTE_LIMIT: usize = 8 * 1024;
 const TRUNCATION_MARKER_BYTE_RESERVE: usize = 256;
 
 /// Append-only head while running; the bounded tail is committed on settlement.
@@ -26,6 +30,7 @@ pub struct PyrunArtifactWriter {
     tail_bytes: usize,
     omitted_bytes: usize,
     omitted_records: usize,
+    console_tail: JsString,
 }
 
 impl PyrunArtifactWriter {
@@ -39,10 +44,20 @@ impl PyrunArtifactWriter {
             tail_bytes: 0,
             omitted_bytes: 0,
             omitted_records: 0,
+            console_tail: JsString::default(),
         }
     }
 
+    /// The last lines the evaluation printed, or of its value.
+    pub fn last_output(&self, result: Option<&CanonicalPyrunEvalResult>) -> Option<JsString> {
+        let value = result.and_then(format_result_value).unwrap_or_default();
+        last_output_lines(&self.secrets.mask_text(&(self.console_tail.clone() + &value)))
+    }
+
     pub fn append_progress(&mut self, update: &CanonicalPyrunProgressUpdate) -> Result<(), JsString> {
+        if let Some(text) = update.text().filter(|_| is_console_progress_update(update)) {
+            self.console_tail = cap_console_text(&(self.console_tail.clone() + text), CONSOLE_TAIL_BYTE_LIMIT);
+        }
         let bytes = self.encode_masked_record(json!({"kind":"progress","update":update.raw}));
         if !self.buffering && self.head_bytes + bytes.len() <= HEAD_BYTE_LIMIT {
             self.append_bytes(&bytes)?;

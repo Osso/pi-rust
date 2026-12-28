@@ -314,9 +314,10 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": res
     let agent = read_agent(&fixture, &job_id);
     assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
     assert_eq!(agent.revision, 2);
-    assert_eq!(
-        agent.result.expect("result").summary.as_ref(),
-        Some(&JsString::from("Pyrun evaluation completed."))
+    let summary = agent.result.expect("result").summary.expect("summary").to_utf8_lossy();
+    assert!(
+        summary.starts_with("Pyrun evaluation completed.\nLast output:\n") && summary.contains("model-1"),
+        "{summary}"
     );
 }
 

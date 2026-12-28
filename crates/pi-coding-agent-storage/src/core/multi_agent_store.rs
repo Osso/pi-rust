@@ -646,6 +646,14 @@ fn lifecycle_notification_thread_id(agent_id: &JsString, lifecycle: LifecycleNot
     }
 }
 
+/// All background jobs of one kind share a display name, so their ID tells them apart.
+fn notification_name(agent: &AgentNode) -> JsString {
+    if agent.detached == Some(true) {
+        return js_format!("{} {}", agent.display_name, agent.id);
+    }
+    agent.display_name.clone()
+}
+
 fn format_completion_notification_body(agent: &AgentNode) -> JsString {
     let summary = agent
         .result
@@ -654,8 +662,8 @@ fn format_completion_notification_body(agent: &AgentNode) -> JsString {
         .map(JsString::trim)
         .filter(|summary| !summary.is_empty());
     let body = match summary {
-        Some(summary) => agent.display_name.clone() + " completed: " + summary,
-        None => agent.display_name.clone() + " completed.",
+        Some(summary) => notification_name(agent) + " completed: " + summary,
+        None => notification_name(agent) + " completed.",
     };
     append_agent_duration(body, agent.result.as_ref().and_then(|result| result.duration_ms))
 }
@@ -667,8 +675,8 @@ fn format_failure_notification_body(agent: &AgentNode) -> JsString {
         .map(|error| error.message.trim())
         .filter(|message| !message.is_empty());
     let body = match error_message {
-        Some(message) => agent.display_name.clone() + " failed: " + message,
-        None => agent.display_name.clone() + " failed.",
+        Some(message) => notification_name(agent) + " failed: " + message,
+        None => notification_name(agent) + " failed.",
     };
     append_agent_duration(body, agent.result.as_ref().and_then(|result| result.duration_ms))
 }
@@ -677,7 +685,9 @@ fn append_agent_duration(body: JsString, duration_ms: Option<i64>) -> JsString {
     let Some(duration_ms) = duration_ms else {
         return body;
     };
-    let separator = if [".", "!", "?"].iter().any(|suffix| body.ends_with(*suffix)) {
+    let separator = if body.contains('\n') {
+        "\n"
+    } else if [".", "!", "?"].iter().any(|suffix| body.ends_with(*suffix)) {
         " "
     } else {
         ". "
