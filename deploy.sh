@@ -18,7 +18,11 @@ fi
 if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     cd "$(dirname "$0")"
     # Test environments set CARGO_BUILD_JOBS=1; a serial release build takes over 20 minutes.
+    load() { cut -d' ' -f1-3 /proc/loadavg; }
+    echo "Load before the build: $(load)"
+    build_start=$(date +%s)
     env -u CARGO_BUILD_JOBS cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
+    echo "Load after the build: $(load); build $(($(date +%s) - build_start)) s"
     deploy=$HOME/.deploy${1#--broker}
     mkdir -p "$deploy"
     install -m 755 target/release/pi "$deploy/.pi.tmp"
@@ -28,6 +32,7 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     rm -f "$deploy/result.json"
     printf '{"rev":"%s","sha256":"%s"}\n' "$rev" "$sha" >"$deploy/.request.tmp"
     mv -fT "$deploy/.request.tmp" "$deploy/request.json"
+    requested=$(date +%s)
     echo "Requested deploy of $rev ($sha). The pi-server restart may end this process; the outcome is in $deploy/result.json."
     waited=0
     while [ ! -e "$deploy/result.json" ]; do
@@ -44,6 +49,10 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
         waited=$((waited + 2))
     done
     cat "$deploy/result.json"
+    started=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("startedAt") or "")' "$deploy/result.json")
+    if [ -n "$started" ]; then
+        echo "Request to broker start: $(($(date -d "$started" +%s) - requested)) s"
+    fi
     python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("status")=="deployed" and r.get("rev")==sys.argv[2] else 1)' \
         "$deploy/result.json" "$rev"
     exit
