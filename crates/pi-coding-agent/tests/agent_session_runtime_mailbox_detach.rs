@@ -174,3 +174,35 @@ async fn when_waiting_steer_does_not_detach_tools_during_streaming() {
     release.notify_one();
     prompt_task.await.expect("prompt task").expect("prompt completes");
 }
+
+/// Maintenance, 2026-12-28: mail, a job end and a due schedule waited 7 minutes behind one long tool call.
+#[tokio::test(start_paused = true)]
+async fn ordinary_mail_detaches_only_tools_that_run_for_a_minute() {
+    let env = test_env(true).await;
+    bind_target_listener(&env).await;
+    let _store = reserve_running_agent(&env);
+    let (release, prompt_task) = start_blocked_stream(&env).await;
+    let registry = env
+        .session
+        .extension_runner()
+        .create_context()
+        .tool_detach_registry()
+        .expect("registry lookup")
+        .expect("session tool-detach registry");
+    let long = Arc::new(AtomicUsize::new(0));
+    let _long = registry.register(Arc::new(RecordingDetachHandle(Arc::clone(&long))));
+    enqueue_stored_message(&env, "Priority mail", "mail_1", Some("agent_1"));
+
+    env.session.drain_runtime_coordination().await.expect("early drain");
+    assert_eq!(long.load(Ordering::SeqCst), 0, "a short call keeps its turn");
+
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    let short = Arc::new(AtomicUsize::new(0));
+    let _short = registry.register(Arc::new(RecordingDetachHandle(Arc::clone(&short))));
+    env.session.drain_runtime_coordination().await.expect("late drain");
+    assert!(long.load(Ordering::SeqCst) > 0);
+    assert_eq!(short.load(Ordering::SeqCst), 0);
+
+    release.notify_one();
+    prompt_task.await.expect("prompt task").expect("prompt completes");
+}

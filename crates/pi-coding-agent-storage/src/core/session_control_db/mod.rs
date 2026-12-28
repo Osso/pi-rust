@@ -417,6 +417,12 @@ impl RuntimeMailboxMessage {
         self.kind == RuntimeMailboxMessageKind::System
             && self.store_ref.message_id.starts_with(PYRUN_BRIDGE_REQUEST_ID_PREFIX)
     }
+
+    /// Whether the model reads this mail. System mail is internal, except notices of finished background jobs.
+    pub fn is_for_model(&self) -> bool {
+        let id = &self.store_ref.message_id;
+        self.kind != RuntimeMailboxMessageKind::System || id.starts_with("terminal:") || id.starts_with("remote-job:")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -28,7 +28,12 @@ pub enum ToolCallDetach {
     Detached,
 }
 
-type Handles = IndexMap<usize, Arc<dyn ToolDetachHandle>>;
+struct RunningHandle {
+    handle: Arc<dyn ToolDetachHandle>,
+    registered_at: tokio::time::Instant,
+}
+
+type Handles = IndexMap<usize, RunningHandle>;
 type SharedHandles = Arc<Mutex<Handles>>;
 
 pub struct ToolDetachRegistry {
@@ -53,7 +58,10 @@ impl ToolDetachRegistry {
     /// Register one handle identity; dropping the subscription unregisters that handle.
     pub fn register(self: &Arc<Self>, handle: Arc<dyn ToolDetachHandle>) -> DetachSubscription {
         let id = Arc::as_ptr(&handle) as *const () as usize;
-        self.handles().entry(id).or_insert_with(|| Arc::clone(&handle));
+        self.handles().entry(id).or_insert_with(|| RunningHandle {
+            handle: Arc::clone(&handle),
+            registered_at: tokio::time::Instant::now(),
+        });
         let (cancel, cancelled) = std::sync::mpsc::channel();
         self.timers
             .lock()
@@ -75,7 +83,12 @@ impl ToolDetachRegistry {
 
     /// Detach the newest registered handle that accepts detachment.
     pub fn detach_running(&self) -> Result<bool, CallbackError> {
-        let handles: Vec<_> = self.handles().values().rev().cloned().collect();
+        let handles: Vec<_> = self
+            .handles()
+            .values()
+            .rev()
+            .map(|running| Arc::clone(&running.handle))
+            .collect();
         // Propagate the original callback error.
         for handle in handles {
             if handle.detach()? {
@@ -87,7 +100,17 @@ impl ToolDetachRegistry {
 
     /// Snapshot insertion order and propagate the first error.
     pub fn detach_all(&self) -> Result<(), CallbackError> {
-        let handles: Vec<_> = self.handles().values().cloned().collect();
+        self.detach_running_for(Duration::ZERO)
+    }
+
+    /// Detach every handle registered at least `age` ago, oldest first.
+    pub fn detach_running_for(&self, age: Duration) -> Result<(), CallbackError> {
+        let handles: Vec<_> = self
+            .handles()
+            .values()
+            .filter(|running| running.registered_at.elapsed() >= age)
+            .map(|running| Arc::clone(&running.handle))
+            .collect();
         for handle in handles {
             handle.detach()?;
         }
@@ -98,7 +121,7 @@ impl ToolDetachRegistry {
     pub fn running_tool_call_ids(&self) -> Vec<JsString> {
         self.handles()
             .values()
-            .filter_map(|handle| handle.tool_call_id())
+            .filter_map(|running| running.handle.tool_call_id())
             .collect()
     }
 
@@ -107,6 +130,7 @@ impl ToolDetachRegistry {
         let handle = self
             .handles()
             .values()
+            .map(|running| &running.handle)
             .find(|handle| handle.tool_call_id().as_ref() == Some(tool_call_id))
             .cloned();
         let Some(handle) = handle else {
