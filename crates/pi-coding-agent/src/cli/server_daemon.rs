@@ -609,35 +609,55 @@ pub(super) async fn name_slow_stop<T>(step: &str, work: impl Future<Output = T>)
 /// How one session worker ended when the daemon stopped.
 struct StoppedWorker {
     session_id: JsString,
-    saved: bool,
+    outcome: StopOutcome,
     elapsed: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StopOutcome {
+    Saved,
+    NotSaved,
+    /// The stop ended the start of the session, before it took any input. Nothing was lost.
+    StillStarting,
 }
 
 /// A worker that ends by its own shutdown path has written its session. It exits with 0 after
 /// its stdin closed and with 143 after SIGTERM; a signal or another code means that it did not.
-fn saved_its_session(status: Option<std::process::ExitStatus>) -> bool {
-    matches!(status.and_then(|status| status.code()), Some(0 | 143))
+fn stop_outcome(status: Option<std::process::ExitStatus>, starting: bool) -> StopOutcome {
+    match status.and_then(|status| status.code()) {
+        Some(0 | 143) => StopOutcome::Saved,
+        _ if starting => StopOutcome::StillStarting,
+        _ => StopOutcome::NotSaved,
+    }
+}
+
+fn session_ids_with(workers: &[StoppedWorker], outcome: StopOutcome) -> Vec<String> {
+    workers
+        .iter()
+        .filter(|worker| worker.outcome == outcome)
+        .map(|worker| encode_node_utf8(&worker.session_id))
+        .collect()
 }
 
 /// The last line of a stop, so that the journal proves that every session was saved.
 fn describe_stop(workers: &[StoppedWorker], elapsed: Duration) -> String {
-    let saved = workers.iter().filter(|worker| worker.saved).count();
+    let saved = session_ids_with(workers, StopOutcome::Saved).len();
+    let unsaved = session_ids_with(workers, StopOutcome::NotSaved);
+    let starting = session_ids_with(workers, StopOutcome::StillStarting);
     let mut line = format!(
         "stopped: {saved} of {} sessions saved in {} ms",
-        workers.len(),
+        saved + unsaved.len(),
         elapsed.as_millis()
     );
     if let Some(slowest) = workers.iter().max_by_key(|worker| worker.elapsed) {
         let id = encode_node_utf8(&slowest.session_id);
         line.push_str(&format!(", slowest {id} {} ms", slowest.elapsed.as_millis()));
     }
-    let unsaved: Vec<_> = workers
-        .iter()
-        .filter(|worker| !worker.saved)
-        .map(|worker| encode_node_utf8(&worker.session_id))
-        .collect();
     if !unsaved.is_empty() {
         line.push_str(&format!(", not saved: {}", unsaved.join(" ")));
+    }
+    if !starting.is_empty() {
+        line.push_str(&format!(", still starting: {}", starting.join(" ")));
     }
     line
 }
@@ -654,24 +674,28 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
                 // SIGTERM would hit the launcher, not Pi. EOF lets Pi retire its listener.
                 worker.stdin.take();
             }
-            Some((session_id.clone(), process, worker.project_worker))
+            // Set when the worker has answered its first requests.
+            let starting = worker.session_path.is_none();
+            Some((session_id.clone(), process, worker.project_worker, starting))
         })
         .collect::<Vec<_>>();
     let started = std::time::Instant::now();
-    for (_, process, project) in &processes {
+    for (_, process, project, _) in &processes {
         if !project {
             process.kill().await;
         }
     }
-    let exits = processes.into_iter().map(|(session_id, process, _)| async move {
-        let step = format!("session {}", encode_node_utf8(&session_id));
-        let status = name_slow_stop(&step, process.wait_exit()).await;
-        StoppedWorker {
-            session_id,
-            saved: saved_its_session(status),
-            elapsed: started.elapsed(),
-        }
-    });
+    let exits = processes
+        .into_iter()
+        .map(|(session_id, process, _, starting)| async move {
+            let step = format!("session {}", encode_node_utf8(&session_id));
+            let status = name_slow_stop(&step, process.wait_exit()).await;
+            StoppedWorker {
+                session_id,
+                outcome: stop_outcome(status, starting),
+                elapsed: started.elapsed(),
+            }
+        });
     futures_util::future::join_all(exits).await
 }
 
@@ -743,19 +767,20 @@ mod stop_tests {
     fn stop_line_names_the_slowest_and_the_unsaved_sessions() {
         let exited = |code: i32| Some(std::process::ExitStatus::from_raw(code << 8));
         let killed = Some(std::process::ExitStatus::from_raw(9));
-        let worker = |id: &str, status, millis| StoppedWorker {
+        let worker = |id: &str, status, starting, millis| StoppedWorker {
             session_id: id.into(),
-            saved: saved_its_session(status),
+            outcome: stop_outcome(status, starting),
             elapsed: Duration::from_millis(millis),
         };
         let workers = [
-            worker("a", exited(143), 20),
-            worker("b", killed, 70),
-            worker("c", exited(0), 30),
+            worker("a", exited(143), false, 20),
+            worker("b", killed, false, 70),
+            worker("c", exited(0), false, 30),
+            worker("d", exited(1), true, 10),
         ];
         assert_eq!(
             describe_stop(&workers, Duration::from_millis(90)),
-            "stopped: 2 of 3 sessions saved in 90 ms, slowest b 70 ms, not saved: b"
+            "stopped: 2 of 3 sessions saved in 90 ms, slowest b 70 ms, not saved: b, still starting: d"
         );
         assert_eq!(
             describe_stop(&[], Duration::from_millis(5)),
