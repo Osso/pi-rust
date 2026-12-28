@@ -1,13 +1,15 @@
 //! Tool results for detached, failed, lost and completed Pyrun evaluations.
 
 use super::*;
+use crate::core::tools::bash::DETACHED_JOB_NOTICE;
 
 pub(super) fn detached_result(params: &PyrunEvalParams, job_id: &JsString, log_path: &JsString) -> AgentToolResult {
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
-            "Pyrun evaluation moved to background as job {}. Output will be written to {}.",
+            "Pyrun evaluation moved to background as job {}. Output will be written to {}. {}",
             job_id,
-            log_path
+            log_path,
+            DETACHED_JOB_NOTICE
         )))],
         details: Some(json!({
             "backgroundJobId": job_id,

@@ -18,7 +18,7 @@ fn detached_output_keeps_the_truncation_footer() {
                     exit_code: None,
                     detached: Some(BashDetachedResult {
                         job_id: "background".to_owned().into(),
-                        message: "Background job started".to_owned().into(),
+                        message: "Background job started.".to_owned().into(),
                         log_path: None,
                     }),
                 })
@@ -40,7 +40,9 @@ fn detached_output_keeps_the_truncation_footer() {
         "{output:?}"
     );
     assert!(
-        output.contains("Command moved to background as job background. Background job started"),
+        output.contains(
+            "Command moved to background as job background. Background job started. A message with the result arrives"
+        ),
         "{output:?}"
     );
     assert_eq!(result.details.expect("details")["backgroundJobId"], json!("background"));
@@ -122,7 +124,7 @@ fn local_operations_detach_uses_the_default_result() {
         .expect("local command");
     let detached = result.detached.expect("detached result");
     assert_eq!(detached.job_id, "background");
-    assert_eq!(detached.message, "Background job started");
+    assert_eq!(detached.message, "Background job started.");
     assert_eq!(detached.log_path, None);
 }
 

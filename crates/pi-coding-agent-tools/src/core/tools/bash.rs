@@ -69,6 +69,7 @@ mod runner_owned;
 use dispatch::{BashCommandOptions, run_bash_command, select_runner_target};
 pub use local_exec::{LocalBashOperations, create_local_bash_operations};
 use local_exec::{load_bash_environment, ordered_bash_environment, resolve_timeout_ms};
+pub use output::DETACHED_JOB_NOTICE;
 use output::{BashOutput, now_millis};
 pub use render::{render_call, render_result};
 use runner_owned::{BashRunnerResult, RunnerOwnedOptions, execute_runner_owned_bash};

@@ -253,6 +253,10 @@ pub(super) fn append_status(text: impl Into<JsString>, status: impl Into<JsStrin
     }
 }
 
+/// Tells the model that it need not poll a background job: many sessions did, for hours.
+pub const DETACHED_JOB_NOTICE: &str =
+    "A message with the result arrives when the job ends. Do not poll it: do other work, or wait for that message.";
+
 pub(super) fn format_detached_output(
     output: &Arc<Mutex<OutputAccumulator>>,
     snapshot: &super::super::output_accumulator::OutputSnapshot,
@@ -269,9 +273,10 @@ pub(super) fn format_detached_output(
         content: vec![TextOrImageContent::Text(TextContent::new(append_status(
             &text,
             js_format!(
-                "Command moved to background as job {}. {}",
+                "Command moved to background as job {}. {} {}",
                 detached.job_id,
-                detached.message
+                detached.message,
+                DETACHED_JOB_NOTICE
             ),
         )))],
         details: Some(Value::Object(details)),

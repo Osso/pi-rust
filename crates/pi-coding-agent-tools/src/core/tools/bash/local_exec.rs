@@ -210,7 +210,7 @@ fn start_local_bash_adoption(
         None => Box::pin(async {
             Ok(BashDetachedResult {
                 job_id: "background".into(),
-                message: "Background job started".into(),
+                message: "Background job started.".into(),
                 log_path: None,
             })
         }),
