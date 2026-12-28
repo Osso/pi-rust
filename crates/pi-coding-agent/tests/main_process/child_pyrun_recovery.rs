@@ -48,6 +48,43 @@ fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
     );
 }
 
+/// World of Osso, 2026-12-28T08:48:39Z: a pi-server restart cancelled the compilation of a sub-agent that
+/// waited for it.
+#[test]
+fn an_orderly_shutdown_keeps_the_background_job_of_a_waiting_child_running() {
+    let fixture = fixture();
+    let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
+    let (mut rpc, child, requests) = reopen_after(&fixture, Some(wait), None, detach_then_shut_down);
+    let deadline = std::time::Instant::now() + RPC_RESPONSE_TIMEOUT;
+    let reminded = loop {
+        let messages = requests
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .expect("the child continues and still owns its job");
+        if has_user_text(&messages, "still runs") {
+            break messages;
+        }
+    };
+    rpc.send(json!({"id":"jobs","type":"get_agents"}));
+    let agents = rpc.response("jobs");
+    let agents = agents["data"]["agents"].as_array().unwrap();
+    assert!(
+        agents
+            .iter()
+            .any(|agent| agent["parentId"] == child["id"] && agent["lifecycle"] == "running"),
+        "{agents:?}\n{reminded}"
+    );
+}
+
+fn detach_then_shut_down(rpc: &mut RpcProcess) {
+    rpc.send(json!({"id":"agents","type":"get_agents"}));
+    let child = rpc.response("agents")["data"]["agents"][0]["id"].clone();
+    rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child,"toolCallId":"jobprobe"}));
+    assert_eq!(rpc.response("detach")["success"], true);
+    // The model answers the detach with `wait_agent`.
+    std::thread::sleep(Duration::from_secs(1));
+    shut_down(rpc);
+}
+
 fn child_provider(
     first_call: String,
     mut second_call: Option<String>,

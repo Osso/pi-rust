@@ -268,7 +268,7 @@ async fn run_admitted_child_session(
     let outcome = async {
         publish_active_session_identity(input, active_session)?;
         let previous_messages = active_session.messages();
-        prompt_child_and_wait_for_descendants(input, active_session).await?;
+        prompt_child_and_wait_for_descendants(input, active_session, restore_generation).await?;
         complete_prompted_child_session(input, active_session, &previous_messages, restore_generation).await
     }
     .await;
@@ -391,6 +391,7 @@ fn publish_active_session_identity(
 async fn prompt_child_and_wait_for_descendants(
     input: &RunAgentSessionInput,
     active_session: &Arc<dyn ChildAgentSession>,
+    restore_generation: u64,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
     let signal = input.reserved_runtime.abort_controller.signal();
     if input.recover_foreground {
@@ -411,8 +412,7 @@ async fn prompt_child_and_wait_for_descendants(
     if let Some(reminder) = running_jobs_reminder(input, active_session)? {
         active_session.prompt(reminder, false).await?;
     }
-    settle_descendants_before_terminalization(&input.store, &input.running_agent.id, Some(&signal)).await?;
-    Ok(())
+    settle_descendants_of_ended_child(input, restore_generation, Some(&signal)).await
 }
 
 /// The end of a child's turn cancels its background jobs. A child that ended it normally may have
@@ -434,6 +434,7 @@ fn running_jobs_reminder(
     let jobs: Vec<_> = super::control_runtime::read_running_background_jobs(&input.store, &input.running_agent.id)
         .map_err(|error| error.message)?
         .into_iter()
+        .filter(|job| job.lifecycle != AgentLifecycle::Cancelling)
         .map(|job| job.id)
         .collect();
     Ok((!jobs.is_empty()).then(|| {
@@ -533,7 +534,7 @@ async fn fail_child_session(
     error: &pi_js_compat::js_json::JsString,
     restore_generation: u64,
 ) -> Result<AgentSnapshot, JsString> {
-    settle_descendants_before_terminalization(&input.store, &input.running_agent.id, None).await?;
+    settle_descendants_of_ended_child(input, restore_generation, None).await?;
     if let Some(cancelled) = acknowledge_cancelled_runtime(
         &input.store,
         &input.running_agent.id,
@@ -599,6 +600,19 @@ fn finalize_latest_child_snapshot(
 }
 
 pub use super::descendant_settlement::wait_for_active_descendants;
+
+/// A closing Pi aborts its children without ending them: their jobs run on and the reopened child gets
+/// the results.
+async fn settle_descendants_of_ended_child(
+    input: &RunAgentSessionInput,
+    restore_generation: u64,
+    signal: Option<&pi_js_compat::abort::AbortSignal>,
+) -> Result<(), JsString> {
+    if input.store.get_restore_generation() != restore_generation {
+        return Ok(());
+    }
+    settle_descendants_before_terminalization(&input.store, &input.running_agent.id, signal).await
+}
 
 async fn settle_descendants_before_terminalization(
     store: &Arc<MultiAgentStore>,
