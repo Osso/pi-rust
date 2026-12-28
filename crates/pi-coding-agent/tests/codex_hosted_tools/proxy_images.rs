@@ -158,9 +158,11 @@ async fn image_generation_reports_proxy_quota_and_missing_image_without_saving()
         generate(output.path(), 200, subscription).await.unwrap_err(),
         "Proxy image generation used gpt-image-2-codex instead of gpt-image-2.6-sunburst; the image was not saved"
     );
-    let missing = generate(output.path(), 200, serde_json::json!({"data":[]}))
-        .await
-        .unwrap_err();
-    assert_eq!(missing, "OpenAI hosted image generation returned no image");
+    let without_image = serde_json::json!({"data":[{"generation_id":"gen-1","url":"https://example.test/x"}]});
+    let missing = generate(output.path(), 200, without_image).await.unwrap_err();
+    assert_eq!(
+        missing,
+        "OpenAI hosted image generation returned no image: the reply item has no b64_json (keys: generation_id, url)"
+    );
     assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
 }

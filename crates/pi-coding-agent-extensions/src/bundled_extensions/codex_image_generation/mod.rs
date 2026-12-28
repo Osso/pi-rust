@@ -211,6 +211,19 @@ fn hosted_image_generation_provider_options(request: &ImageGenerationRequest) ->
     }
 }
 
+/// Names the keys of the reply item, never their values: the image can be billed already.
+fn missing_image_message(item: &Value) -> JsString {
+    let keys = item
+        .as_object()
+        .map(|item| item.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    js_format!(
+        "{}: the reply item has no b64_json (keys: {})",
+        NO_IMAGE_MESSAGE,
+        JsString::join(keys.iter(), ", ")
+    )
+}
+
 async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<GeneratedImage, JsString> {
     let api_key = request
         .api_key
@@ -242,9 +255,10 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
             PROXY_IMAGE_MODEL
         ));
     }
-    let encoded = response.data["data"][0]["b64_json"]
+    let item = &response.data["data"][0];
+    let encoded = item["b64_json"]
         .as_string()
-        .ok_or(NO_IMAGE_MESSAGE)?;
+        .ok_or_else(|| missing_image_message(item))?;
     let data = encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?;
     Ok(GeneratedImage {
         image: ImageContent::new(data, "image/png"),
