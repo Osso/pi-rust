@@ -14,6 +14,7 @@ def mask(line):
     line = re.sub(r"\"[^\"]*\"|'[^']*'|`[^`]*`", "<quoted>", line)
     line = re.sub(r"/\S+", "<path>", line)
     line = re.sub(r"\S+@\S+", "<address>", line)
+    line = re.sub(r"\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "<id>", line)
     return re.sub(r"\d+", "#", line)[:140]
 
 
