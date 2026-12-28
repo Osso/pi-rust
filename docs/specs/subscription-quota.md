@@ -10,6 +10,7 @@ The bundled `subscription-quota` extension registers the read-only `subscription
 - [x] Copy only the fields above. Any other field of the CLI is dropped, so a key cannot reach a session.
 - [x] Return the rows that were read when some logins fail. When the CLI gives no list, fail; its error text goes only to the hub's pi server log.
 - [x] Stop the CLI after 60 s and fail.
+- [x] Answer a user client, such as Pi Desktop, on a hub connection, without `hostId` or with the hub's own. A linked server does not forward the command for a client.
 - [x] Need no approval. A network-disabled session does not get the tool.
 
 Login names contain account email addresses.

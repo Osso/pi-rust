@@ -28,6 +28,9 @@ async fn managed_and_linked_sessions_read_the_quotas_of_the_hub() {
 
     let expected = json!([{"name":"a.json","provider":"claude","state":"ready",
         "quota":{"weekly":{"used_percent":44,"resets_at":null},"five_hour":null}}]);
+    // Pi Desktop asks on its hub connection and names the hub's own host.
+    let frame = json!({"id":"quotas","type":"list_subscription_quotas","hostId":"origin"});
+    assert_eq!(daemon_data(daemon_request(&mut client, frame).await), expected);
     let probe = |payload| json!({"type":"get_messages","probe":{"method":"subscription_quota","payload":payload}});
     let managed = daemon_rpc(&mut client, &project, probe(json!({}))).await["response"]["data"].clone();
     assert_eq!(managed["data"], expected, "{managed}");
