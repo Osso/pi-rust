@@ -21,13 +21,19 @@ def mask(line):
 def failure(arguments, text):
     match = FAILED.search(text)
     if not match:
-        return "-", mask(text.strip().split("\n")[-1])
+        return "-", error_text([line for line in text.split("\n") if line.strip()])
     commands = arguments.get("commands") or []
     index = int(match[1]) - 1
     argv = commands[index] if index < len(commands) else []
     words = [word for word in argv if not word.startswith("-")]
     before = [line for line in text[: match.start()].split("\n") if line.strip()]
-    return (words[0] if words else "-"), mask(before[-1]) if before else "(no output)"
+    return (words[0] if words else "-"), error_text(before)
+
+
+def error_text(lines):
+    """The program's error with its causes, which follow it on indented lines."""
+    start = max((index for index, line in enumerate(lines) if line.startswith("Error:")), default=len(lines) - 1)
+    return " | ".join(mask(line.strip()) for line in lines[max(start, 0) :][:4]) or "(no output)"
 
 
 def main():
@@ -35,7 +41,7 @@ def main():
     parser.add_argument("root", type=Path, help="folder with session .jsonl files")
     parser.add_argument("--since", default="", help="ISO date; older entries are ignored")
     options = parser.parse_args()
-    total, groups, sessions = 0, collections.Counter(), collections.defaultdict(set)
+    total, groups, sessions, days = 0, collections.Counter(), collections.defaultdict(set), collections.defaultdict(set)
     for path in options.root.rglob("*.jsonl"):
         calls = {}
         with path.open(errors="replace") as lines:
@@ -59,9 +65,10 @@ def main():
                         key = failure(calls.get(message.get("toolCallId"), {}), text)
                         groups[key] += 1
                         sessions[key].add(path.name)
+                        days[key].add(entry["timestamp"][5:10])
     print(f"calls {total}, failed {sum(groups.values())}")
     for (command, line), count in groups.most_common(40):
-        print(f"{count:5} {len(sessions[command, line]):4}  {command:14} {line}")
+        print(f"{count:5} {len(sessions[command, line]):4}  {command:14} {line}  [{min(days[command, line])}..{max(days[command, line])}]")
 
 
 if __name__ == "__main__":
