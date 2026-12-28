@@ -105,11 +105,17 @@ async fn generate_from_session_api(
 #[tokio::test]
 async fn image_generation_posts_to_proxy_and_saves_png() {
     let output = tempfile::tempdir().unwrap();
-    let body = serde_json::json!({"model":"gpt-image-2.6-sunburst","data":[{"b64_json":PNG}]});
+    let body = serde_json::json!({
+        "model":"gpt-image-2.6-sunburst","data":[{"b64_json":PNG}],"usage":{"input_tokens":9,"output_tokens":1056}
+    });
     let result = generate(output.path(), 200, body).await.unwrap();
     let text = text_of(&result).to_utf8().unwrap();
     let (path, model) = text.split_once('\n').unwrap();
     assert_eq!(model, "Model: gpt-image-2.6-sunburst");
+    assert_eq!(
+        result.details,
+        Some(json!({"usage":{"input_tokens":9,"output_tokens":1056}}))
+    );
     let path = std::path::Path::new(path.strip_prefix("Generated image: ").unwrap());
     assert_eq!(path.parent(), Some(output.path()));
     assert_eq!(

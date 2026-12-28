@@ -64,6 +64,7 @@ async fn selected_image_model(settings: json::JsValue) -> (String, String, Optio
             Ok(GeneratedImage {
                 image: ImageContent::new("aW1hZ2U=", "image/png"),
                 model: None,
+                usage: None,
             })
         })
     });
