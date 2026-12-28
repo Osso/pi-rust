@@ -60,6 +60,7 @@ impl AgentSession {
                 if let Some(preflight) = &preflight {
                     preflight(true);
                 }
+                self.reopen_deferred_steered_terminals();
                 drop(guard);
                 let result = self.run_prepared_prompt(prompt).await;
                 self.complete_runtime_mailbox_steering_turn()?;

@@ -630,6 +630,19 @@ impl AgentSession {
         *lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe) = Some(subscription);
     }
 
+    /// A new run replaces a recorded end that waits for descendants: its own end decides.
+    pub(super) fn reopen_deferred_steered_terminals(&self) {
+        let pending = std::mem::take(&mut *lock(&self.inner.runtime_mailbox.pending_terminal));
+        let mut steering = lock(&self.inner.runtime_mailbox.steering_agent_ids);
+        for (agent_id, _) in pending {
+            if !steering.contains(&agent_id) {
+                steering.push(agent_id);
+            }
+        }
+        drop(steering);
+        *lock(&self.inner.runtime_mailbox.pending_terminal_unsubscribe) = None;
+    }
+
     pub(super) fn retry_runtime_mailbox_steered_terminals(&self) -> Result<(), CallbackError> {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return Ok(());

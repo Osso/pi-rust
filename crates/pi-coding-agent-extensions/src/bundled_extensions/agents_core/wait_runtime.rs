@@ -381,14 +381,9 @@ async fn wait_for_child_mail(
     }
 }
 
-/// The main wait must leave a foreman's child results in the foreman's mailbox.
+/// The main wait must leave the results of a sub-agent's jobs and agents in that sub-agent's mailbox.
 fn belongs_to_main_wait(store: &MultiAgentStore, agent: &AgentSnapshot) -> bool {
-    !is_explore_consultation(agent)
-        && agent
-            .parent_id
-            .as_ref()
-            .and_then(|id| store.get_agent(id))
-            .is_none_or(|parent| parent.agent_type != "foreman")
+    !is_explore_consultation(agent) && agent.parent_id.as_ref().and_then(|id| store.get_agent(id)).is_none()
 }
 
 fn read_awaited_agents(

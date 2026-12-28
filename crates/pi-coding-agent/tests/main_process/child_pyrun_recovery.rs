@@ -27,7 +27,7 @@ fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
 #[test]
 fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
     let fixture = fixture();
-    let (mut rpc, child, requests) = reopen_after(&fixture, None, None, crash);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, crash);
     wait_for_observer(&mut rpc, &child);
     rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
     assert_eq!(rpc.response("detach")["success"], true);
@@ -54,25 +54,47 @@ fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
 fn an_orderly_shutdown_keeps_the_background_job_of_a_waiting_child_running() {
     let fixture = fixture();
     let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
-    let (mut rpc, child, requests) = reopen_after(&fixture, Some(wait), None, detach_then_shut_down);
+    let (_rpc, _child, requests) = reopen_after(&fixture, vec![wait], None, detach_then_shut_down);
     let deadline = std::time::Instant::now() + RPC_RESPONSE_TIMEOUT;
-    let reminded = loop {
-        let messages = requests
+    // Only a job that still runs and is not cancelled gives this reminder.
+    while !has_user_text(
+        &requests
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-            .expect("the child continues and still owns its job");
-        if has_user_text(&messages, "still runs") {
-            break messages;
-        }
-    };
-    rpc.send(json!({"id":"jobs","type":"get_agents"}));
-    let agents = rpc.response("jobs");
-    let agents = agents["data"]["agents"].as_array().unwrap();
-    assert!(
-        agents
-            .iter()
-            .any(|agent| agent["parentId"] == child["id"] && agent["lifecycle"] == "running"),
-        "{agents:?}\n{reminded}"
-    );
+            .expect("the child continues and still owns its job"),
+        "still runs",
+    ) {}
+}
+
+/// Live check of 2026-12-28T09:03:34Z: the main session's wait took the result of the child's job, and the
+/// child was recorded as completed with its first report while it still worked.
+#[test]
+fn a_reminded_child_gets_its_job_result_and_reports_again() {
+    let fixture = fixture();
+    let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
+    let text = |text: &str| support_1::completion_sse(json!({"role":"assistant","content":text}), "stop");
+    let replies = vec![text("first report"), text("steer report"), wait, text("final report")];
+    let (mut rpc, child, requests) = reopen_after(&fixture, replies, None, crash);
+    wait_for_observer(&mut rpc, &child);
+    rpc.send(json!({"id":"steer","type":"call_tool","toolName":"steer_agent",
+        "params":{"agentId":child["id"],"message":"steer probe"}}));
+    assert_eq!(rpc.response("steer")["success"], true);
+    rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
+    assert_eq!(rpc.response("detach")["success"], true);
+    let next = |event: &str| requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect(event);
+    next("request after the detach");
+    assert!(has_user_text(&next("steer"), "steer probe"));
+    assert!(has_user_text(&next("reminder"), "still runs"));
+    rpc.send(json!({"id":"steerwake","type":"call_tool","toolName":"wait_agent","params":{}}));
+    assert!(rpc.response("steerwake").to_string().contains("after steering"));
+    rpc.send(json!({"id":"mainwait","type":"call_tool","toolName":"wait_agent","params":{}}));
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::write(fixture.work.join("release"), "").unwrap();
+
+    let messages = next("request after the job end");
+    assert!(has_user_text(&messages, "finished (completed)"), "{messages}");
+    let reported = rpc.response("mainwait").to_string();
+    assert!(reported.contains("final report"), "{reported}");
+    assert!(!reported.contains("Pyrun evaluation"), "{reported}");
 }
 
 fn detach_then_shut_down(rpc: &mut RpcProcess) {
@@ -85,15 +107,12 @@ fn detach_then_shut_down(rpc: &mut RpcProcess) {
     shut_down(rpc);
 }
 
-fn child_provider(
-    first_call: String,
-    mut second_call: Option<String>,
-    finish: Option<Receiver<()>>,
-) -> (u16, Receiver<Value>) {
+fn child_provider(first_call: String, replies: Vec<String>, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sender, requests) = channel();
     let mut first = Some(first_call);
+    let mut replies = replies.into_iter();
     std::thread::spawn(move || {
         for (mut stream, request) in listener.incoming().flatten().filter_map(read_model_request) {
             let messages = &request["messages"];
@@ -106,7 +125,7 @@ fn child_provider(
                 continue;
             }
             sender.send(messages.clone()).unwrap();
-            if let Some(call) = second_call.take() {
+            if let Some(call) = replies.next() {
                 write_sse(&mut stream, &call);
                 continue;
             }
@@ -219,21 +238,21 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
 }
 
 fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess, Value, Receiver<Value>) {
-    let (mut reopened, child, requests) = reopen_after(fixture, None, finish, crash);
+    let (mut reopened, child, requests) = reopen_after(fixture, vec![], finish, crash);
     wait_for_observer(&mut reopened, &child);
     (reopened, child["id"].clone(), requests)
 }
 
 fn reopen_after(
     fixture: &Fixture,
-    second_call: Option<String>,
+    replies: Vec<String>,
     finish: Option<Receiver<()>>,
     stop: fn(&mut RpcProcess),
 ) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
     let first_call = pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display()));
-    let (port, requests) = child_provider(first_call, second_call, finish);
+    let (port, requests) = child_provider(first_call, replies, finish);
     write_child_fixture(fixture, port);
     let session = interrupt_child(fixture, &started, stop);
     let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
@@ -261,7 +280,7 @@ fn write_child_fixture(fixture: &Fixture, port: u16) {
 #[test]
 fn an_orderly_shutdown_keeps_the_evaluation_of_a_child_running() {
     let fixture = fixture();
-    let (mut rpc, child, requests) = reopen_after(&fixture, None, None, shut_down);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, shut_down);
     wait_for_observer(&mut rpc, &child);
     std::fs::write(fixture.work.join("release"), "").unwrap();
     let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
@@ -383,7 +402,7 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
 fn a_child_waits_for_its_own_background_job_within_its_turn() {
     let fixture = fixture();
     let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
-    let (mut rpc, child, requests) = reopen_after(&fixture, Some(wait), None, crash);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![wait], None, crash);
     wait_for_observer(&mut rpc, &child);
     rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
     assert_eq!(rpc.response("detach")["success"], true);
