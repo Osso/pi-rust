@@ -33,7 +33,7 @@ fn exposes_tool_capability_constants() {
             "set_agent_model",
             "rename_agent",
             "steer_agent",
-            "wait_agent"
+            "manage_questions"
         ]
     );
     assert_eq!(SUPERVISOR_ONLY_TOOL_NAMES, ["ask_supervisor", "manage_goal"]);

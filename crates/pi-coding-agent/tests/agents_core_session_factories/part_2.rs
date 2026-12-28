@@ -311,7 +311,12 @@ async fn foreman_receives_goal_and_parent_reporting_guidance_and_tools_to_manage
         assert!(!excluded.iter().any(|tool| tool == name));
         assert!(allowed.iter().any(|tool| tool == name));
     }
-    for name in ["answer_user_question", "attach_session_agent", "manage_goal"] {
+    for name in [
+        "answer_user_question",
+        "attach_session_agent",
+        "manage_goal",
+        "wait_agent",
+    ] {
         assert!(excluded.iter().any(|tool| tool == name));
     }
     let end = options
@@ -356,6 +361,7 @@ async fn child_agent_tools_append_control_tools_in_order() {
             "contact_parent".to_owned(),
             "send_agent_message".to_owned(),
             "spawn_agent".to_owned(),
+            "wait_agent".to_owned(),
             "web_search".to_owned(),
         ]
     );

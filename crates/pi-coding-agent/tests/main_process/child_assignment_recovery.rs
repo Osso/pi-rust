@@ -91,6 +91,7 @@ fn check_siblings(requests: &Receiver<Request>, phase: &str) -> [TcpStream; 2] {
                 tool,
                 "send_agent_message",
                 "spawn_agent",
+                "wait_agent",
                 "web_search"
             ]
         );

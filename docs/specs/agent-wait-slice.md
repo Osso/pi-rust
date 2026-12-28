@@ -12,6 +12,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - [x] Return timedOut true and explicit no-cancellation text; keep active agents running.
 - [x] Leave idle waits unbounded by the foreground deadline after agent_end.
 - [x] Steering queued before `wait_agent` starts listening (for example while the assistant message that calls it streams) still wakes the wait, until the next supervisor model request delivers it; coordination wakes are not kept.
+- [x] In a sub-agent (not a [foreman](foreman.md)) `wait_agent` waits for its own background jobs and child agents without ending its turn. It returns when mail for the sub-agent is pending (a job end is mail; the text follows the tool result), when none of its jobs or agents runs, or after 25 minutes. It does not consume mail. Reason (World of Osso, 2026-12-28): the end of a sub-agent turn cancels its jobs, so lanes polled their logs. Test: `main_process::child_pyrun_recovery::a_child_waits_for_its_own_background_job_within_its_turn`.
 - [x] Prefer terminal/coordination input over a simultaneous deadline wake (terminal tested; coordination shares the same pre-timeout check in `wait_runtime.rs`).
 
 ## Child inactivity warning

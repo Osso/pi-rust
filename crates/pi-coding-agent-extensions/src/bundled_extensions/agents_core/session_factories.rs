@@ -114,12 +114,13 @@ const BWRAP_EXTENSION_PATH: &str = "<first-party:bwrap>";
 /// Child-disabled tools that a foreman keeps to manage its own children.
 const FOREMAN_TOOL_NAMES: [&str; 2] = ["answer_question", "set_agent_model"];
 
-const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 6] = [
+const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 7] = [
     "ask_questions",
     "contact_parent",
     "send_agent_message",
     "end_turn",
     "spawn_agent",
+    "wait_agent",
     "web_search",
 ];
 const EXPLORE_CONSULTATION_TOOLS: [&str; 9] = [
@@ -323,6 +324,8 @@ fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
             &"restart_self",
             &"resume_session",
         ])
+        // A foreman ends its turn to wait: its jobs continue and their mail starts its next turn.
+        .chain((agent.agent_type == "foreman").then_some(&"wait_agent"))
         // The audit must do its checks itself: a nested child lacks the tools that measure them.
         .chain((agent.display_name == AUDIT_NAME).then_some(&"spawn_agent"))
         .map(|name| (*name).to_owned())

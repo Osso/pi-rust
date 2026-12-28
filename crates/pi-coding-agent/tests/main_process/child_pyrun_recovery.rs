@@ -22,7 +22,11 @@ fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
 
 /// Only the first child request starts an evaluation. The detach test holds the next reply
 /// until job completion because a child ending its turn cancels unfinished background work.
-fn child_provider(first_call: String, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
+fn child_provider(
+    first_call: String,
+    mut second_call: Option<String>,
+    finish: Option<Receiver<()>>,
+) -> (u16, Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sender, requests) = channel();
@@ -39,6 +43,10 @@ fn child_provider(first_call: String, finish: Option<Receiver<()>>) -> (u16, Rec
                 continue;
             }
             sender.send(messages.clone()).unwrap();
+            if let Some(call) = second_call.take() {
+                write_sse(&mut stream, &call);
+                continue;
+            }
             if let Some(finish) = &finish {
                 finish.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("job completion");
             }
@@ -148,20 +156,21 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
 }
 
 fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess, Value, Receiver<Value>) {
-    let (mut reopened, child, requests) = reopen_after(fixture, finish, crash);
+    let (mut reopened, child, requests) = reopen_after(fixture, None, finish, crash);
     wait_for_observer(&mut reopened, &child);
     (reopened, child["id"].clone(), requests)
 }
 
 fn reopen_after(
     fixture: &Fixture,
+    second_call: Option<String>,
     finish: Option<Receiver<()>>,
     stop: fn(&mut RpcProcess),
 ) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
     let first_call = pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display()));
-    let (port, requests) = child_provider(first_call, finish);
+    let (port, requests) = child_provider(first_call, second_call, finish);
     write_child_fixture(fixture, port);
     let session = interrupt_child(fixture, &started, stop);
     let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
@@ -189,7 +198,7 @@ fn write_child_fixture(fixture: &Fixture, port: u16) {
 #[test]
 fn an_orderly_shutdown_keeps_the_evaluation_of_a_child_running() {
     let fixture = fixture();
-    let (mut rpc, child, requests) = reopen_after(&fixture, None, shut_down);
+    let (mut rpc, child, requests) = reopen_after(&fixture, None, None, shut_down);
     wait_for_observer(&mut rpc, &child);
     std::fs::write(fixture.work.join("release"), "").unwrap();
     let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
@@ -303,4 +312,35 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
         1,
         "evaluation ran twice"
     );
+}
+
+/// World of Osso, 2026-12-28: lanes polled their build logs, because `wait_agent` was not available to a
+/// sub-agent and the end of its turn cancels its jobs.
+#[test]
+fn a_child_waits_for_its_own_background_job_within_its_turn() {
+    let fixture = fixture();
+    let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
+    let (mut rpc, child, requests) = reopen_after(&fixture, Some(wait), None, crash);
+    wait_for_observer(&mut rpc, &child);
+    rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
+    assert_eq!(rpc.response("detach")["success"], true);
+    requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("request after the detach");
+    assert!(
+        requests.recv_timeout(Duration::from_secs(3)).is_err(),
+        "the wait must last while the job runs"
+    );
+
+    std::fs::write(fixture.work.join("release"), "").unwrap();
+    let messages = requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("request after the job end");
+    assert!(
+        messages.as_array().unwrap().iter().any(|message| {
+            message["tool_call_id"] == "jobwait" && message["content"].to_string().contains("A message for you arrived")
+        }),
+        "{messages}"
+    );
+    assert!(has_user_text(&messages, "finished (completed)"), "{messages}");
 }

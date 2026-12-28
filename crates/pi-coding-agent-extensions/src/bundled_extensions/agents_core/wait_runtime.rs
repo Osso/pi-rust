@@ -10,16 +10,17 @@ use pi_js_compat::{js_json as json, js_json::JsString, js_json::encode_node_utf8
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::LifecycleCoordinator;
-use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, is_active_lifecycle};
+use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, SteeringCheckpoint, is_active_lifecycle};
 use crate::core::runtime_coordination_format::{
     format_runtime_mailbox_prompt, format_shared_channel_message, format_shared_channel_prompt,
 };
 use crate::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, SharedChannelMessage, advance_shared_channel_cursor,
-    has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
-    list_shared_channel_messages_after, read_active_multi_agent_agents, read_multi_agent_agents,
-    read_shared_channel_cursor, read_shared_channel_tail, release_runtime_mailbox_message_claim,
-    resolve_own_main_runtime_coordination_recipient, take_runtime_mailbox_messages_for_delivery,
+    has_pending_runtime_coordination_message, has_pending_runtime_mailbox_message,
+    is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, read_active_multi_agent_agents,
+    read_multi_agent_agents, read_shared_channel_cursor, read_shared_channel_tail,
+    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
@@ -37,6 +38,8 @@ use terminal_notifications::{
 };
 
 const RUNTIME_COORDINATION_POLL_INTERVAL_MS: u64 = 3_000;
+const CHILD_WAIT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const CHILD_WAIT_LIMIT: Duration = Duration::from_secs(25 * 60);
 const SHARED_CHANNEL_PAGE_LIMIT: i64 = 20;
 
 fn now_ms() -> i64 {
@@ -294,9 +297,7 @@ pub async fn wait_notifications_runtime(
 ) -> Result<WaitNotificationsWake, HandlerError> {
     if let Some(ctx) = ctx {
         if ctx.is_child_agent_runtime()? {
-            return Ok(WaitNotificationsWake::Unavailable {
-                message: CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE.into(),
-            });
+            return wait_for_child_mail(store, signal, ctx).await;
         }
         mirror_pending_lifecycle_runtime_mailbox_messages(store, ctx)?;
     }
@@ -326,6 +327,58 @@ pub async fn wait_notifications_runtime(
     })
     .wait()
     .await)
+}
+
+/// A child waits for its own background jobs and agents. Their end arrives as mail, which its session
+/// delivers after this tool result.
+async fn wait_for_child_mail(
+    store: &MultiAgentStore,
+    signal: Option<pi_js_compat::abort::AbortSignal>,
+    ctx: &ExtensionContext,
+) -> Result<WaitNotificationsWake, HandlerError> {
+    let (Some(agent_id), Some(control_db_path), Some(persistence)) = (
+        ctx.multi_agent_agent_id()?,
+        ctx.control_db_path()?,
+        store.get_persistence_target(),
+    ) else {
+        return Ok(WaitNotificationsWake::Unavailable {
+            message: CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE.into(),
+        });
+    };
+    let recipient = RuntimeMailboxAddress {
+        agent_id: Some(agent_id.clone()),
+        session_id: ctx.session_manager()?.get_session_id(),
+    };
+    let deadline = tokio::time::Instant::now() + CHILD_WAIT_LIMIT;
+    let woken = |text: &str| {
+        Ok(WaitNotificationsWake::Coordination {
+            prompt: Some(text.into()),
+        })
+    };
+    loop {
+        if signal.as_ref().is_some_and(|signal| signal.aborted()) {
+            return Ok(WaitNotificationsWake::Cancelled);
+        }
+        // Read the jobs first: a job that ends after this read has its mail at the next round.
+        let runs = read_active_multi_agent_agents(&persistence.control_db_path, &persistence.session_path)
+            .map_err(|error| HandlerError::new(error.message()))?
+            .iter()
+            .any(|agent| agent.parent_id.as_ref() == Some(&agent_id));
+        let has_mail = has_pending_runtime_mailbox_message(&control_db_path, &recipient, |message| {
+            Ok(message.is_for_model() && message.target_checkpoint != Some(SteeringCheckpoint::WhenWaiting))
+        })
+        .map_err(|error| HandlerError::new(error.message()))?;
+        if has_mail {
+            return woken("A message for you arrived. It follows this result.");
+        }
+        if !runs {
+            return woken("None of your background jobs or agents is running.");
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(WaitNotificationsWake::Timeout);
+        }
+        tokio::time::sleep(CHILD_WAIT_POLL_INTERVAL).await;
+    }
 }
 
 /// The main wait must leave a foreman's child results in the foreman's mailbox.

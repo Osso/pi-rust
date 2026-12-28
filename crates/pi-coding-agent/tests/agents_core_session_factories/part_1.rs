@@ -502,7 +502,6 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
                 "set_agent_model",
                 "rename_agent",
                 "steer_agent",
-                "wait_agent",
                 "manage_questions",
                 "ask_supervisor",
                 "manage_goal",

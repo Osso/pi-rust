@@ -206,3 +206,63 @@ async fn ordinary_mail_detaches_only_tools_that_run_for_a_minute() {
     release.notify_one();
     prompt_task.await.expect("prompt task").expect("prompt completes");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_finished_job_detaches_a_long_tool_but_internal_system_mail_does_not() {
+    let env = test_env(true).await;
+    bind_target_listener(&env).await;
+    let _store = reserve_running_agent(&env);
+    let (release, prompt_task) = start_blocked_stream(&env).await;
+    let registry = env
+        .session
+        .extension_runner()
+        .create_context()
+        .tool_detach_registry()
+        .expect("registry lookup")
+        .expect("session tool-detach registry");
+    let detached = Arc::new(AtomicUsize::new(0));
+    let _tool = registry.register(Arc::new(RecordingDetachHandle(Arc::clone(&detached))));
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+
+    enqueue_system_message(&env, "internal-1");
+    env.session.drain_runtime_coordination().await.expect("internal mail");
+    assert_eq!(detached.load(Ordering::SeqCst), 0);
+
+    enqueue_system_message(&env, "terminal:pyrun_1:2:detached_job_completed");
+    env.session.drain_runtime_coordination().await.expect("job end");
+    assert!(detached.load(Ordering::SeqCst) > 0);
+
+    release.notify_one();
+    prompt_task.await.expect("prompt task").expect("prompt completes");
+}
+
+fn enqueue_system_message(env: &TestEnv, message_id: &str) {
+    let address = |agent_id: &str| RuntimeMailboxAddress {
+        agent_id: Some(agent_id.into()),
+        session_id: session_id(env),
+    };
+    upsert_multi_agent_mailbox_message(
+        &env.control_db,
+        session_path(env),
+        message_id,
+        &json!({
+            "body": "Background job pyrun_1 finished (completed).", "fromAgentId": "pyrun_1", "id": message_id,
+            "kind": "system", "status": "pending", "toAgentId": "agent_1",
+        }),
+    )
+    .expect("store system message");
+    enqueue_runtime_mailbox_message(
+        &env.control_db,
+        &EnqueueRuntimeMailboxMessageInput {
+            recipient_host: None,
+            kind: RuntimeMailboxMessageKind::System,
+            recipient: address("agent_1"),
+            sender: address("pyrun_1"),
+            store_ref: RuntimeMailboxStoreRef {
+                message_id: message_id.into(),
+                session_path: session_path(env),
+            },
+        },
+    )
+    .expect("enqueue system message");
+}
