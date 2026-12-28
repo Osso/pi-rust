@@ -57,6 +57,8 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - [x] 2026-12-12 (user decision): Keep the read-only tool limit specific to child consultations. At spawn and reopen, an ordinary `explore` child of a main session or a foreman uses the configured profile. The built-in `explore` profile does not set a tool allowlist.
 
+- [x] 2026-12-28: An `explore` agent gets no skill list in its system prompt; its parent can still name a skill file to read. Reason: in this project 125 of 131 `explore` agents in 10 days opened no skill, and the prompt and tools were 45 % of all their input. Other agent types keep the list: `implement`, `verifier` and `foreman` use skills. Test: `agents_core_session_factories::only_explore_agents_start_without_the_skill_list`.
+
 - [x] A [foreman](foreman.md) spawns ordinary children instead of consultations. Only an active, non-consultation child other than a foreman may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
 - [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
 - [x] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.

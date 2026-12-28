@@ -97,6 +97,8 @@ pub struct CreateAgentSessionOptions {
     pub resource_loader: Option<Arc<dyn ResourceLoader>>,
     /// Override runtime-role rule discovery when creating the default loader.
     pub rules_scope: Option<RulesScope>,
+    /// The default loader finds no skills.
+    pub no_skills: bool,
     /// Inline extension factories loaded by the default loader.
     pub extension_factories: Vec<InlineExtension>,
     pub session_manager: Option<SessionManager>,

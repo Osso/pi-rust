@@ -121,6 +121,7 @@ async fn load_session_resource_loader(
             settings_manager: Some(Arc::clone(settings_manager)),
             extension_factories: options.extension_factories.clone(),
             rules_scope: Some(rules_scope),
+            no_skills: options.no_skills,
             ..Default::default()
         })?);
         loader.reload().await?;

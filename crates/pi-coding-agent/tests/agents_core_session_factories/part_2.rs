@@ -438,6 +438,44 @@ async fn child_session_active_tools_exclude_resume_session_and_restart_self() {
     }
 }
 
+/// The skill list is a large part of each request, and explore agents almost never open a skill.
+#[tokio::test]
+async fn only_explore_agents_start_without_the_skill_list() {
+    let env = test_env().await;
+    let skill_dir = std::path::Path::new(&env.agent_dir).join("skills/sample-skill");
+    std::fs::create_dir_all(&skill_dir).expect("skill directory");
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: sample-skill\ndescription: A sample.\n---\nText",
+    )
+    .expect("skill");
+    for (agent_type, lists_skill) in [("explore", false), ("worker", true)] {
+        let prompt = Arc::new(Mutex::new(JsString::default()));
+        let recorded = Arc::clone(&prompt);
+        let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
+        options.create_session = Arc::new(move |options| {
+            let recorded = Arc::clone(&recorded);
+            Box::pin(async move {
+                let session = create_agent_session(options)
+                    .await
+                    .map_err(|error| error.message)?
+                    .session;
+                *recorded.lock().unwrap() = session.system_prompt();
+                Ok(Arc::new(AgentSessionChildSession::new(session)) as Arc<dyn UnboundChildAgentSession>)
+            })
+        });
+        let mut agent = child_agent(&env, &format!("agent_{agent_type}"), "Child");
+        agent.agent_type = agent_type.into();
+        create_production_child_agent_session_factory(options)
+            .call(child_input(&env, agent, SpawnContext::Fresh, "Run"))
+            .await
+            .expect("child session");
+        let prompt = prompt.lock().unwrap().clone();
+        assert!(!prompt.is_empty(), "{agent_type}");
+        assert_eq!(prompt.contains("sample-skill"), lists_skill, "{agent_type}");
+    }
+}
+
 /// From 2026-12-16 most audits only forwarded the report of a nested child that could not measure.
 #[tokio::test]
 async fn the_periodic_audit_cannot_delegate_its_checks() {

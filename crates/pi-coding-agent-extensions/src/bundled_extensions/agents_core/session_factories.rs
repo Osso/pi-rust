@@ -278,6 +278,8 @@ fn create_child_agent_session_options(
         cwd: Some(input.agent.cwd.clone()),
         exclude_tools: Some(child_excluded_tool_names(&input.agent)),
         extension_factories,
+        // 125 of 131 explore agents opened no skill, and the list was a large part of each request (2026-12-28).
+        no_skills: input.agent.agent_type == "explore",
         model: resolve_child_model(profile.model, &input.ctx)?,
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
         custom_tool_definitions: create_child_tool_definitions(
