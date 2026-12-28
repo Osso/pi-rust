@@ -5,6 +5,7 @@ pub mod bun;
 pub use pi_coding_agent_extensions::bundled_extensions;
 pub mod cli;
 pub mod cli_entry;
+pub mod cli_process;
 pub use pi_coding_agent_base::{config, utils};
 pub use pi_coding_agent_core::core;
 pub mod internal_runner;
