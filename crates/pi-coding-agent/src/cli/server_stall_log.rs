@@ -2,6 +2,7 @@
 //!
 //! The daemon runs every client, timer and worker request on one thread, so one long poll delays them all.
 
+use crate::core::session_control_db::take_longest_connection_wait;
 use std::fmt::Display;
 use std::future::Future;
 use std::time::{Duration, Instant};
@@ -16,6 +17,7 @@ pub(super) async fn watch_polls<F: Future>(work: impl Display, future: F) -> F::
 
 /// Runs `call` and logs it when it holds the thread for longer than [`STALL`].
 pub(super) fn watch_call<T>(work: impl Display, call: impl FnOnce() -> T) -> T {
+    take_longest_connection_wait();
     let usage = ThreadUsage::read();
     let started = Instant::now();
     let result = call();
@@ -28,8 +30,26 @@ pub(super) fn watch_call<T>(work: impl Display, call: impl FnOnce() -> T) -> T {
 fn report_stall(work: impl Display, held: Duration, before: Option<ThreadUsage>) -> Option<String> {
     (held > STALL).then(|| {
         let usage = describe_usage(before, ThreadUsage::read());
-        format!("{work} held the server thread for {} ms{usage}", held.as_millis())
+        let connection_wait = describe_connection_wait();
+        format!(
+            "{work} held the server thread for {} ms{usage}{connection_wait}",
+            held.as_millis()
+        )
     })
+}
+
+/// Another thread of this process can hold the shared control database connection.
+fn describe_connection_wait() -> String {
+    let Some(wait) = take_longest_connection_wait() else {
+        return String::new();
+    };
+    let holder = wait
+        .holder
+        .map_or_else(|| "an unknown caller".to_owned(), ToString::to_string);
+    format!(
+        ", waited {} ms for the control database connection held by {holder}",
+        wait.waited.as_millis()
+    )
 }
 
 /// CPU time tells computation from waiting. The other values tell what the thread waited for:

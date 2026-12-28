@@ -72,8 +72,8 @@ mod payload_validation;
 mod runtime_identity;
 
 pub use connection::{
-    RetainedControlDbGuard, retain_control_db_connection, with_control_db, with_immediate_transaction,
-    write_when_unlocked,
+    RetainedControlDbGuard, retain_control_db_connection, take_longest_connection_wait, with_control_db,
+    with_immediate_transaction, write_when_unlocked,
 };
 pub use runtime_identity::{
     get_runtime_process_instance_id, read_runtime_identity_liveness, serialize_process_identity,
@@ -83,7 +83,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use parking_lot::ReentrantMutex;
+use parking_lot::{ReentrantMutex, ReentrantMutexGuard};
 use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 

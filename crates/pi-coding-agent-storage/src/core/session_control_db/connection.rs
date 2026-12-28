@@ -1,5 +1,7 @@
 //! Control DB connections: immediate transactions, the shared retained connection per path and its retention timer and guard.
 
+use std::cell::Cell;
+use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -64,11 +66,51 @@ pub async fn write_when_unlocked<T>(
     }
 }
 
+/// The longest wait of a thread for the retained connection, and the code that held it when the wait began.
+#[derive(Clone, Copy)]
+pub struct ConnectionWait {
+    pub waited: Duration,
+    pub holder: Option<&'static Location<'static>>,
+}
+
+thread_local! {
+    static LONGEST_WAIT: Cell<Option<ConnectionWait>> = const { Cell::new(None) };
+}
+
+/// Returns the longest wait of this thread since the last call.
+pub fn take_longest_connection_wait() -> Option<ConnectionWait> {
+    LONGEST_WAIT.take()
+}
+
 struct RetainedControlDb {
     connection: ReentrantMutex<RefCell<Option<Connection>>>,
+    holder: Mutex<Option<&'static Location<'static>>>,
     active_calls: Mutex<usize>,
     retain_count: Mutex<usize>,
     retention_thread: OnceLock<std::thread::Thread>,
+}
+
+impl RetainedControlDb {
+    fn lock_connection(&self) -> ReentrantMutexGuard<'_, RefCell<Option<Connection>>> {
+        if let Some(guard) = self.connection.try_lock() {
+            return guard;
+        }
+        let holder = *self.holder.lock().expect("connection holder mutex");
+        let started = Instant::now();
+        let guard = self.connection.lock();
+        let wait = ConnectionWait {
+            waited: started.elapsed(),
+            holder,
+        };
+        if LONGEST_WAIT.get().is_none_or(|longest| longest.waited < wait.waited) {
+            LONGEST_WAIT.set(Some(wait));
+        }
+        guard
+    }
+
+    fn replace_holder(&self, holder: Option<&'static Location<'static>>) -> Option<&'static Location<'static>> {
+        std::mem::replace(&mut *self.holder.lock().expect("connection holder mutex"), holder)
+    }
 }
 
 /// Keyed by the raw path string, as the source `Map` is.
@@ -77,6 +119,7 @@ fn retained_control_dbs() -> &'static Mutex<HashMap<JsString, Arc<RetainedContro
     RETAINED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[track_caller]
 pub fn with_control_db<T>(
     control_db_path: &JsString,
     callback: impl FnOnce(&Connection) -> Result<T, ControlDbError>,
@@ -89,12 +132,15 @@ pub fn with_control_db<T>(
     if let Some(retained) = retained {
         *retained.active_calls.lock().expect("retained call mutex") += 1;
         let result = {
-            let guard = retained.connection.lock();
+            let guard = retained.lock_connection();
+            let outer_holder = retained.replace_holder(Some(Location::caller()));
             let connection = guard.borrow();
-            match connection.as_ref() {
+            let result = match connection.as_ref() {
                 Some(connection) => callback(connection),
                 None => Err(ControlDbError::new("SQLite database is closed")),
-            }
+            };
+            retained.replace_holder(outer_holder);
+            result
         };
         let mut active_calls = retained.active_calls.lock().expect("retained call mutex");
         *active_calls -= 1;
@@ -178,6 +224,7 @@ fn open_retained_control_db(control_db_path: &JsString) -> Result<Arc<RetainedCo
     result?;
     let retained = Arc::new(RetainedControlDb {
         connection: ReentrantMutex::new(RefCell::new(Some(db))),
+        holder: Mutex::new(None),
         active_calls: Mutex::new(0),
         retain_count: Mutex::new(0),
         retention_thread: OnceLock::new(),
@@ -309,6 +356,32 @@ mod tests {
         written.unwrap();
         assert!(waited < Duration::from_secs(1), "the thread was held for {waited:?}");
         with_control_db(&path, |db| Ok(db.execute_batch("SELECT id FROM written")?)).unwrap();
+    }
+
+    #[test]
+    fn a_wait_for_the_connection_names_the_code_that_held_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
+        let _retained = retain_control_db_connection(path.clone()).unwrap();
+        let (holding, held) = std::sync::mpsc::channel();
+        let holder_path = path.clone();
+        let holder_line = line!() + 2;
+        let holder = std::thread::spawn(move || {
+            with_control_db(&holder_path, |_| {
+                holding.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(100));
+                Ok(())
+            })
+            .unwrap();
+        });
+        held.recv().unwrap();
+        with_control_db(&path, |_| Ok(())).unwrap();
+        let wait = take_longest_connection_wait().expect("the wait is recorded");
+        assert!(wait.waited > Duration::from_millis(50), "{:?}", wait.waited);
+        let position = wait.holder.expect("the holder is recorded");
+        assert_eq!((position.file(), position.line()), (file!(), holder_line));
+        assert!(take_longest_connection_wait().is_none());
+        holder.join().unwrap();
     }
 
     #[test]
