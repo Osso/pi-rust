@@ -21,7 +21,10 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     load() { cut -d' ' -f1-3 /proc/loadavg; }
     echo "Load before the build: $(load)"
     build_start=$(date +%s)
-    env -u CARGO_BUILD_JOBS cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
+    # Incremental code generation: 110 s instead of 198 s for a 23-file change, 16 s for one function
+    # (2026-12-28). It defaults to 256 units, so keep the 16 of a normal release build: Pi is then as fast.
+    env -u CARGO_BUILD_JOBS CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+        cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
     echo "Load after the build: $(load); build $(($(date +%s) - build_start)) s"
     deploy=$HOME/.deploy${1#--broker}
     mkdir -p "$deploy"
