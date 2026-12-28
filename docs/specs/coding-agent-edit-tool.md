@@ -22,6 +22,9 @@ The [agent-core Edit record](edit.md) is a separate module.
 - [x] Match access-error code/String(error) selection at the actual catch boundary, including
   original name/code, empty messages/names and failing JSON code coercion.
   `custom_operation_errors::gap_e_edit_access_error_selection_at_execution_boundary`.
+- [x] When an old text is missing but occurs exactly once with other whitespace or commas, refuse the
+  edit and show the current lines in the error.
+  `edit_diff::missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas`.
 - [x] Apply edits and return the diff, patch, and details. Preserve the BOM in the file and patch.
 - [x] Preserve Node byte decoding and filesystem effects across the full default filesystem
   corpus.

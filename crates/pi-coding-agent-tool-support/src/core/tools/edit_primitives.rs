@@ -9,7 +9,7 @@ mod errors;
 mod line_replacement;
 mod matching;
 mod restore_endings;
-use errors::duplicate_error;
+use errors::{duplicate_error, not_found_error};
 use line_replacement::{apply_matched_replacements_preserving_unchanged_lines, split_lines_with_endings};
 use matching::{
     MatchContext, MatchedEdit, ensure_disjoint, ensure_nonempty_edits, find_initial_matches, match_edits,
@@ -17,7 +17,7 @@ use matching::{
 };
 
 pub use diff_render::{generate_diff_string, generate_unified_patch};
-pub use errors::{empty_old_text_error, no_change_error, not_found_error};
+pub use errors::{empty_old_text_error, no_change_error};
 pub use line_replacement::apply_replacements;
 pub use restore_endings::restore_original_line_endings;
 

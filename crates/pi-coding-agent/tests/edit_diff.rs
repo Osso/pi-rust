@@ -326,3 +326,18 @@ async fn reports_missing_unreadable_and_directory_targets() {
         ))
     );
 }
+
+#[test]
+fn missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas() {
+    let content = "start\n    call(\n        first,\n        second,\n    );\nend\n";
+    let error = apply_edits_to_normalized_content(content, &edits(&[("    call(first, second);", "x")]), "f.rs")
+        .expect_err("a reformatted text must not be replaced");
+    assert_eq!(
+        error.to_string(),
+        "Could not find the exact text in f.rs. The old text must match exactly including all whitespace and newlines.\n\nLines 2-5 have this text with other whitespace or commas:\n    call(\n        first,\n        second,\n    );"
+    );
+
+    let ambiguous = apply_edits_to_normalized_content("a( b)\na(  b)\n", &edits(&[("a(b)", "x")]), "f.rs")
+        .expect_err("no exact match");
+    assert!(!ambiguous.to_string().contains("other whitespace"), "{ambiguous}");
+}

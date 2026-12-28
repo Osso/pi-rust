@@ -72,7 +72,13 @@ fn match_one_edit(
     context: &MatchContext<'_>,
 ) -> Result<MatchedEdit, EditError> {
     if !found.found {
-        return Err(not_found_error(context.path, index, context.total_edits));
+        return Err(not_found_error(
+            context.path,
+            index,
+            context.total_edits,
+            context.original_content,
+            &edit.old_text,
+        ));
     }
     let (in_original, search_content, search_text) = match_search_space(edit, found, context);
     ensure_unique_match(index, search_content, &search_text, context)?;

@@ -15,23 +15,55 @@ pub fn empty_old_text_error(path: impl Into<JsString>, edit_index: usize, total_
     EditError::new(JsString::from(prefix) + path + ".")
 }
 
-pub fn not_found_error(path: impl Into<JsString>, edit_index: usize, total_edits: usize) -> EditError {
-    let path = path.into();
-    let path = &path;
-
-    if total_edits == 1 {
-        EditError::new(
-            JsString::from("Could not find the exact text in ")
-                + path
-                + ". The old text must match exactly including all whitespace and newlines.",
-        )
+pub(super) fn not_found_error(
+    path: &JsString,
+    edit_index: usize,
+    total_edits: usize,
+    content: &JsString,
+    old_text: &JsString,
+) -> EditError {
+    let message = if total_edits == 1 {
+        JsString::from("Could not find the exact text in ")
+            + path
+            + ". The old text must match exactly including all whitespace and newlines."
     } else {
-        EditError::new(
-            JsString::from(format!("Could not find edits[{edit_index}] in "))
-                + path
-                + ". The oldText must match exactly including all whitespace and newlines.",
-        )
+        JsString::from(format!("Could not find edits[{edit_index}] in "))
+            + path
+            + ". The oldText must match exactly including all whitespace and newlines."
+    };
+    EditError::new(message + format_reformatted_match(content, old_text))
+}
+
+/// The units that a code formatter keeps, with their offsets: no whitespace and no commas.
+fn units_kept_by_formatters(text: &JsString) -> (Vec<usize>, Vec<u16>) {
+    text.units()
+        .iter()
+        .enumerate()
+        .filter(|(_, unit)| !matches!(**unit, 0x09 | 0x0A | 0x0D | 0x20 | 0x2C))
+        .map(|(offset, unit)| (offset, *unit))
+        .unzip()
+}
+
+/// Shows the current lines when the old text occurs once with other whitespace or commas.
+fn format_reformatted_match(content: &JsString, old_text: &JsString) -> JsString {
+    let (offsets, content_units) = units_kept_by_formatters(content);
+    let (_, old_units) = units_kept_by_formatters(old_text);
+    if old_units.is_empty() {
+        return JsString::default();
     }
+    let mut matches = content_units
+        .windows(old_units.len())
+        .enumerate()
+        .filter(|(_, window)| *window == old_units);
+    let (Some((first, _)), None) = (matches.next(), matches.next()) else {
+        return JsString::default();
+    };
+    let start_line = line_number_at_offset(content, offsets[first]);
+    let end_line = line_number_at_offset(content, offsets[first + old_units.len() - 1]);
+    let lines = content.split('\n').skip(start_line - 1).take(end_line - start_line + 1);
+    JsString::from(format!(
+        "\n\nLines {start_line}-{end_line} have this text with other whitespace or commas:\n"
+    )) + JsString::join(lines, "\n")
 }
 
 const DEFAULT_DUPLICATE_CONTEXT_MATCHES: usize = 5;

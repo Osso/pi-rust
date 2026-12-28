@@ -13,7 +13,7 @@ pub use super::edit_primitives::{
     AffectedLineGroup, AppliedEditsResult, Edit, EditError, FuzzyMatchResult, LineEnding, StripBomResult,
     TextReplacement, apply_edits_to_normalized_content, apply_replacements, detect_line_ending, empty_old_text_error,
     fuzzy_find_text, generate_unified_patch, no_change_error, normalize_for_fuzzy_match, normalize_to_lf,
-    not_found_error, restore_line_endings, restore_original_line_endings, strip_bom,
+    restore_line_endings, restore_original_line_endings, strip_bom,
 };
 pub use super::jsdiff;
 
