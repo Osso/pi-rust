@@ -4,9 +4,14 @@
 import argparse
 import collections
 import json
+import re
 from pathlib import Path
 
 SEARCH_TOOLS = {"read", "grep", "find", "ls", "symbol", "references", "outline"}
+COMMAND_TOOLS = {"bash", "pyrun_eval"}
+COMMAND_SEARCH = re.compile(
+    r"\b(?:rg|fd|cat|grep)\b|read_text\(|\bgit\b.{0,20}\b(?:show|grep)\b"
+)
 
 
 def count_main_session(path, since, groups):
@@ -33,6 +38,8 @@ def count_calls(message, counts):
             counts["spawn " + str((part.get("arguments") or {}).get("agentType"))] += 1
         elif part.get("name") in SEARCH_TOOLS:
             counts["search"] += 1
+        elif part.get("name") in COMMAND_TOOLS and COMMAND_SEARCH.search(json.dumps(part.get("arguments"))):
+            counts["command with search"] += 1
         else:
             counts["other"] += 1
 
