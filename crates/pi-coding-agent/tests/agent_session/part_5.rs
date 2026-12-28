@@ -769,8 +769,12 @@ async fn mixed_end_turn_runs_sibling_and_requires_a_standalone_retry() {
 }
 
 /// Prompts a session whose model sends a plain reply and then `end_turn`; returns the unused responses.
-async fn unused_responses_after_plain_reply(goal: Option<&str>) -> usize {
-    let fixture = fixture().await;
+async fn unused_responses_after_plain_reply(goal: Option<&str>, no_supervisor: bool) -> usize {
+    let overrides = FixtureOverrides {
+        no_supervisor: Some(no_supervisor),
+        ..Default::default()
+    };
+    let fixture = fixture_with_multi_agent(Default::default(), Vec::new(), None, None, overrides).await;
     if let Some(goal) = goal {
         store_goal(&fixture, goal);
     }
@@ -816,16 +820,19 @@ async fn plain_reply_ends_a_child_turn_except_in_a_foreman() {
 }
 
 #[tokio::test]
-async fn plain_reply_ends_a_main_turn_unless_a_goal_is_running() {
-    assert_eq!(unused_responses_after_plain_reply(None).await, 1);
-    assert_eq!(
-        unused_responses_after_plain_reply(Some(r#"{"objective":"compare","pausedAt":"2026-12-27T00:00:00Z"}"#)).await,
-        1,
-        "a paused goal does not continue"
-    );
-    assert_eq!(
-        unused_responses_after_plain_reply(Some(r#"{"objective":"compare"}"#)).await,
-        0,
-        "a running goal asks the model once more"
-    );
+async fn plain_reply_ends_a_main_turn_unless_a_goal_runs_without_supervisor() {
+    let running = Some(r#"{"objective":"compare"}"#);
+    let paused = Some(r#"{"objective":"compare","pausedAt":"2026-12-27T00:00:00Z"}"#);
+    for (goal, no_supervisor, unused) in [
+        (None, true, 1),
+        (paused, true, 1),
+        (running, false, 1),
+        (running, true, 0),
+    ] {
+        assert_eq!(
+            unused_responses_after_plain_reply(goal, no_supervisor).await,
+            unused,
+            "goal {goal:?}, no_supervisor {no_supervisor}"
+        );
+    }
 }

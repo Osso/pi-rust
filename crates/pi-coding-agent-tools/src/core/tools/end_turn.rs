@@ -28,7 +28,7 @@ pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without 
 pub const NARRATED_REPLY_ERROR: &str = "Cannot end the main turn: your last reply arrived only as a summary in a thinking block, so the user does not get its full text. Write the complete reply as assistant text in a message without any tool call. That message ends the turn; do not call end_turn again.";
 pub const PROMPT_GUIDELINES: [&str; 4] = [
     "Keep working until the user's request is fully handled. end_turn stops all work until the next message, so call it only when the request is done, you need a user decision, or a real blocker remains. A status update, one finished step, or a step left to the user that your own tools can do is not a reason to call it.",
-    "In a main session without an active goal, a message without a tool call also ends the turn. Write the final reply that way, without end_turn; while work remains, put any progress note in the same message as the next tool call.",
+    "In a main session, a message without a tool call also ends the turn. Write the final reply that way, without end_turn; while work remains, put any progress note in the same message as the next tool call.",
     "Call end_turn alone after checking other tool results. Provide one concise, non-empty reason.",
     "Private thinking is never shown to the user; put any reply to the user in assistant text.",
 ];

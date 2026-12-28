@@ -296,8 +296,9 @@ impl Inner {
     }
 
     /// Whether the last message is a complete reply after which no further model request is needed.
-    /// With a running goal, and in a foreman, a plain reply is often a progress report, so the loop
-    /// asks once more. For another child agent the reply is its report.
+    /// A plain reply can be a progress report. In a main session the Supervisor reviews each ended turn
+    /// of a running goal and continues it; without a Supervisor, and in a foreman, the loop asks once
+    /// more. For another child agent the reply is its report.
     fn reply_ends_turn(&self, messages: &[AgentMessage]) -> Result<bool, AgentError> {
         if !is_plain_reply(messages) || self.agent.has_queued_messages() {
             return Ok(false);
@@ -307,6 +308,9 @@ impl Inner {
         }
         if !self.is_main_session() {
             return Ok(!self.is_foreman());
+        }
+        if !self.no_supervisor {
+            return Ok(true);
         }
         let has_running_goal = lock(&self.session_manager)
             .has_running_goal()
