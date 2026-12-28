@@ -188,6 +188,9 @@ impl InteractiveMode {
                 return;
             }
         };
+        if self.child_view.borrow().is_none() {
+            self.session().save_thinking_level_as_default();
+        }
         if let Err(error) = self.refresh_selected_agent_footer_override() {
             self.show_error(error.message);
             return;

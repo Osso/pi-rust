@@ -603,6 +603,7 @@ impl InteractiveMode {
                 (error.message()).clone()
             )));
         }
+        self.session().save_model_as_default();
         Ok(Ok(model))
     }
 }

@@ -165,7 +165,15 @@ async fn model_cycle_routes_to_live_target_and_reports_unavailable_child() {
                     ),
                     _ => (),
                 }
+                let default_model = || mode.session().settings_manager().get_default_model().cloned();
+                let default_before = default_model();
                 mode.cycle_model(CycleDirection::Forward).await;
+                let expected_default = if (target, scope) == ("main", 2) {
+                    Some(expected_model.into())
+                } else {
+                    default_before
+                };
+                assert_eq!(default_model(), expected_default, "{target}/{scope}");
                 assert_eq!(active_session.model().id, expected_model, "{target}/{scope}");
                 assert_eq!(
                     mode.session().model().id,

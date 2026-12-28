@@ -306,7 +306,7 @@ fn live_model_response_steps(
 }
 
 #[tokio::test]
-async fn parent_default_set_model_path_retains_model_and_effort_defaults() {
+async fn a_model_change_becomes_the_default_only_when_it_is_saved() {
     let fixture = live_fixture().await;
     let cwd = fixture._dir.path().display().to_string();
     let parent = create_agent_session(CreateAgentSessionOptions {
@@ -332,13 +332,26 @@ async fn parent_default_set_model_path_retains_model_and_effort_defaults() {
     .await
     .unwrap()
     .session;
+    let default_model = || {
+        let settings = fixture.settings.lock().unwrap();
+        (
+            settings.get_default_model().cloned(),
+            settings.get_default_thinking_level(),
+        )
+    };
+    let before = default_model();
     parent.set_thinking_level(ThinkingLevel::High).unwrap();
+    assert_eq!(default_model(), before);
+    parent.save_thinking_level_as_default();
     parent
         .set_model(fixture.faux.get_model(Some("plain")).unwrap())
         .await
         .unwrap();
     assert_eq!(parent.model().id, "plain");
     assert_eq!(parent.thinking_level(), ThinkingLevel::Off);
+    assert_eq!(default_model(), (before.0, Some(ThinkingLevel::High)));
+    parent.save_model_as_default();
+    parent.save_thinking_level_as_default();
     let settings = fixture.settings.lock().unwrap();
     assert_eq!(settings.get_default_provider(), Some(&JsString::from("faux")));
     assert_eq!(settings.get_default_model(), Some(&JsString::from("plain")));

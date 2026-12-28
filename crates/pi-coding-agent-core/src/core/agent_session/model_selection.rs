@@ -45,10 +45,6 @@ impl AgentSession {
         lock(&self.inner.session_manager)
             .set_session_model(&JsString::from(&model.provider), &JsString::from(&model.id))
             .map_err(AgentSessionError::from)?;
-        if !self.is_sub_agent() {
-            lock_settings_manager(&self.inner.settings_manager)
-                .set_default_model_and_provider(&model.provider, &model.id);
-        }
         self.set_thinking_level(thinking_level)?;
         self.emit_model_select(&model, Some(&previous_model), source).await;
         Ok(())
@@ -145,6 +141,23 @@ impl AgentSession {
     // Thinking level management
     // =========================================================================
 
+    /// Makes the current model the default of new sessions. Only for a choice that the user made in the terminal:
+    /// a change by an agent, Pyrun or RPC applies to its session alone.
+    pub fn save_model_as_default(&self) {
+        if !self.is_sub_agent() {
+            let model = self.inner.agent.model();
+            lock_settings_manager(&self.inner.settings_manager)
+                .set_default_model_and_provider(&model.provider, &model.id);
+        }
+    }
+
+    /// Makes the current effort the default of new sessions, under the same condition as the model.
+    pub fn save_thinking_level_as_default(&self) {
+        if !self.is_sub_agent() && self.supports_thinking() {
+            lock_settings_manager(&self.inner.settings_manager).set_default_thinking_level(self.thinking_level());
+        }
+    }
+
     /// A sub-agent's model and effort are its own; they never become the global defaults. A worker
     /// started for another host's parent is a sub-agent by its transcript, without a local agent ID.
     pub(super) fn is_sub_agent(&self) -> bool {
@@ -192,9 +205,6 @@ impl AgentSession {
             lock(&self.inner.session_manager)
                 .set_session_thinking_level(&effective.as_str().into())
                 .map_err(AgentSessionError::from)?;
-            if !self.is_sub_agent() && (self.supports_thinking() || effective != ThinkingLevel::Off) {
-                lock_settings_manager(&self.inner.settings_manager).set_default_thinking_level(effective);
-            }
             self.emit(&AgentSessionEvent::ThinkingLevelChanged(ThinkingLevelChangedEvent {
                 event_type: "thinking_level_changed",
                 level: effective,

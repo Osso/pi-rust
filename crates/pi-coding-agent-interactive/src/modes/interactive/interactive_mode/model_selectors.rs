@@ -238,7 +238,15 @@ impl InteractiveMode {
         Ok(())
     }
 
+    /// The model of a viewed child agent never becomes the default.
+    fn save_selected_model_as_default(&self) {
+        if self.child_view.borrow().is_none() {
+            self.session().save_model_as_default();
+        }
+    }
+
     pub(super) fn finish_model_selection(&self, model: &Model) -> Result<(), CallbackError> {
+        self.save_selected_model_as_default();
         self.refresh_selected_agent_footer_override()?;
         self.footer.borrow_mut().invalidate();
         self.update_editor_border_color();
@@ -288,6 +296,7 @@ impl InteractiveMode {
         };
         match target.cycle_model(direction).await {
             Ok(Some(result)) => {
+                self.save_selected_model_as_default();
                 if let Err(error) = self.refresh_selected_agent_footer_override() {
                     self.show_error(error.message);
                     return;

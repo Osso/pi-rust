@@ -263,6 +263,7 @@ impl InteractiveMode {
     pub(super) fn apply_thinking_level_setting(&self, level: pi_agent_core::harness::ThinkingLevel) {
         match self.session().set_thinking_level(level) {
             Ok(()) => {
+                self.session().save_thinking_level_as_default();
                 self.footer.borrow_mut().invalidate();
                 self.update_editor_border_color();
             }
