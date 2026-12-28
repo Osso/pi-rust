@@ -9,12 +9,12 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use super::server_command::CommandContext;
 use super::server_session_admin::{find_admin_session, project_helper_command};
 use crate::cli::server_worker::project_location;
+use crate::core::tools::ask_questions::MAX_SESSION_FILE_BYTES;
 use crate::core::tools::path_utils::resolve_read_path;
 
 pub(super) const COMMAND: &str = "read_session_file";
 const PROJECT_FLAG: &str = "--project-read-file";
 const PROJECT_USAGE: &str = "usage: pi --project-read-file <absolute-session-cwd> <path>";
-const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Answers with the bytes of `path`, resolved like the `read` tool of the session resolves it.
 pub(super) async fn read_session_file(context: &CommandContext<'_>) -> Result<(), JsString> {
@@ -106,9 +106,9 @@ fn read_file(cwd: &JsString, path: &JsString) -> Result<Vec<u8>, String> {
     if !metadata.is_file() {
         return Err(failure("Not a regular file".to_owned()));
     }
-    if metadata.len() > MAX_FILE_BYTES {
+    if metadata.len() > MAX_SESSION_FILE_BYTES {
         return Err(failure(format!(
-            "The file has {} bytes; the limit is {MAX_FILE_BYTES} bytes",
+            "The file has {} bytes; the limit is {MAX_SESSION_FILE_BYTES} bytes",
             metadata.len()
         )));
     }

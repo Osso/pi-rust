@@ -11,7 +11,7 @@ use crate::core::session_control_db::{
     take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::tools::ask_questions::{
-    self, AskQuestionsParams, Question, parse_params, question_result, validate_questions,
+    self, AskQuestionsParams, Question, parse_params, question_result, resolve_question_pictures, validate_questions,
 };
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::abort::AbortSignal;
@@ -121,6 +121,9 @@ fn handler(error: impl std::fmt::Display) -> HandlerError {
 fn answer_message_id(agent_id: impl Into<JsString>, request_id: impl Into<JsString>) -> JsString {
     JsString::from("ask_questions:") + agent_id.into() + ":" + request_id.into()
 }
+fn format_picture(image: Option<&JsString>) -> JsString {
+    image.map(|path| js_format!(" [image: {}]", path)).unwrap_or_default()
+}
 fn format_question(question: &Question, index: usize) -> JsString {
     let header = question
         .header
@@ -128,7 +131,12 @@ fn format_question(question: &Question, index: usize) -> JsString {
         .filter(|header| !header.is_empty())
         .map(|header| JsString::from("[") + header + "] ")
         .unwrap_or_default();
-    let mut lines = vec![JsString::from(format!("{}. ", index + 1)) + header + &question.question];
+    let mut lines = vec![
+        JsString::from(format!("{}. ", index + 1))
+            + header
+            + &question.question
+            + format_picture(question.image.as_ref()),
+    ];
     let Some(options) = &question.options else {
         lines.push("   Free-text answer.".into());
         return JsString::join(lines, "\n");
@@ -146,7 +154,7 @@ fn format_question(question: &Question, index: usize) -> JsString {
             .filter(|description| !description.is_empty())
             .map(|description| JsString::from(" — ") + description)
             .unwrap_or_default();
-        lines.push(JsString::from("   - ") + &option.label + description);
+        lines.push(JsString::from("   - ") + &option.label + description + format_picture(option.image.as_ref()));
     }
     JsString::join(lines, "\n")
 }
@@ -294,6 +302,8 @@ async fn ask_parent(
 ) -> Result<AgentToolResult, HandlerError> {
     let parsed = parse_params(&params).map_err(|error| HandlerError::new(error.message))?;
     validate_questions(&parsed.questions).map_err(|error| HandlerError::new(error.message))?;
+    let params = resolve_question_pictures(&params, &ctx.cwd()?).map_err(|error| HandlerError::new(error.message))?;
+    let parsed = parse_params(&params).map_err(|error| HandlerError::new(error.message))?;
     let inbox = send_questions_to_parent(&store, &request_id, &parsed, &ctx)?;
     if !parsed.blocking {
         let mut result = question_result(

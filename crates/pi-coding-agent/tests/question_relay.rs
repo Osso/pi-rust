@@ -698,3 +698,28 @@ async fn gap_ask_questions_malformed_and_unchecked_answer_payloads() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_child_question_names_its_pictures_to_the_parent() {
+    let f = Fixture::new().await;
+    let picture = f._dir.path().join("dark.gif");
+    std::fs::write(&picture, b"GIF89a").unwrap();
+    let picture = picture.to_str().unwrap();
+    (f.ask.execute)(
+        "call-1".into(),
+        json!({"blocking":false,"questions":[{"question":"Which page?","image":picture,
+            "options":[{"label":"Dark","image":picture},{"label":"Light"}]}]}),
+        None,
+        None,
+        Some(f.context(Some("child"), true).await),
+    )
+    .await
+    .unwrap();
+    let requests = f
+        .store
+        .list_pending_mailbox_messages_for_agent(&JsString::from("main"))
+        .unwrap();
+    let body = js_json::encode_node_utf8(requests[0].body.as_ref().unwrap());
+    assert!(body.contains(&format!("Which page? [image: {picture}]")), "{body}");
+    assert!(body.contains(&format!("- Dark [image: {picture}]")), "{body}");
+}

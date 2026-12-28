@@ -58,6 +58,9 @@ pub(super) fn execute_questions(
         let Some((mode, ui)) = resolve_question_ui(&context, &parsed.questions)? else {
             return Ok(unavailable_result(&params));
         };
+        let cwd = context.cwd().map_err(|error| CallbackError::new(error.message))?;
+        let params = resolve_question_pictures(&params, &cwd).map_err(|error| CallbackError::new(error.message))?;
+        let parsed = parse_params(&params).map_err(|error| CallbackError::new(error.message))?;
         let request = JsString::from(&tool_call_id);
         if !parsed.blocking {
             let target = capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?;

@@ -39,6 +39,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 mod execution;
 mod inbox;
 mod manage;
+mod pictures;
 mod queue;
 mod render;
 mod reopen;
@@ -50,6 +51,7 @@ use queue::{
 
 pub use inbox::{read_queued_question_answers, read_queued_question_request_id};
 pub use manage::{MANAGE_QUESTIONS_NAME, create_manage_questions_tool_definition, read_withdrawn_request_id};
+pub use pictures::{MAX_SESSION_FILE_BYTES, resolve_question_pictures};
 pub use render::{render_call, render_result};
 pub use reopen::reopen_queued_questions;
 
@@ -76,6 +78,8 @@ pub struct QuestionOption {
     pub description: Option<JsString>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<JsString>,
 }
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,6 +88,8 @@ pub struct Question {
     pub header: Option<JsString>,
     pub options: Option<Vec<QuestionOption>>,
     pub multi_select: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<JsString>,
 }
 #[derive(Debug, Clone, Deserialize)]
 pub struct AskQuestionsParams {
@@ -96,7 +102,8 @@ fn question_option_schema() -> SchemaValue {
         "type":"object","required":["label"],"properties":{
             "label":{"type":"string","description":"Concise display text for this option. Should be unique within the question."},
             "description":{"type":"string","description":"Optional explanation of this option's meaning or trade-offs."},
-            "preview":{"type":"string","description":"Optional preview content for compatibility with AskUserQuestion-style callers. Pi currently returns it in details but does not render a dedicated preview pane."}
+            "preview":{"type":"string","description":"Optional preview content for compatibility with AskUserQuestion-style callers. Pi currently returns it in details but does not render a dedicated preview pane."},
+            "image":{"type":"string","description":"Optional picture of this option, like the question's image."}
         }
     })
 }
@@ -107,7 +114,8 @@ fn question_schema() -> SchemaValue {
             "question":{"type":"string","description":"The complete question to ask the user. Should be clear, specific, and end with a question mark."},
             "header":{"type":"string","description":"Very short label displayed in summaries. Examples: 'Auth', 'Library', 'Approach'."},
             "options":{"type":"array","minItems":2,"maxItems":4,"description":"Provide 2-4 distinct choices; Pi adds Other automatically. Omit options for a free-text question.","items":question_option_schema()},
-            "multiSelect":{"type":"boolean","description":"Set true to allow multiple answers instead of one mutually exclusive answer."}
+            "multiSelect":{"type":"boolean","description":"Set true to allow multiple answers instead of one mutually exclusive answer."},
+            "image":{"type":"string","description":"Optional path of a PNG, JPEG, GIF or WebP file to show with the question. Use pictures when the choice depends on how something looks, such as mockups or screenshots."}
         }
     })
 }

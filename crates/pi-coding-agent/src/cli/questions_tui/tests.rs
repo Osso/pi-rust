@@ -298,6 +298,7 @@ fn question_panel_adapter_renders_and_returns_the_answer() {
             header: Some("Tests".into()),
             options: None,
             multi_select: None,
+            image: None,
         }],
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {
@@ -345,6 +346,7 @@ fn question_panel_adapter_pastes_screenshot_in_free_text() {
             header: None,
             options: None,
             multi_select: None,
+            image: None,
         }],
         ExtensionUiFactoryContext {
             tui: ExtensionUiTui::new(Arc::new(QuestionPanelBackend {

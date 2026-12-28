@@ -848,3 +848,56 @@ async fn rpc_other_answer_image_reaches_tool_result() {
         "image must be forwarded as image content: {result:?}"
     );
 }
+
+#[tokio::test]
+async fn questions_carry_checked_pictures_as_absolute_paths() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+    let root = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(root.path().to_str().unwrap());
+    std::fs::write(root.path().join("page.png"), PNG).unwrap();
+    std::fs::write(root.path().join("dark.gif"), b"GIF89a").unwrap();
+    std::fs::write(root.path().join("notes.png"), b"text").unwrap();
+    let large = std::fs::File::create(root.path().join("large.png")).unwrap();
+    large.set_len(20 * 1024 * 1024 + 1).unwrap();
+    let (sender, mut requests) = mpsc::unbounded_channel();
+    let ui = Arc::new(RpcQuestionUi {
+        requests: sender,
+        aborted_dialogs: AtomicUsize::new(0),
+    });
+    let context = tool_context::TestContextBuilder::new(cwd.clone(), tool_context::in_memory_session(cwd, "pictures"))
+        .mode(ExtensionMode::Rpc)
+        .ui(ui)
+        .build()
+        .await
+        .1;
+    let ask = |question_image: &str, option_image: &str| {
+        let params = json!({"blocking":true,"questions":[{"question":"Which page?","image":question_image,
+            "options":[{"label":"Dark","image":option_image},{"label":"Light"}]}]});
+        AskQuestionsTool::new().execute("pictures".into(), params, None, None, Some(context.clone()), None)
+    };
+
+    for (path, cause) in [
+        ("missing.png", "No such file"),
+        ("notes.png", "not a PNG, JPEG, GIF or WebP file"),
+        ("large.png", "the limit is 20971520 bytes"),
+        (".", "not a regular file"),
+    ] {
+        let error = ask("page.png", path).await.unwrap_err().to_string();
+        assert!(
+            error.contains("Cannot show the picture") && error.contains(cause),
+            "{error}"
+        );
+    }
+    assert!(requests.try_recv().is_err(), "a wrong picture asks nothing");
+
+    let dark = root.path().join("dark.gif");
+    let tool = tokio::spawn(ask("page.png", dark.to_str().unwrap()));
+    let request = requests.recv().await.unwrap();
+    let shown = js_json::to_value(&request.questions).unwrap();
+    assert_eq!(shown[0]["image"], json!(root.path().join("page.png").to_str().unwrap()));
+    assert_eq!(shown[0]["options"][0]["image"], json!(dark.to_str().unwrap()));
+    assert!(shown[0]["options"][1].get("image").is_none());
+    assert!(request.result.send(rpc_answers("Which page?", "Dark")).is_ok());
+    let details = tool.await.unwrap().unwrap().details.unwrap();
+    assert_eq!(details["questions"], shown);
+}

@@ -93,6 +93,18 @@ fn option_description(option: &super::ask_questions::QuestionOption, theme: &The
         .filter(|text| !text.is_empty())
         .map(|text| theme.fg(ThemeColor::Muted, &js_format!(" — {}", displayed_question_text(text))))
         .unwrap_or_default()
+        + picture_note(option.image.as_ref(), theme)
+}
+
+fn picture_note(image: Option<&JsString>, theme: &Theme) -> JsString {
+    image
+        .map(|path| {
+            theme.fg(
+                ThemeColor::Muted,
+                &js_format!(" [picture: {}]", displayed_question_text(path)),
+            )
+        })
+        .unwrap_or_default()
 }
 
 fn question_tab_text(question: &Question, index: usize, answered: bool) -> JsString {
@@ -451,7 +463,7 @@ impl QuestionPanel {
             theme.fg(
                 ThemeColor::Text,
                 displayed_question_text(&self.questions[state.tab].question),
-            ),
+            ) + picture_note(self.questions[state.tab].image.as_ref(), theme),
             width.saturating_sub(2).max(1),
         )
         .into_iter()
@@ -582,8 +594,10 @@ mod raw_answer_tests {
                 label: label.clone(),
                 description: None,
                 preview: None,
+                image: None,
             }]),
             multi_select: Some(true),
+            image: None,
         };
         let answer = Answer {
             selected: vec![label.clone()],

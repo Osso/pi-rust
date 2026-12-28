@@ -96,6 +96,7 @@ async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui(
             header: None,
             options: None,
             multi_select: None,
+            image: None,
         }],
         Some(controller.signal()),
     )

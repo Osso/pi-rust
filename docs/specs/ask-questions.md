@@ -6,6 +6,8 @@ The question tools support local user questions and child-parent question relay.
 
 - [x] Accept optional `images: [{question, mimeType, data}]` with text answers in `answer_question` and `extension_ui_response`. Route live and inbox images to the asking agent without local file paths. Use exact question text and canonical standard base64. Accept up to four PNG, JPEG, GIF or WebP images totaling 4 MiB decoded per dialog. Keep text-only payloads unchanged.
 
+- [x] (2026-12-28, user request) A question and each option accept an optional `image`: the path of a PNG, JPEG, GIF or WebP file of at most 20971520 bytes, absolute, `~/…` or relative to the session `cwd`. The tool checks every file before it asks; a file that a client cannot show returns an error that names it, and nothing is asked. The question request, `list_questions`, question events and result details carry the absolute path, never the picture data: a client reads it with `read_session_file` ([server](server.md)) and the `sessionId` of the question. The terminal shows the path. A child question names its pictures to the parent, which can pass them on (`question_queue::questions_carry_checked_pictures_as_absolute_paths`, `question_relay::a_child_question_names_its_pictures_to_the_parent`).
+
 - [x] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present.
 - [x] Reject omitted/nonboolean blocking before UI availability and question validation; options are optional for free text.
 - [x] Register child-aware ask_questions and answer_question in tool order.
