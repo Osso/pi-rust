@@ -29,6 +29,9 @@ impl DetachedRunnerHost for CliDetachedRunnerHost {
     }
 }
 
+/// Time for the blocking calls of a stopped daemon, such as a file copy, to end.
+const BLOCKING_CALLS_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Runs the CLI for `args` and returns its exit code.
 pub fn run_cli_process(args: &[String]) -> i32 {
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
@@ -38,7 +41,13 @@ pub fn run_cli_process(args: &[String]) -> i32 {
             return 1;
         }
     };
-    runtime.block_on(run_cli(args))
+    let code = runtime.block_on(run_cli(args));
+    if args == ["server"] {
+        // Dropping the runtime waits for every blocking call without a limit. The daemon has saved its
+        // sessions and closed its clients, so nothing needs the result of a call that still hangs.
+        runtime.shutdown_timeout(BLOCKING_CALLS_GRACE);
+    }
+    code
 }
 
 async fn run_cli(args: &[String]) -> i32 {

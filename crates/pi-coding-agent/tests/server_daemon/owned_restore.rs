@@ -936,6 +936,25 @@ async fn host_shutdown_reports_the_lost_job_to_the_reopened_session() {
     fixture.stop(&mut server).await;
 }
 
+/// A blocking call that never ends, such as a read from a stuck file system, must not keep the
+/// daemon alive after it saved its sessions: a host shutdown would wait for it until SIGKILL.
+#[tokio::test]
+async fn daemon_stop_does_not_wait_for_a_blocking_call_that_never_ends() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let models = fixture.path("agent/models.json");
+    std::fs::remove_file(&models).unwrap();
+    let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
+    rustix::fs::mkfifoat(rustix::fs::CWD, &models, mode).unwrap();
+    client
+        .get_mut()
+        .write_all(b"{\"id\":\"logins\",\"type\":\"list_logins\"}\n")
+        .await
+        .unwrap();
+    let _never_ending_read = wait_for_model_reader(&models).await;
+    fixture.stop(&mut server).await;
+}
+
 /// SIGKILLs every process that was started with this fixture's home, as the end of a host does.
 fn kill_fixture_processes(fixture: &RealDaemonFixture) -> usize {
     let home = format!("HOME={}", fixture.path("home").display());
