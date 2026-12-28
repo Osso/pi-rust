@@ -2,7 +2,7 @@ use crate::shared_extensions as support;
 
 use pi_agent_core::AgentToolResult;
 use pi_coding_agent::bundled_extensions::goal::goal_scheduling::{
-    GoalSchedulingOptions, GoalWaitCallbacks, create_goal_scheduler,
+    FAILED_REVIEW_RETRY_DELAY, GoalSchedulingOptions, GoalWaitCallbacks, WAIT_REVIEW_DELAY, create_goal_scheduler,
 };
 use pi_coding_agent::core::extensions::{ExtensionApi, ExtensionRunner};
 use pi_js_compat::js_json as json;
@@ -79,6 +79,7 @@ async fn goal_scheduling_repeats_timed_out_wait_until_deadline() {
                 }),
                 on_agent_wake: Arc::new(|| Ok(())),
                 on_review_scheduled: Arc::new(|_| Ok(())),
+                review_delay: WAIT_REVIEW_DELAY,
             },
         )
         .await
@@ -169,6 +170,7 @@ async fn goal_scheduling_empty_wait_result_releases_wait_and_keeps_deadline_revi
                     Ok(())
                 }),
                 on_review_scheduled: Arc::new(|_| Ok(())),
+                review_delay: WAIT_REVIEW_DELAY,
             },
         )
         .await
@@ -300,6 +302,7 @@ async fn goal_scheduling_agent_wake_defers_review_until_turn_is_idle() {
                     Ok(())
                 }),
                 on_review_scheduled: Arc::new(|_| Ok(())),
+                review_delay: WAIT_REVIEW_DELAY,
             },
         )
         .await
@@ -373,7 +376,22 @@ async fn goal_completion_scheduling_decision_matrix() {
         }
         assert!(!guard().unwrap());
         assert_completion_decision(decision, &events.lock().unwrap());
-        assert_eq!(scheduler.is_waiting(&session_id), decision["kind"] == json!("wait"));
+        let kind = decision["kind"].as_string().unwrap().to_utf8().unwrap();
+        assert_eq!(
+            scheduler.is_waiting(&session_id),
+            ["wait", "error"].contains(&kind.as_str())
+        );
+        tokio::time::advance(FAILED_REVIEW_RETRY_DELAY).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let is_review = |event: &&json::JsValue| event.as_array().is_some_and(|items| items[0] == json!("review"));
+        let reviews = events.lock().unwrap().iter().filter(is_review).count();
+        assert_eq!(
+            reviews,
+            if kind == "error" { 2 } else { 1 },
+            "only a failed review is tried again soon"
+        );
         scheduler.clear_all();
     }
 }
@@ -405,7 +423,7 @@ fn assert_completion_decision(decision: &json::JsValue, events: &[json::JsValue]
             true,
         ),
         "pause" => (json!(["status", "Goal waiting: blocked", false, "group"]), true),
-        "error" => (json!(["status", "Goal review failed: failed", false, "group"]), false),
+        "error" => (json!(["status", "Goal review failed: failed", true, "group"]), false),
         kind => panic!("unexpected decision {kind}"),
     };
     assert!(events.contains(&expected), "{decision:?}: {events:?}");

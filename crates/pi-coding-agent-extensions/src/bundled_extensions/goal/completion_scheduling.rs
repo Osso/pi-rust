@@ -2,7 +2,8 @@
 
 use super::goal_review_evidence::GoalReviewEvidenceController;
 use super::goal_scheduling::{
-    GoalScheduler, GoalSchedulingOptions, GoalWaitCallbacks, WeakGoalScheduler, create_goal_scheduler,
+    GoalScheduler, GoalSchedulingOptions, GoalWaitCallbacks, WAIT_REVIEW_DELAY, WeakGoalScheduler,
+    create_goal_scheduler,
 };
 use super::goal_state::{
     goal_matches_review, load_or_migrate_active_goal, load_or_migrate_running_goal, mark_goal_complete,
@@ -14,10 +15,12 @@ use super::goal_types::{
 use super::goal_work::GoalWorkStarter;
 use super::mission::MissionController;
 use super::rendering::{AppendSupervisorStatus, SupervisorStatusController, send_supervisor_instructions};
+use super::supervisor_review::failed_review_delay;
 use super::wait_status::{append_goal_scheduling_error, create_wait_status_callbacks};
 use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, HandlerError};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CompletionWait {
@@ -83,6 +86,7 @@ impl CompletionWaitScheduler {
             &self.options,
             &ctx,
             completion_wait_message(status_reason, &waiting.completion_report),
+            WAIT_REVIEW_DELAY,
             display_id,
         );
         self.scheduler
@@ -99,6 +103,7 @@ fn completion_wait_callbacks(
     options: &CompletionSchedulingOptions,
     ctx: &ExtensionContext,
     message: JsString,
+    review_delay: Duration,
     display_id: Option<&JsString>,
 ) -> GoalWaitCallbacks {
     let append = options.on_status.clone();
@@ -111,6 +116,7 @@ fn completion_wait_callbacks(
         grouped,
         ctx.clone(),
         message,
+        review_delay,
         Arc::new(move || {
             clear(&wake_ctx.session_manager()?.get_session_id());
             Ok(())
@@ -131,7 +137,11 @@ async fn apply_completion_decision(
         GoalSupervisorResponse::Complete { .. } => (options.on_complete)(waiting.clone(), ctx.clone())?,
         GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(&ctx, instructions, display_id)?,
         GoalSupervisorResponse::Wait { reason, .. } => {
-            wait_again_for_completion(options, scheduler, reason, &waiting, &ctx, display_id).await?;
+            let message = completion_wait_message(reason, &waiting.completion_report);
+            let callbacks = completion_wait_callbacks(options, &ctx, message, WAIT_REVIEW_DELAY, display_id);
+            scheduler
+                .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)
+                .await?;
         }
         GoalSupervisorResponse::Pause { reason, .. } => (options.on_status)(
             ctx.clone(),
@@ -140,30 +150,14 @@ async fn apply_completion_decision(
             display_id,
         )?,
         GoalSupervisorResponse::Error { reason, .. } => {
-            return (options.on_status)(
-                ctx,
-                &(JsString::from("Goal review failed: ") + reason),
-                None,
-                display_id,
-            );
+            let message = JsString::from("Goal review failed: ") + reason;
+            let callbacks = completion_wait_callbacks(options, &ctx, message, failed_review_delay(reason), display_id);
+            return scheduler
+                .wait_for_agents_or_schedule_review(ctx, waiting, Vec::new(), callbacks)
+                .await;
         }
     }
     (options.consume_review_evidence)(ctx, waiting.goal, reviewed.evidence_count)
-}
-
-async fn wait_again_for_completion(
-    options: &CompletionSchedulingOptions,
-    scheduler: &GoalScheduler<CompletionWait, ReviewedGoalResponse>,
-    reason: &JsString,
-    waiting: &CompletionWait,
-    ctx: &ExtensionContext,
-    display_id: Option<&JsString>,
-) -> Result<(), HandlerError> {
-    let message = completion_wait_message(reason, &waiting.completion_report);
-    let callbacks = completion_wait_callbacks(options, ctx, message, display_id);
-    scheduler
-        .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)
-        .await
 }
 
 async fn review_waiting_completion(

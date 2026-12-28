@@ -18,6 +18,7 @@ pub fn create_wait_status_callbacks(
     append_status: AppendSupervisorStatus,
     ctx: ExtensionContext,
     message: JsString,
+    review_delay: std::time::Duration,
     on_agent_wake: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
 ) -> GoalWaitCallbacks {
     let on_agent_wait = {
@@ -30,5 +31,6 @@ pub fn create_wait_status_callbacks(
         on_agent_wait,
         on_agent_wake,
         on_review_scheduled: Arc::new(move |review_at| append_status(ctx.clone(), &message, Some(review_at), None)),
+        review_delay,
     }
 }

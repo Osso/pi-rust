@@ -11,6 +11,7 @@ use crate::core::session_control_db::{
 use crate::supervisor::client::{RequestSupervisorDecisionInput, request_supervisor_decision};
 use crate::supervisor::project_resolver::{DEFAULT_SUPERVISOR_KB_DIR, resolve_supervisor_project_for_cwd};
 
+use super::goal_scheduling::{FAILED_REVIEW_RETRY_DELAY, WAIT_REVIEW_DELAY};
 use super::goal_types::{GoalReviewInput, GoalReviewKind, GoalSupervisorResponse, GoalSupervisorReview};
 use super::rendering::AppendSupervisorStatus;
 
@@ -44,6 +45,15 @@ fn review_result_message(result: &GoalSupervisorResponse) -> JsString {
             "Supervisor review cancelled.".into()
         }
         GoalSupervisorResponse::Error { reason, .. } => JsString::from("Goal review failed: ") + reason,
+    }
+}
+
+/// A failed review is tried again soon; a review that the user cancelled is not.
+pub(super) fn failed_review_delay(reason: &JsString) -> std::time::Duration {
+    if reason == crate::supervisor::client::SUPERVISOR_REQUEST_CANCELLED_REASON {
+        WAIT_REVIEW_DELAY
+    } else {
+        FAILED_REVIEW_RETRY_DELAY
     }
 }
 

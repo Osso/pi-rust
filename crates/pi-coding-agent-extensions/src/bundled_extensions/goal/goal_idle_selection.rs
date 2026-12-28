@@ -48,7 +48,7 @@ where
     if let Some(message) = find_last_assistant_message(options.event)
         && message.stop_reason == StopReason::Error
     {
-        if is_provider_capacity_error(message) {
+        if is_temporary_provider_error(message) {
             let delay = message
                 .retry_after_ms
                 .filter(|ms| ms.is_finite() && *ms > 0.0)
@@ -69,9 +69,10 @@ where
     Ok(Some(goal))
 }
 
-fn is_provider_capacity_error(message: &AssistantMessage) -> bool {
+/// Limits, account cooldowns, lost connections and server errors end by themselves.
+fn is_temporary_provider_error(message: &AssistantMessage) -> bool {
     let classification = classify_provider_error(message);
-    if classification.rate_limited {
+    if classification.retryable || classification.rate_limited {
         return true;
     }
     if classification.kind == ProviderErrorKind::NonRetryable {
@@ -81,17 +82,9 @@ fn is_provider_capacity_error(message: &AssistantMessage) -> bool {
         return false;
     };
     let text = text.to_utf8_lossy().to_ascii_lowercase();
-    let status = text.split(|character: char| !character.is_ascii_alphanumeric() && character != '_');
-    status
-        .clone()
-        .any(|word| matches!(word, "429" | "503" | "auth_unavailable" | "overloaded_error"))
+    let mut words = text.split(|character: char| !character.is_ascii_alphanumeric() && character != '_');
+    words.any(|word| matches!(word, "429" | "auth_unavailable"))
         || [
-            "overloaded",
-            "model is at capacity",
-            "server_busy",
-            "servers are currently busy",
-            "currently experiencing high demand",
-            "admission ceiling",
             "no account available",
             "no accounts available",
             "no credentials available",

@@ -680,6 +680,36 @@ async fn completion_pause_clears_prior_wait_and_suppresses_stale_review() {
     assert!(harness.records.lock().unwrap().user_messages.is_empty());
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_idle_review_that_failed_is_tried_again_after_five_minutes() {
+    let harness = harness(
+        "failed-idle-review",
+        GoalSupervisorResponse::Error {
+            display_id: None,
+            reason: "Supervisor request timed out".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Verify the release").await;
+    *harness.active_agents.lock().unwrap() = 0.0;
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness
+        .run_agent_end(vec![assistant_message("done for now", "stop")])
+        .await;
+    let advance = |seconds| async move {
+        tokio::time::advance(std::time::Duration::from_secs(seconds)).await;
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+    };
+    advance(1).await;
+    advance(290).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 1);
+    advance(20).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
+}
+
 /// The objective is repeated on later turns, so a limit that the agent added itself must not look
 /// like the user's.
 #[tokio::test]

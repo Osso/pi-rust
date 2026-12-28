@@ -467,7 +467,7 @@ async fn goal_provider_retry_waits_for_reported_delay_then_continues() {
         .await;
     assert_retry_status(
         &harness,
-        "Goal continuation paused: provider rate limited; retrying in 4m 0s",
+        "Goal continuation paused: provider limited or unavailable; retrying in 4m 0s",
     );
     advance_retry_seconds(239).await;
     assert_retry_count(&harness, 0);
@@ -616,7 +616,7 @@ async fn session_goal_reports_permanent_provider_error_when_retry_disabled() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn goal_provider_retry_non_capacity_error_still_skips() {
+async fn goal_provider_retry_permanent_error_still_skips() {
     let harness = retry_harness("provider-retry-permanent").await;
     harness
         .run_agent_end(vec![provider_error("401 invalid_api_key", None)])
@@ -631,6 +631,25 @@ async fn goal_provider_retry_non_capacity_error_still_skips() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn goal_continues_after_a_lost_provider_connection() {
+    let harness = retry_harness("provider-retry-connection").await;
+    harness
+        .run_agent_end(vec![provider_error(
+            "Connection error.: connect ECONNREFUSED 192.0.2.1:8317",
+            None,
+        )])
+        .await;
+    advance_retry_seconds(1).await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider limited or unavailable; retrying in 0m 30s",
+    );
+    assert_retry_count(&harness, 0);
+    advance_retry_seconds(31).await;
+    assert_retry_count(&harness, 1);
+}
+
+#[tokio::test(start_paused = true)]
 async fn goal_provider_retry_user_input_cancels_wait() {
     let harness = retry_harness("provider-retry-input").await;
     harness
@@ -639,7 +658,7 @@ async fn goal_provider_retry_user_input_cancels_wait() {
     advance_retry_seconds(1).await;
     assert_retry_status(
         &harness,
-        "Goal continuation paused: provider rate limited; retrying in 0m 30s",
+        "Goal continuation paused: provider limited or unavailable; retrying in 0m 30s",
     );
     harness.run_input("Change of plan").await;
     advance_retry_seconds(60).await;
@@ -657,7 +676,7 @@ async fn goal_provider_retry_cooldown_text_and_escape() {
         .await;
     assert_retry_status(
         &harness,
-        "Goal continuation paused: provider rate limited; retrying in 5m 0s",
+        "Goal continuation paused: provider limited or unavailable; retrying in 5m 0s",
     );
     advance_retry_seconds(299).await;
     assert_retry_count(&harness, 0);

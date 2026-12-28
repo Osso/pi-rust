@@ -1,5 +1,9 @@
 //! Idle goal review: Supervisor idle decisions and the idle wait scheduler.
 
+use std::time::Duration;
+
+use super::super::goal_scheduling::WAIT_REVIEW_DELAY;
+use super::super::supervisor_review::failed_review_delay;
 use super::*;
 
 fn complete_goal_from_idle_decision(
@@ -39,7 +43,7 @@ struct IdleDecisionEffects {
     pi: ExtensionApi,
     goal_work: GoalWorkStarter,
     mission: MissionController,
-    on_wait: Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>,
+    on_wait: IdleWaitCallback,
     append_status: AppendSupervisorStatus,
 }
 
@@ -61,9 +65,12 @@ async fn apply_goal_idle_decision(
             (effects.append_status)(ctx.clone(), &(JsString::from("Goal waiting: ") + &reason), None, None)?;
             Ok(())
         }
-        GoalSupervisorResponse::Wait { reason, .. } => (effects.on_wait)(JsString::from("Waiting: ") + &reason).await,
+        GoalSupervisorResponse::Wait { reason, .. } => {
+            (effects.on_wait)(JsString::from("Waiting: ") + &reason, WAIT_REVIEW_DELAY).await
+        }
         GoalSupervisorResponse::Error { reason, .. } => {
-            (effects.on_wait)(JsString::from("Goal review failed: ") + &reason).await
+            let delay = failed_review_delay(&reason);
+            (effects.on_wait)(JsString::from("Goal review failed: ") + &reason, delay).await
         }
         GoalSupervisorResponse::Continue {
             instructions,
@@ -73,7 +80,7 @@ async fn apply_goal_idle_decision(
     }
 }
 
-type IdleWaitCallback = Arc<dyn Fn(JsString) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
+type IdleWaitCallback = Arc<dyn Fn(JsString, Duration) -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>;
 
 struct IdleWaitTarget {
     scheduler: GoalScheduler<Goal, ReviewedGoalResponse>,
@@ -86,7 +93,7 @@ struct IdleWaitTarget {
 
 /// A `wait` decision waits for running agents, then schedules the next idle review.
 fn idle_wait_callback(target: IdleWaitTarget) -> IdleWaitCallback {
-    Arc::new(move |message: JsString| {
+    Arc::new(move |message: JsString, review_delay: Duration| {
         let scheduler = target.scheduler.clone();
         let ctx = target.ctx.clone();
         let goal = target.goal.clone();
@@ -97,6 +104,7 @@ fn idle_wait_callback(target: IdleWaitTarget) -> IdleWaitCallback {
             target.append_status.clone(),
             ctx.clone(),
             message,
+            review_delay,
             Arc::new(move || {
                 status.clear_session(&wake_ctx.session_manager()?.get_session_id());
                 Ok(())

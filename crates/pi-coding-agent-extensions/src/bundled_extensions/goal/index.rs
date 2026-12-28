@@ -573,7 +573,7 @@ fn load_running_goal(ctx: &ExtensionContext) -> Result<Option<Goal>, HandlerErro
 fn provider_retry_message(delay_ms: u64) -> String {
     let seconds = delay_ms.div_ceil(1000);
     format!(
-        "Goal continuation paused: provider rate limited; retrying in {}m {}s",
+        "Goal continuation paused: provider limited or unavailable; retrying in {}m {}s",
         seconds / 60,
         seconds % 60
     )

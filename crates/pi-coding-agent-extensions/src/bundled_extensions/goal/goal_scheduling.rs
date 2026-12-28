@@ -17,7 +17,10 @@ use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
 use super::{abort_all_timers, abort_session_timer, now_millis};
 
 const PENDING_DECISION_RETRY_DELAY_MS: u64 = 1_000;
-const WAIT_REVIEW_DELAY_MS: u64 = 55 * 60 * 1_000;
+/// The next review after a decision to wait.
+pub const WAIT_REVIEW_DELAY: Duration = Duration::from_secs(55 * 60);
+/// The next review after one that failed, for example because the Supervisor host is off.
+pub const FAILED_REVIEW_RETRY_DELAY: Duration = Duration::from_secs(5 * 60);
 
 pub type TerminalTurn = Vec<AgentMessage>;
 
@@ -36,6 +39,7 @@ pub struct GoalWaitCallbacks {
     pub on_agent_wait: GoalScheduledStatus,
     pub on_agent_wake: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync>,
     pub on_review_scheduled: GoalScheduledStatus,
+    pub review_delay: Duration,
 }
 
 #[derive(Clone)]
@@ -366,7 +370,13 @@ where
                 return Ok(());
             }
             report(&self.inner.options, error, ctx.clone());
-            self.schedule_wait_review(ctx, goal, terminal_turn, &callbacks.on_review_scheduled)?;
+            self.schedule_wait_review(
+                ctx,
+                goal,
+                terminal_turn,
+                callbacks.review_delay,
+                &callbacks.on_review_scheduled,
+            )?;
         }
         Ok(())
     }
@@ -394,6 +404,7 @@ where
                 ctx.clone(),
                 goal.clone(),
                 terminal_turn.clone(),
+                callbacks.review_delay,
                 &callbacks.on_review_scheduled,
             )?;
             return Ok(());
@@ -402,6 +413,7 @@ where
             ctx.clone(),
             goal.clone(),
             terminal_turn.clone(),
+            callbacks.review_delay,
             &callbacks.on_agent_wait,
         )?;
         self.start_agent_wait(
@@ -541,16 +553,17 @@ where
         ctx: ExtensionContext,
         goal: TGoal,
         terminal_turn: TerminalTurn,
+        delay: Duration,
         on_scheduled: &GoalScheduledStatus,
     ) -> Result<ScheduledWait, HandlerError> {
         let session_id = session_id(&ctx)?;
         let epoch = self.capture_epoch(&ctx)?;
         abort_session_timer(&self.inner.wait_review_timers, &session_id);
-        let review_at = crate::utils::iso_time::format_iso_millis(now_millis() + WAIT_REVIEW_DELAY_MS as i64);
+        let review_at = crate::utils::iso_time::format_iso_millis(now_millis() + delay.as_millis() as i64);
         let scheduler = self.clone();
         let task_session_id = session_id.clone();
         let handle = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(WAIT_REVIEW_DELAY_MS)).await;
+            tokio::time::sleep(delay).await;
             let result = async {
                 if !scheduler.is_epoch_current(&ctx, epoch)? {
                     return Ok(());
