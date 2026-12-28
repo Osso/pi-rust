@@ -92,7 +92,9 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 17] = [
     AnyRunner(
         "Agents MUST NOT rerun the same command only to recover logs; inspect the saved CommandResult/full logs instead.",
     ),
-    PyrunJsonl("Do not compose shell strings for Pyrun command helpers; call argv-style helpers instead."),
+    PyrunJsonl(
+        "Start programs only with run.* or cli.*, with argv arguments, not shell strings: a script that calls subprocess, os.system or os.popen is rejected before it runs.",
+    ),
 ];
 
 pub const PYRUN_PROMPT_GUIDELINE_COUNT: usize = PYRUN_PROMPT_GUIDELINES.len();

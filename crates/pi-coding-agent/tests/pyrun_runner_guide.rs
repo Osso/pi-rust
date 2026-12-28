@@ -49,7 +49,7 @@ async fn the_model_gets_the_language_guide_of_pyrun_rs_only() {
         "run.<program>",
         "cli.<program>",
         "Use tools.ssh",
-        "Do not compose shell strings",
+        "Start programs only with run.* or cli.*",
     ];
     let without_helpers: Vec<String> = cpython
         .into_iter()
