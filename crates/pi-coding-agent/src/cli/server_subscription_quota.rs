@@ -12,13 +12,14 @@ use crate::cli::server_command::{CommandContext, ServerState};
 pub(super) const COMMAND: &str = "list_subscription_quotas";
 /// The CLI reads one login after the other and retries, so a slow provider can take minutes.
 const TIMEOUT: Duration = Duration::from_secs(60);
-const LOGIN_FIELDS: [&str; 7] = [
+const LOGIN_FIELDS: [&str; 8] = [
     "provider",
     "name",
     "priority",
     "success",
     "failed",
     "state",
+    "plan",
     "quota_error",
 ];
 const WINDOWS: [&str; 2] = ["weekly", "five_hour"];
@@ -137,7 +138,11 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let program = home.path().join(".cargo/bin/cliproxy");
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-        std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        let source = home.path().join("script");
+        std::fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // A child of a parallel test can inherit a file open for writing here; starting it then fails with ETXTBSY.
+        let copied = std::process::Command::new("cp").arg(&source).arg(&program).status();
+        assert!(copied.unwrap().success());
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
         home
     }
@@ -146,7 +151,7 @@ mod tests {
     async fn a_partial_result_keeps_every_login_and_drops_unknown_fields() {
         let home = home_with_cli(
             r#"cat <<'END'
-[{"failed":32,"name":"a.json","priority":100,"provider":"claude","token":"sk-hidden","quota":{"five_hour":null,"key":"sk-hidden","weekly":{"resets_at":"2026-12-24T00:00:00+00:00","used_percent":44.5,"raw":{"token":"sk-hidden"}}},"state":"ready","success":6132},
+[{"failed":32,"name":"a.json","priority":100,"provider":"claude","plan":"claude_team","token":"sk-hidden","quota":{"five_hour":null,"key":"sk-hidden","weekly":{"resets_at":"2026-12-24T00:00:00+00:00","used_percent":44.5,"raw":{"token":"sk-hidden"}}},"state":"ready","success":6132},
  {"failed":1,"name":"b.json","priority":2,"provider":"codex","quota_error":"provider HTTP 401","state":"quota blocked","success":0}]
 END
 exit 1"#,
@@ -155,7 +160,7 @@ exit 1"#,
         assert_eq!(
             quotas,
             js_json!([
-                {"provider":"claude","name":"a.json","priority":100,"success":6132,"failed":32,"state":"ready",
+                {"provider":"claude","name":"a.json","priority":100,"success":6132,"failed":32,"state":"ready","plan":"claude_team",
                  "quota":{"weekly":{"used_percent":44.5,"resets_at":"2026-12-24T00:00:00+00:00"},"five_hour":null}},
                 {"provider":"codex","name":"b.json","priority":2,"success":0,"failed":1,"state":"quota blocked",
                  "quota_error":"provider HTTP 401"}

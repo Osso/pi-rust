@@ -4,7 +4,7 @@ The bundled `subscription-quota` extension registers the read-only `subscription
 
 ## What it must do
 
-- [x] Return one row per login: `provider`, `name`, `priority`, `success`, `failed`, `state`, and either `quota` or `quota_error`. `quota` has `weekly` and `five_hour`; each is null or `{used_percent, resets_at}`. `resets_at` is an ISO time for Claude, Unix seconds for Codex, or null.
+- [x] Return one row per login: `provider`, `name`, `priority`, `success`, `failed`, `state`, and either `quota` or `quota_error`. `plan` is the account type exactly as the provider sends it (for example `claude_max`, `claude_team`); it is absent when unknown. `quota` has `weekly` and `five_hour`; each is null or `{used_percent, resets_at}`. `resets_at` is an ISO time for Claude, Unix seconds for Codex, or null.
 - [x] Accept an optional `provider`, `claude` or `codex`; reject any other value.
 - [x] Work the same for host sessions, managed projects and sessions on a linked host. The session needs no network access and no key. Without a pi server or a hub, fail with a clear error.
 - [x] Copy only the fields above. Any other field of the CLI is dropped, so a key cannot reach a session.
