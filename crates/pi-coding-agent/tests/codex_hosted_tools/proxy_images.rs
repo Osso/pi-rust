@@ -26,7 +26,7 @@ async fn serve_image_request(listener: TcpListener, status: u16, body: String) {
             payload,
             serde_json::json!({
                 "model": "gpt-image-2.6-sunburst", "prompt": "Blue sail", "size": "auto", "quality": "medium",
-                "output_format": "png", "response_format": "b64_json"
+                "output_format": "png"
             })
         );
         Ok::<_, Infallible>(

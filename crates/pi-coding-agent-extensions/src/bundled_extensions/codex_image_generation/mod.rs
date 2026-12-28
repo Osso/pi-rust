@@ -229,7 +229,6 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
         "size": "auto",
         "quality": "medium",
         "output_format": "png",
-        "response_format": "b64_json"
     });
     let response = client
         .generate_image(params, request.signal)
