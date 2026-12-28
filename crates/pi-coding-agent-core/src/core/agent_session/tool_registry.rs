@@ -340,7 +340,6 @@ impl AgentSession {
             rules_content: loader.get_rules_content(),
             custom_prompt: loader.get_system_prompt(),
             append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
-            child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
             date: Some(local_date_string(pi_js_compat::date::js_now_millis()).into()),
             ..Default::default()
         })
