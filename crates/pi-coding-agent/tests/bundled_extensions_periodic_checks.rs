@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pi_coding_agent::core::extensions::types::{
-    AgentToolResult, ExtensionApi, ExtensionMode, SessionStartEvent, SessionStartReason,
+    AgentToolResult, ExtensionApi, ExtensionMode, SessionShutdownEvent, SessionShutdownReason, SessionStartEvent,
+    SessionStartReason,
 };
 use pi_coding_agent::core::extensions::{Extension, ExtensionRunner};
 use pi_coding_agent::core::multi_agent_store::{
     AgentLifecycle, AgentSnapshot, MultiAgentStore, MultiAgentStoreOptions,
 };
+use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_js_compat::js_json::{JsString, JsValue};
 use tempfile::TempDir;
 
@@ -25,11 +27,26 @@ struct PeriodicHarness {
     runner: ExtensionRunner,
     ui: Arc<support::RecordingUi>,
     tool_calls: Arc<Mutex<Vec<JsValue>>>,
+    session: SharedSessionManager,
 }
 
 impl PeriodicHarness {
     async fn load(root: &Path, mode: ExtensionMode, store: Option<Arc<MultiAgentStore>>, tools: &[&str]) -> Self {
-        Self::load_with_dispatch_result(root, mode, store, tools, true).await
+        let harness = Self::load_with_dispatch_result(root, mode, store, tools, true).await;
+        harness.add_user_message();
+        harness
+    }
+
+    async fn load_unused(root: &Path) -> Self {
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        let tools = ["spawn_agent", "send_agent_message"];
+        Self::load_with_dispatch_result(root, ExtensionMode::Rpc, Some(store), &tools, true).await
+    }
+
+    fn add_user_message(&self) {
+        let message = serde_json::json!({"role": "user", "content": "Hello", "timestamp": 1});
+        let message = serde_json::from_value(message).unwrap();
+        self.session.lock().unwrap().append_message(message).unwrap();
     }
 
     async fn load_with_dispatch_result(
@@ -71,11 +88,12 @@ impl PeriodicHarness {
             Arc::new(move || Some(Arc::clone(&store))) as Arc<dyn Fn() -> Option<Arc<MultiAgentStore>> + Send + Sync>
         });
         let ui = Arc::new(support::RecordingUi::default());
+        let session = shared_extensions::session_manager(cwd);
         let mut runner = ExtensionRunner::new(
             vec![extension.clone()],
             runtime,
             cwd,
-            shared_extensions::session_manager(cwd),
+            Arc::clone(&session),
             shared_extensions::model_registry().await,
             None,
         );
@@ -87,6 +105,7 @@ impl PeriodicHarness {
             runner,
             ui,
             tool_calls,
+            session,
         }
     }
 
@@ -444,6 +463,53 @@ async fn restart_keeps_the_countdown_from_the_latest_audit_start() {
         harness
             .last_notice()
             .ends_with("interval_seconds: 1800\nNext run: in 10 minutes")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn scheduled_audits_wait_for_the_first_message_but_a_manual_audit_does_not() {
+    let directory = project_with_checklist(60);
+    let harness = PeriodicHarness::load_unused(directory.path()).await;
+    harness.start(SessionStartReason::Startup).await.unwrap();
+    harness.advance(120_000).await;
+    assert_eq!(harness.call_count(), 0, "nobody has used this session");
+    harness.add_user_message();
+    harness.advance(60_000).await;
+    assert_eq!(harness.call_count(), 1);
+
+    let manual = PeriodicHarness::load_unused(directory.path()).await;
+    manual.start(SessionStartReason::Startup).await.unwrap();
+    manual.command("run").await.unwrap();
+    assert_eq!(manual.call_count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_open_session_per_project_runs_the_scheduled_audits() {
+    let directory = project_with_checklist(60);
+    let first = PeriodicHarness::load_unused(directory.path()).await;
+    let second = PeriodicHarness::load_unused(directory.path()).await;
+    first.add_user_message();
+    first.start(SessionStartReason::Startup).await.unwrap();
+    first.advance(60_000).await;
+    assert_eq!(first.call_count(), 1);
+
+    second.add_user_message();
+    second.start(SessionStartReason::Startup).await.unwrap();
+    second.advance(120_000).await;
+    assert_eq!(second.call_count(), 0, "the first session runs the audits");
+
+    let shutdown = first.extension.read().handlers.session_shutdown[0].clone();
+    let event = SessionShutdownEvent {
+        reason: SessionShutdownReason::Quit,
+        target_session_file: None,
+        close_transcript: None,
+    };
+    shutdown.call(event, first.runner.create_context()).await.unwrap();
+    second.advance(60_000).await;
+    assert_eq!(
+        second.call_count(),
+        1,
+        "another session continues after the first one closed"
     );
 }
 

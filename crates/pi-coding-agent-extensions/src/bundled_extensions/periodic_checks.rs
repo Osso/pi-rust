@@ -1,5 +1,6 @@
 //! Bundled `periodic-checks` extension (`packages/coding-agent/extensions/periodic-checks/src/index.ts`).
 
+use std::fs::{File, TryLockError};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -56,6 +57,8 @@ struct SchedulerState {
     next_tick: Option<Instant>,
     disabled_reason: String,
     in_flight: bool,
+    /// Held while this session runs the scheduled audits of the project; the system frees it with the process.
+    project_lock: Option<File>,
     clock_origin: Option<(Instant, f64)>,
 }
 
@@ -70,6 +73,7 @@ impl Default for SchedulerState {
             next_tick: None,
             disabled_reason: "Session not started".to_owned(),
             in_flight: false,
+            project_lock: None,
             clock_origin: None,
         }
     }
@@ -85,6 +89,7 @@ impl SchedulerState {
         self.next_tick = None;
         self.disabled_reason = reason.to_owned();
         self.in_flight = false;
+        self.project_lock = None;
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -244,7 +249,20 @@ impl PeriodicChecks {
             return Ok(());
         }
         self.advance_scheduled_tick(audit.generation);
+        if !conversation_started(&ctx)? || !self.hold_project_lock(&audit.project_root)? {
+            return Ok(());
+        }
         self.dispatch_audit(ctx, audit, false).map(|_| ())
+    }
+
+    /// Only one open session per project runs the scheduled audits. Returns whether it is this one.
+    fn hold_project_lock(&self, project_root: &Path) -> Result<bool, RootQueryError> {
+        let mut state = self.lock();
+        if state.project_lock.is_none() {
+            state.project_lock = try_lock_project(project_root)
+                .map_err(|error| RootQueryError::new(format!("Cannot lock {}: {error}", project_root.display())))?;
+        }
+        Ok(state.project_lock.is_some())
     }
 
     fn advance_scheduled_tick(&self, generation: u64) {
@@ -515,6 +533,26 @@ fn read_audit_disabled_reason(pi: &ExtensionApi, ctx: &ExtensionContext) -> Resu
     } else {
         Ok(Some(format!("Missing required tools: {}", missing.join(", "))))
     }
+}
+
+/// Locks the folder itself, so no lock file stays behind.
+fn try_lock_project(project_root: &Path) -> std::io::Result<Option<File>> {
+    let folder = File::open(project_root)?;
+    match folder.try_lock() {
+        Ok(()) => Ok(Some(folder)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
+fn conversation_started(ctx: &ExtensionContext) -> Result<bool, RootQueryError> {
+    let session = ctx
+        .session_manager()
+        .map_err(|error| RootQueryError::new(encode_node_string(&error.message)))?;
+    Ok(session
+        .get_entries()
+        .iter()
+        .any(|entry| entry.entry_type() == "message" || entry.entry_type() == "compaction"))
 }
 
 fn session_dispatch_reason(
