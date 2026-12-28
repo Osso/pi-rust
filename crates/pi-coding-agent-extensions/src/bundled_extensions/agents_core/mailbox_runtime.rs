@@ -24,7 +24,7 @@ use crate::core::session_control_db::{
 
 use super::registration::tool_definition;
 use super::runtime_utils::create_failed_mailbox_message;
-use super::shared::empty_agent;
+use super::shared::{empty_agent, with_absolute_file_refs};
 use super::tool_results::{error_tool_result, tool_result};
 
 mod lifecycle_mirror;
@@ -689,7 +689,8 @@ fn empty_direct_message(from_agent_id: &JsString, to_agent_id: &JsString, body: 
     create_failed_mailbox_message(body, from_agent_id, MailboxMessageKindValue::Message, to_agent_id)
 }
 
-fn model_mailbox_params(mut params: Value) -> Result<Value, HandlerError> {
+fn model_mailbox_params(params: Value, ctx: Option<&ExtensionContext>) -> Result<Value, HandlerError> {
+    let mut params = with_absolute_file_refs(params, ctx)?;
     let object = params
         .as_object_mut()
         .ok_or_else(|| HandlerError::new("Expected mailbox arguments"))?;
@@ -730,7 +731,7 @@ fn register_send_agent_message_tool(
             let store = Arc::clone(&send_store);
             let callback = send_callback.clone();
             Box::pin(async move {
-                let params: SendAgentMessageParams = js_json::from_value(&model_mailbox_params(params)?)
+                let params: SendAgentMessageParams = js_json::from_value(&model_mailbox_params(params, ctx.as_ref())?)
                     .map_err(|error| HandlerError::new(error.to_string()))?;
                 send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref()).await
             })
@@ -751,7 +752,7 @@ fn register_contact_parent_tool(
         Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
             let store = Arc::clone(&store);
             Box::pin(async move {
-                let params: ContactParentParams = js_json::from_value(&model_mailbox_params(params)?)
+                let params: ContactParentParams = js_json::from_value(&model_mailbox_params(params, ctx.as_ref())?)
                     .map_err(|error| HandlerError::new(error.to_string()))?;
                 contact_parent(&store, &params, ctx.as_ref())
             })

@@ -588,6 +588,7 @@ fn register_steer_agent_tool(
             let store = Arc::clone(&store);
             let runtime_handles = runtime_handles.clone();
             Box::pin(async move {
+                let params = super::shared::with_absolute_file_refs(params, ctx.as_ref())?;
                 let params: SteerAgentParams =
                     pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
                 steer_agent(&store, &runtime_handles, &params, ctx.as_ref())

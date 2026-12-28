@@ -6,6 +6,7 @@ These model tools send messages to local or remote agents and their parent sessi
 
 - [x] Register the mailbox tools in the specified order.
 - [x] Send body verbatim; do not accept retired model-tool message arguments as a fallback.
+- [x] (2026-12-28) `contact_parent`, `send_agent_message` and `steer_agent` resolve a relative `fileRefs` path against the working directory of the caller; the stored message holds the absolute path. Before, the call failed and the agent wrote the whole message again. `agents_core_end_to_end::child_project_mail::relative_file_reference_of_a_child_reaches_the_parent_as_an_absolute_path`.
 - [x] Reject blank toHost and remote host without target session. Reject unknown local sessions before producing mailbox rows except for the [managed main route](server.md#managed-project-messages).
 - A registered Linux host main can send text to a running managed main with `toAgentId: "main"` and its `toSessionId`. Omit `toHost` and do not attach files. Use the [live managed route](server.md#managed-project-messages) even if the host has an archived pre-move record for the same ID, also while the managed main is down. Success confirms mailbox enqueue, not that the recipient has read the message.
 - On Linux, a managed main uses the [daemon over stdio](server.md#managed-project-messages), not `mailbox.sock`. `list_sessions` replaces private rows by session ID with live `mailbox_list` entries, including the caller, same-project siblings, other projects and host mains. Keep private rows absent from the registry unchanged.

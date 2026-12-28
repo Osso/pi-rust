@@ -50,7 +50,7 @@ fn tool_call_message(name: &str, arguments: JsValue) -> pi_ai::providers::faux::
 /// Live 2026-12-15: a foreman under a project main got "Unknown local session" for Maintenance.
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
-    let (texts, sends) = send_from_child(|_| "sibling-main".into()).await;
+    let ChildMail { texts, sends, .. } = send_from_child(|_| "sibling-main".into()).await;
     assert_eq!(texts, [JsString::from("Sent message to session sibling-main.")]);
     assert_eq!(
         sends,
@@ -63,15 +63,54 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
 /// both sender and recipient.
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_its_own_main_mail_locally() {
-    let (texts, sends) = send_from_child(|parent| parent.clone()).await;
+    let ChildMail { texts, sends, .. } = send_from_child(|parent| parent.clone()).await;
     assert_eq!(texts.len(), 1);
     assert!(texts[0].to_utf8_lossy().starts_with("Sent message"), "{:?}", texts);
     assert_eq!(sends, Vec::<JsValue>::new());
 }
 
-/// Spawns a child of a daemon-worker main that sends one main message to `target(parent id)`.
-/// Returns the child's send_agent_message results and the payloads sent to the daemon.
-async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsString>, Vec<JsValue>) {
+/// Children named a report by its path in the working directory and had to send the whole message
+/// again, because the store accepts only absolute paths.
+#[tokio::test]
+async fn relative_file_reference_of_a_child_reaches_the_parent_as_an_absolute_path() {
+    let mail = run_child(|_| {
+        (
+            "contact_parent",
+            json!({"body": "report", "fileRefs": [{"path": "docs/../report.md", "label": "Report"}, {"path": "/tmp/log"}]}),
+        )
+    })
+    .await;
+    assert_eq!(mail.texts, [JsString::from("Contacted parent for implement.")]);
+    assert_eq!(
+        mail.details[0]["message"]["fileRefs"],
+        json!([{"path": format!("{}/report.md", mail.cwd), "label": "Report"}, {"path": "/tmp/log"}])
+    );
+}
+
+/// What one mailbox tool call of a child produced.
+struct ChildMail {
+    cwd: String,
+    /// Results of the tool call.
+    texts: Vec<JsString>,
+    /// Payloads sent to the daemon.
+    sends: Vec<JsValue>,
+    /// Structured details of these results; `message` is the stored mailbox message.
+    details: Vec<JsValue>,
+}
+
+/// Lets a child of a daemon-worker main send one main message to `target(parent id)`.
+async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> ChildMail {
+    run_child(|parent_id| {
+        (
+            "send_agent_message",
+            json!({"toAgentId": "main", "toSessionId": target(parent_id), "body": "status\nready"}),
+        )
+    })
+    .await
+}
+
+/// Spawns a child of a daemon-worker main that makes the tool call `call(parent id)`.
+async fn run_child(call: impl Fn(&JsString) -> (&'static str, JsValue)) -> ChildMail {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
@@ -109,7 +148,7 @@ async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsStrin
     .expect("first-party factories");
     child_factories.lock().unwrap().clone_from(&factories);
     let parent = create_agent_session(CreateAgentSessionOptions {
-        cwd: Some(cwd.into()),
+        cwd: Some(cwd.as_str().into()),
         agent_dir: Some(agent_dir.into()),
         model_registry: Some(runtime),
         model: Some(model),
@@ -124,7 +163,7 @@ async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsStrin
     .expect("parent session")
     .session;
     let parent_id = parent.session_manager().get_session_id().clone();
-    let target = target(&parent_id);
+    let (tool, arguments) = call(&parent_id);
     let (daemon, mut requests) = mpsc::unbounded_channel();
     parent
         .bind_extensions(ExtensionBindings {
@@ -135,10 +174,7 @@ async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsStrin
         .expect("bind parent extensions");
 
     faux.set_responses(vec![
-        tool_call_message(
-            "send_agent_message",
-            json!({"toAgentId": "main", "toSessionId": target, "body": "status\nready"}),
-        ),
+        tool_call_message(tool, arguments),
         faux_assistant_message("sent", FauxAssistantMessageOptions::default()).into(),
         tool_call_message("end_turn", json!({"reason": "done"})),
     ]);
@@ -167,10 +203,13 @@ async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsStrin
         .expect("child")
         .transcript
         .expect("transcript");
-    (
-        tool_result_texts(&transcript.path.expect("child session file"), "send_agent_message"),
-        drain_mailbox_sends(&mut requests),
-    )
+    let (texts, details) = tool_results(&transcript.path.expect("child session file"), tool);
+    ChildMail {
+        cwd,
+        texts,
+        sends: drain_mailbox_sends(&mut requests),
+        details,
+    }
 }
 
 /// Writes an agent dir whose `implement` agents use the faux model; returns its path.
@@ -210,7 +249,8 @@ fn drain_mailbox_sends(requests: &mut UnboundedReceiver<(String, JsValue)>) -> V
     sent
 }
 
-fn tool_result_texts(session_file: &JsString, tool_name: &str) -> Vec<JsString> {
+/// Text and details of each result of `tool_name` in the transcript.
+fn tool_results(session_file: &JsString, tool_name: &str) -> (Vec<JsString>, Vec<JsValue>) {
     use pi_agent_core::agent::types::AgentMessage;
     use pi_coding_agent::core::session_manager::KnownSessionEntry;
     let manager = SessionManager::open(session_file, None, None).expect("child session");
@@ -219,16 +259,19 @@ fn tool_result_texts(session_file: &JsString, tool_name: &str) -> Vec<JsString> 
         .into_iter()
         .filter_map(|entry| match entry.known().expect("entry").into_owned() {
             KnownSessionEntry::Message(message) => match *message.message {
-                AgentMessage::ToolResult(result) if result.tool_name == tool_name => Some(JsString::join(
-                    result.content.iter().filter_map(|block| match block {
-                        pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                        pi_ai::types::TextOrImageContent::Image(_) => None,
-                    }),
-                    "",
-                )),
+                AgentMessage::ToolResult(result) if result.tool_name == tool_name => {
+                    let text = JsString::join(
+                        result.content.iter().filter_map(|block| match block {
+                            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+                            pi_ai::types::TextOrImageContent::Image(_) => None,
+                        }),
+                        "",
+                    );
+                    Some((text, result.details.unwrap_or(JsValue::Null)))
+                }
                 _ => None,
             },
             _ => None,
         })
-        .collect()
+        .unzip()
 }

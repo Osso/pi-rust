@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core::agent_session::{AgentSessionEvent, AgentSessionEventListener, ContextUsage};
-use crate::core::extensions::types::ExtensionContext;
+use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentPermission, AgentSnapshot, AgentTranscriptMetadata, is_active_lifecycle,
 };
+use crate::utils::paths::{PathInputOptions, resolve_path};
 
 pub const CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE: &str =
     "Agent orchestration is unavailable from child agent runtimes.";
@@ -27,6 +28,28 @@ pub fn file_reference_schema() -> Value {
             "label": {"type": "string"}
         }
     })
+}
+
+/// Resolves relative `fileRefs` paths of a tool call against the caller's working directory: the
+/// receiver can run in another directory, and the store accepts only absolute paths.
+pub fn with_absolute_file_refs(mut params: JsValue, ctx: Option<&ExtensionContext>) -> Result<JsValue, HandlerError> {
+    let Some(ctx) = ctx else {
+        return Ok(params);
+    };
+    let references = params
+        .as_object_mut()
+        .and_then(|object| object.get_mut(&JsString::from("fileRefs")))
+        .and_then(JsValue::as_array_mut);
+    for reference in references.into_iter().flatten() {
+        if let Some(JsValue::String(path)) = reference
+            .as_object_mut()
+            .and_then(|object| object.get_mut(&JsString::from("path")))
+        {
+            *path = resolve_path(path.clone(), ctx.cwd()?, &PathInputOptions::default())
+                .map_err(|error| HandlerError::new(error.to_string()))?;
+        }
+    }
+    Ok(params)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
