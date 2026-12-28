@@ -5,7 +5,12 @@ async fn image_generation_saves_png_and_returns_content() {
     let output = tempfile::tempdir().expect("temp dir");
     let run_generation: RunImageGeneration = Arc::new(|request, _ctx| {
         assert_eq!(request.prompt, "A simple blue circle");
-        Box::pin(async { Ok(ImageContent::new("aW1hZ2U=", "image/png")) })
+        Box::pin(async {
+            Ok(GeneratedImage {
+                image: ImageContent::new("aW1hZ2U=", "image/png"),
+                model: None,
+            })
+        })
     });
     let runtime = create_extension_runtime();
     let extension = load_image_gen(
@@ -67,8 +72,14 @@ async fn image_generation_saves_png_and_returns_content() {
 #[tokio::test(start_paused = true)]
 async fn image_generation_rejects_image_data_that_decodes_to_no_bytes() {
     let output = tempfile::tempdir().expect("temp dir");
-    let run_generation: RunImageGeneration =
-        Arc::new(|_request, _ctx| Box::pin(async { Ok(ImageContent::new("!!!!", "image/png")) }));
+    let run_generation: RunImageGeneration = Arc::new(|_request, _ctx| {
+        Box::pin(async {
+            Ok(GeneratedImage {
+                image: ImageContent::new("!!!!", "image/png"),
+                model: None,
+            })
+        })
+    });
     let runtime = create_extension_runtime();
     let extension = load_image_gen(
         &runtime,
@@ -145,8 +156,14 @@ async fn image_generation_uses_the_first_enabled_codex_model_when_default_is_oth
 
 #[tokio::test(start_paused = true)]
 async fn image_generation_validates_prompt_and_model() {
-    let run_generation: RunImageGeneration =
-        Arc::new(|_request, _ctx| Box::pin(async { Ok(ImageContent::new("aQ==", "image/png")) }));
+    let run_generation: RunImageGeneration = Arc::new(|_request, _ctx| {
+        Box::pin(async {
+            Ok(GeneratedImage {
+                image: ImageContent::new("aQ==", "image/png"),
+                model: None,
+            })
+        })
+    });
     let runtime = create_extension_runtime();
     let extension = load_image_gen(
         &runtime,

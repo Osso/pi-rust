@@ -25,7 +25,8 @@ async fn serve_image_request(listener: TcpListener, status: u16, body: String) {
         assert_eq!(
             payload,
             serde_json::json!({
-                "model": "gpt-image-2", "prompt": "Blue sail", "output_format": "png", "response_format": "b64_json"
+                "model": "gpt-image-2.6-sunburst", "prompt": "Blue sail", "size": "auto", "quality": "medium",
+                "output_format": "png", "response_format": "b64_json"
             })
         );
         Ok::<_, Infallible>(
@@ -104,9 +105,11 @@ async fn generate_from_session_api(
 #[tokio::test]
 async fn image_generation_posts_to_proxy_and_saves_png() {
     let output = tempfile::tempdir().unwrap();
-    let body = serde_json::json!({"data":[{"b64_json":PNG}]});
+    let body = serde_json::json!({"model":"gpt-image-2.6-sunburst","data":[{"b64_json":PNG}]});
     let result = generate(output.path(), 200, body).await.unwrap();
-    let path = text_of(&result).to_utf8().unwrap();
+    let text = text_of(&result).to_utf8().unwrap();
+    let (path, model) = text.split_once('\n').unwrap();
+    assert_eq!(model, "Model: gpt-image-2.6-sunburst");
     let path = std::path::Path::new(path.strip_prefix("Generated image: ").unwrap());
     assert_eq!(path.parent(), Some(output.path()));
     assert_eq!(
@@ -126,6 +129,7 @@ async fn image_generation_from_a_claude_proxy_model_uses_the_openai_base_url() {
     let result = generate_from_session_api(output.path(), "anthropic-messages", "", 200, body)
         .await
         .unwrap();
+    assert!(text_of(&result).to_utf8().unwrap().ends_with("\nModel: not reported"));
     assert_eq!(
         result.content[1],
         TextOrImageContent::Image(ImageContent::new(PNG, "image/png"))
@@ -135,11 +139,16 @@ async fn image_generation_from_a_claude_proxy_model_uses_the_openai_base_url() {
 #[tokio::test]
 async fn image_generation_reports_proxy_quota_and_missing_image_without_saving() {
     let output = tempfile::tempdir().unwrap();
-    let body = serde_json::json!({"error":{"message":"Image pool exhausted"}});
+    let body = serde_json::json!({"error":{"message":"Image pool exhausted","code":"insufficient_quota"}});
     let error = generate(output.path(), 429, body).await.unwrap_err().to_utf8().unwrap();
     assert!(
         error.contains("429") && error.contains("Image pool exhausted"),
         "{error}"
+    );
+    let subscription = serde_json::json!({"model":"gpt-image-2-codex","data":[{"b64_json":PNG}]});
+    assert_eq!(
+        generate(output.path(), 200, subscription).await.unwrap_err(),
+        "Proxy image generation used gpt-image-2-codex instead of gpt-image-2.6-sunburst; the image was not saved"
     );
     let missing = generate(output.path(), 200, serde_json::json!({"data":[]}))
         .await

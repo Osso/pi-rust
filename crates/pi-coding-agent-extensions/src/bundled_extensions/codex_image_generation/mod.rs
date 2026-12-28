@@ -28,6 +28,10 @@ use crate::core::tools::node_fs::node_fs_error;
 use crate::utils::paths::node_join;
 
 const DEFAULT_IMAGE_GENERATION_TIMEOUT_MS: u64 = 300_000;
+/// The proxy bills this model to a paid OpenAI account.
+const PROXY_IMAGE_MODEL: &str = "gpt-image-2.6-sunburst";
+/// The Codex subscription answers with this model whatever name was requested.
+const SUBSCRIPTION_IMAGE_MODEL: &str = "gpt-image-2-codex";
 
 #[derive(Clone)]
 pub struct ImageGenerationRequest {
@@ -39,8 +43,14 @@ pub struct ImageGenerationRequest {
     pub signal: Option<AbortSignal>,
 }
 
+pub struct GeneratedImage {
+    pub image: ImageContent,
+    /// The model named in a proxy reply; the hosted Codex tool reports none.
+    pub model: Option<JsString>,
+}
+
 pub type RunImageGeneration = Arc<
-    dyn Fn(ImageGenerationRequest, ExtensionContext) -> BoxFuture<'static, Result<ImageContent, JsString>>
+    dyn Fn(ImageGenerationRequest, ExtensionContext) -> BoxFuture<'static, Result<GeneratedImage, JsString>>
         + Send
         + Sync,
 >;
@@ -133,7 +143,7 @@ async fn execute_image_generation(
     signal: Option<AbortSignal>,
     run_generation: &RunImageGeneration,
     timeout_ms: u64,
-) -> Result<ImageContent, HandlerError> {
+) -> Result<GeneratedImage, HandlerError> {
     let prompt = required_trimmed_param(params, "prompt", "image_gen prompt is required")?;
     let model = resolve_image_generation_model(ctx)?;
     let auth = resolve_hosted_request_auth(ctx, &model).await?;
@@ -199,7 +209,7 @@ fn hosted_image_generation_provider_options(request: &ImageGenerationRequest) ->
     }
 }
 
-async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
+async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<GeneratedImage, JsString> {
     let api_key = request
         .api_key
         .filter(|key| !key.is_empty())
@@ -212,8 +222,10 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<ImageCo
         fetch: Some(proxy_fetch(request.env)),
     });
     let params = js_json!({
-        "model": "gpt-image-2",
+        "model": PROXY_IMAGE_MODEL,
         "prompt": request.prompt,
+        "size": "auto",
+        "quality": "medium",
         "output_format": "png",
         "response_format": "b64_json"
     });
@@ -221,14 +233,25 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<ImageCo
         .generate_image(params, request.signal)
         .await
         .map_err(|error| format_request_error(&error, Some("Proxy image generation failed")))?;
+    let model = response.data["model"].as_string().cloned();
+    if model.as_ref().is_some_and(|model| *model == SUBSCRIPTION_IMAGE_MODEL) {
+        return Err(js_format!(
+            "Proxy image generation used {} instead of {}; the image was not saved",
+            SUBSCRIPTION_IMAGE_MODEL,
+            PROXY_IMAGE_MODEL
+        ));
+    }
     let encoded = response.data["data"][0]["b64_json"]
         .as_string()
         .ok_or(NO_IMAGE_MESSAGE)?;
     let data = encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?;
-    Ok(ImageContent::new(data, "image/png"))
+    Ok(GeneratedImage {
+        image: ImageContent::new(data, "image/png"),
+        model: Some(model.unwrap_or_else(|| "not reported".into())),
+    })
 }
 
-async fn run_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
+async fn run_image_generation(request: ImageGenerationRequest) -> Result<GeneratedImage, JsString> {
     if request.model.provider == "proxy" {
         return generate_proxy_image(request).await;
     }
@@ -244,7 +267,8 @@ async fn run_image_generation(request: ImageGenerationRequest) -> Result<ImageCo
         "OpenAI hosted image generation failed",
     )
     .await?;
-    message.image_generation_result.ok_or_else(|| NO_IMAGE_MESSAGE.into())
+    let image = message.image_generation_result.ok_or(NO_IMAGE_MESSAGE)?;
+    Ok(GeneratedImage { image, model: None })
 }
 
 fn image_generation_schema() -> serde_json::Value {
@@ -296,11 +320,16 @@ fn image_generation_execute(
         let run_generation = run_generation.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            let image = execute_image_generation(&params, &ctx, signal, &run_generation, timeout_ms).await?;
+            let GeneratedImage { image, model } =
+                execute_image_generation(&params, &ctx, signal, &run_generation, timeout_ms).await?;
             let output_path = save_generated_image(&image, &ctx.cwd()?)?;
+            let mut text = js_format!("Generated image: {}", output_path);
+            if let Some(model) = model {
+                text = text + "\nModel: " + model;
+            }
             Ok(AgentToolResult {
                 content: vec![
-                    TextOrImageContent::Text(TextContent::new(js_format!("Generated image: {}", output_path))),
+                    TextOrImageContent::Text(TextContent::new(text)),
                     TextOrImageContent::Image(image),
                 ],
                 details: None,

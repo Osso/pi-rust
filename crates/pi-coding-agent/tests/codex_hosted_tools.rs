@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use bundled::{Harness, HarnessOptions, test_model};
 use pi_ai::types::{ImageContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::codex_image_generation::{
-    ImageGenerationRequest, ImageGenerationToolOptions, RunImageGeneration, add_image_generation_tool_to_payload,
-    is_openai_hosted_image_generation_model,
+    GeneratedImage, ImageGenerationRequest, ImageGenerationToolOptions, RunImageGeneration,
+    add_image_generation_tool_to_payload, is_openai_hosted_image_generation_model,
 };
 use pi_coding_agent::core::auth_storage::AuthStorage;
 use pi_coding_agent::core::extensions::ExtensionRuntime;
@@ -60,7 +60,12 @@ async fn selected_image_model(settings: json::JsValue) -> (String, String, Optio
     let capture = Arc::clone(&selected);
     let run_generation: RunImageGeneration = Arc::new(move |request: ImageGenerationRequest, _ctx| {
         *capture.lock().unwrap() = Some((request.model.provider, request.model.id, request.api_key));
-        Box::pin(async { Ok(ImageContent::new("aW1hZ2U=", "image/png")) })
+        Box::pin(async {
+            Ok(GeneratedImage {
+                image: ImageContent::new("aW1hZ2U=", "image/png"),
+                model: None,
+            })
+        })
     });
     let output = tempfile::tempdir().expect("temporary image directory");
     let runtime = create_extension_runtime();
