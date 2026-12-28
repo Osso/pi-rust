@@ -329,7 +329,9 @@ const SESSION_METADATA_INDEXES_SQL: &str = "CREATE INDEX IF NOT EXISTS session_m
 		WHERE archived_at IS NULL AND is_subagent = 0 AND message_count = 0;
         CREATE INDEX IF NOT EXISTS session_metadata_main_idx
 		ON session_metadata(archived_at)
-		WHERE is_subagent = 0;";
+		WHERE is_subagent = 0;
+        CREATE INDEX IF NOT EXISTS session_metadata_root_idx
+		ON session_metadata(root_ref, archived_at);";
 
 /// Channel `created_at` index and the trigger that stamps mailbox payloads missing `createdAt`.
 const MESSAGE_CREATED_AT_SCHEMA_SQL: &str = "CREATE INDEX IF NOT EXISTS shared_channel_messages_created_at_idx

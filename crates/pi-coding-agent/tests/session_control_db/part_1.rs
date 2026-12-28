@@ -40,7 +40,8 @@ fn session_root_reference_survives_metadata_refresh_and_archive() {
     connection
         .execute_batch(
             "DROP TRIGGER authsudo_archive_foreign_root; DROP TRIGGER authsudo_delete_foreign_root; DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
-        DROP INDEX session_metadata_unset_root_idx; ALTER TABLE session_metadata DROP COLUMN root_ref;
+        DROP INDEX session_metadata_unset_root_idx; DROP INDEX session_metadata_root_idx;
+        ALTER TABLE session_metadata DROP COLUMN root_ref;
         ALTER TABLE session_metadata DROP COLUMN server_managed;",
         )
         .unwrap();
