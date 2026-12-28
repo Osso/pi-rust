@@ -29,14 +29,12 @@ edition = "2024"
 license = "MIT"
 rust-version = "1.96"
 
-# Keep line tables for diagnostics without full dependency debuginfo.
-# Incremental compilation is enabled in .cargo/config.toml; integration-test
-# consolidation bounds cache duplication. See docs/porting/crate-split-3.md.
+# No debuginfo: 18 % less CPU time for a test build (2026-12-28). Panic messages keep their
+# file and line; for line numbers in a backtrace set CARGO_PROFILE_DEV_DEBUG=line-tables-only.
 [profile.dev]
-debug = "line-tables-only"
+debug = false
 
 [profile.dev.package."*"]
-debug = false
 opt-level = 2
 
 # JS string/JSON compatibility is the hot path for every large-payload test;
