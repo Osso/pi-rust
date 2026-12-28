@@ -3,7 +3,8 @@
 
 First table, one line per tool: calls, failed calls, results cut to their last part, hours, thousand
 characters of output. Second table: failure texts that occur at least --min times, with quoted text, paths
-and numbers replaced, the count, the number of sessions and the newest entry ID.
+and numbers replaced, the count, the number of sessions and the newest entry ID. Third table: the Python names,
+modules and programs that a failed call did not find.
 """
 
 import argparse
@@ -13,6 +14,10 @@ import json
 import pathlib
 import re
 
+MISSING_NAME = re.compile(
+    r"(NameError: name|No module named|ImportError: cannot import name|AttributeError: .* has no attribute) '([A-Za-z_][\w.]*)'"
+)
+MISSING_PROGRAM = re.compile(r"No such file or directory: '([a-z][a-z0-9._-]{1,30})'")
 VARIABLE_TEXT = re.compile(r"""(["'`]).*?\1|\S*[/\\]\S*|\S*\d\S*""")
 
 
@@ -41,7 +46,14 @@ def failure_class(text):
     return VARIABLE_TEXT.sub("#", lines[-1])[:110] if lines else "(no text)"
 
 
-def measure(path, since, tools, failures):
+def missing_names(text):
+    for error, name in MISSING_NAME.findall(text):
+        yield f"{error.split(':')[0]} {name}"
+    for program in MISSING_PROGRAM.findall(text):
+        yield f"file or program {program}"
+
+
+def measure(path, since, tools, failures, missing):
     started = {}
     for entry in read_messages(path, since):
         message = entry["message"]
@@ -59,6 +71,7 @@ def measure(path, since, tools, failures):
         counts["characters"] += len(text)
         if message.get("isError"):
             failures[message["toolName"], failure_class(text)].append((path.stem[-36:], entry["id"]))
+            missing.update(set(missing_names(text)))
 
 
 def main():
@@ -70,9 +83,10 @@ def main():
 
     tools = collections.defaultdict(collections.Counter)
     failures = collections.defaultdict(list)
+    missing = collections.Counter()
     for root in options.roots:
         for path in root.rglob("*.jsonl"):
-            measure(path, options.since, tools, failures)
+            measure(path, options.since, tools, failures, missing)
 
     print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}")
     for name, counts in sorted(tools.items(), key=lambda item: -item[1]["calls"]):
@@ -83,6 +97,10 @@ def main():
         if len(places) >= options.min:
             sessions = len({session for session, _ in places})
             print(f"{len(places):5} {sessions:4} {places[-1][0]}:{places[-1][1]} {name}: {text}")
+    print("\ncount, not found")
+    for name, count in missing.most_common(60):
+        if count >= options.min:
+            print(f"{count:5} {name}")
 
 
 if __name__ == "__main__":
