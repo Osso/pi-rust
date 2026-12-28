@@ -608,8 +608,8 @@ async fn wait_for_cancelled_dispatch(
 
 mod detached_cancellation;
 pub use detached_cancellation::{
-    is_detached_runtime_agent, read_detached_runtime_agent_ids, request_direct_detached_runtime_cancellations,
-    request_persisted_detached_runtime_cancellation,
+    is_detached_runtime_agent, read_detached_runtime_agent_ids, read_running_background_jobs,
+    request_direct_detached_runtime_cancellations, request_persisted_detached_runtime_cancellation,
 };
 fn current_steering_sender_id(ctx: Option<&ExtensionContext>) -> Result<Option<JsString>, HandlerError> {
     let Some(sender_id) = current_message_sender_id(ctx)? else {

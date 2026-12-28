@@ -1,5 +1,8 @@
 //! Child agent dispatch (`extensions/agents-core/src/dispatch-runtime.ts`).
 
+use pi_agent_core::AgentMessage;
+use pi_ai::types::StopReason;
+use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -405,8 +408,40 @@ async fn prompt_child_and_wait_for_descendants(
         signal.wait().await;
         return Ok(());
     }
+    if let Some(reminder) = running_jobs_reminder(input, active_session)? {
+        active_session.prompt(reminder, false).await?;
+    }
     settle_descendants_before_terminalization(&input.store, &input.running_agent.id, Some(&signal)).await?;
     Ok(())
+}
+
+/// The end of a child's turn cancels its background jobs. A child that ended it normally may have
+/// overlooked them, so it can still wait. Its next end is final: a server it started must not hold it open.
+fn running_jobs_reminder(
+    input: &RunAgentSessionInput,
+    active_session: &Arc<dyn ChildAgentSession>,
+) -> Result<Option<JsString>, JsString> {
+    let messages = active_session.messages();
+    let ended_normally = messages.iter().rev().find_map(|message| match message.as_ref() {
+        AgentMessage::Assistant(assistant) => {
+            Some(matches!(assistant.stop_reason, StopReason::Stop | StopReason::ToolUse))
+        }
+        _ => None,
+    });
+    if ended_normally != Some(true) || input.reserved_runtime.abort_controller.signal().aborted() {
+        return Ok(None);
+    }
+    let jobs: Vec<_> = super::control_runtime::read_running_background_jobs(&input.store, &input.running_agent.id)
+        .map_err(|error| error.message)?
+        .into_iter()
+        .map(|job| job.id)
+        .collect();
+    Ok((!jobs.is_empty()).then(|| {
+        js_format!(
+            "You ended your turn while background job {} still runs. If you need its result, call wait_agent now. The next end of your turn cancels the job, and your last reply then replaces your report: write the full report again.",
+            JsString::join(jobs, ", ")
+        )
+    }))
 }
 
 async fn complete_prompted_child_session(

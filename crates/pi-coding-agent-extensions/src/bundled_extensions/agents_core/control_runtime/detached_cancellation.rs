@@ -96,17 +96,25 @@ pub fn read_detached_runtime_agent_ids(
         .collect())
 }
 
+pub fn read_running_background_jobs(
+    store: &MultiAgentStore,
+    parent_agent_id: &JsString,
+) -> Result<Vec<AgentSnapshot>, HandlerError> {
+    let mut agents = read_authoritative_agent_snapshots(store)?;
+    agents.retain(|agent| {
+        agent.parent_id.as_ref() == Some(parent_agent_id)
+            && is_active_lifecycle(agent.lifecycle)
+            && is_detached_runtime_agent(agent)
+    });
+    Ok(agents)
+}
+
 pub fn request_direct_detached_runtime_cancellations(
     store: &Arc<MultiAgentStore>,
     parent_agent_id: &JsString,
     reason: &JsString,
 ) -> Result<(), HandlerError> {
-    let agents = read_authoritative_agent_snapshots(store)?;
-    for agent in agents
-        .into_iter()
-        .filter(|agent| agent.parent_id.as_ref() == Some(parent_agent_id))
-        .filter(|agent| is_active_lifecycle(agent.lifecycle) && is_detached_runtime_agent(agent))
-    {
+    for agent in read_running_background_jobs(store, parent_agent_id)? {
         let result = request_persisted_detached_runtime_cancellation(store, &agent, Some(reason), Some(true))?;
         if let CancelReservedAgentResult::Err { error, .. } = result {
             return Err(HandlerError::new(js_format!(

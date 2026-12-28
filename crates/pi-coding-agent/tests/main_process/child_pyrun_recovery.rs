@@ -22,6 +22,32 @@ fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
 
 /// Only the first child request starts an evaluation. The detach test holds the next reply
 /// until job completion because a child ending its turn cancels unfinished background work.
+/// World of Osso, 2026-12-28: a verifier reported that it would check its compilation later, and its end
+/// cancelled the compilation.
+#[test]
+fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
+    let fixture = fixture();
+    let (mut rpc, child, requests) = reopen_after(&fixture, None, None, crash);
+    wait_for_observer(&mut rpc, &child);
+    rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
+    assert_eq!(rpc.response("detach")["success"], true);
+    requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("request after the detach");
+
+    let messages = requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("request after the first end");
+    assert!(has_user_text(&messages, "still runs"), "{messages}");
+    rpc.wait_for_frame("child end", |frame| {
+        frame.to_string().contains(r#""lifecycle":"completed""#)
+    });
+    assert!(
+        requests.recv_timeout(Duration::from_secs(1)).is_err(),
+        "the second end is final"
+    );
+}
+
 fn child_provider(
     first_call: String,
     mut second_call: Option<String>,

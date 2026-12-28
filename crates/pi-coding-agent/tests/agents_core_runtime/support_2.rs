@@ -248,7 +248,11 @@ pub(super) fn detached_child_parent_factory(
         let owner_id = owner_id.clone();
         Box::pin(async move {
             let mut session = FakeSession::new("parent done", Some("parent-session"));
+            let started = std::sync::atomic::AtomicBool::new(false);
             session.on_prompt = Some(Arc::new(move || {
+                if started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let coordinator = create_lifecycle_coordinator(&store).unwrap();
                 let spawn: SpawnAgent = pi_js_compat::js_json::from_value(&json!({
                     "parentId":input.agent.id,"displayName":"background-job","agentType":"background","cwd":"/tmp",
