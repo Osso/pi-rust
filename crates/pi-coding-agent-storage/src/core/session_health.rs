@@ -100,6 +100,9 @@ pub struct SessionDirectoryEntry {
     pub eligible_to_receive: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unloaded: Option<bool>,
+    /// Why the last start of this session failed, while its pi server keeps trying.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_error: Option<JsString>,
 }
 
 pub fn empty_session_health(session_id: impl Into<JsString>, now_iso: &str) -> SessionHealthRecord {

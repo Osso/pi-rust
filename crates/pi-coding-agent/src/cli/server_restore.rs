@@ -203,9 +203,35 @@ fn write_owned_sessions(path: &JsString, sessions: Vec<JsObject>) -> Result<(), 
 pub struct RestoringSessions {
     pending: Mutex<std::collections::HashMap<JsString, Option<tokio::sync::OwnedSemaphorePermit>>>,
     finished: tokio::sync::Notify,
+    start_errors: Mutex<std::collections::HashMap<JsString, JsString>>,
 }
 
 impl RestoringSessions {
+    /// Records why the last start of a session failed while the server keeps trying.
+    pub fn set_start_error(&self, session_id: &JsString, error: JsString) {
+        let mut errors = self.start_errors.lock().expect("start errors lock");
+        errors.insert(session_id.clone(), error);
+    }
+
+    pub fn clear_start_error(&self, session_id: &JsString) {
+        self.start_errors.lock().expect("start errors lock").remove(session_id);
+    }
+
+    /// Why the last start failed, for a session that this server still has to start.
+    pub fn start_error(&self, session_id: &JsString) -> Option<JsString> {
+        let error = self
+            .start_errors
+            .lock()
+            .expect("start errors lock")
+            .get(session_id)
+            .cloned()?;
+        let records = owned_sessions_path().and_then(|path| read_owned_sessions(&path)).ok()?;
+        records
+            .iter()
+            .any(|record| is_session_id(record, session_id))
+            .then_some(error)
+    }
+
     /// Marks every recorded owned session pending. Call before serving clients; a manifest
     /// that cannot be read marks nothing, and the restore reports it.
     pub fn mark_recorded(&self) {

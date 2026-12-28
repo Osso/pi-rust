@@ -125,7 +125,7 @@ pub(super) async fn send(
     }
     let id = &mail.recipient_session_id;
     if id == &mail.sender_session_id || supervisor_session_id().map_err(io::Error::other)?.as_ref() == Some(id) {
-        return Err(recipient_missing());
+        return Err(recipient_missing(state, id));
     }
     if host_main(state, id) {
         // A starting main has no listener yet. Its startup drain takes the durable row.
@@ -136,7 +136,7 @@ pub(super) async fn send(
         let unloaded = crate::cli::server_daemon::idle_unloaded_main(state, id)
             .map_err(|error| io::Error::other(error.to_utf8_lossy()))?;
         if !unloaded {
-            return Err(recipient_missing());
+            return Err(recipient_missing(state, id));
         }
         let db = control_db_path().map_err(io::Error::other)?;
         let recipient = id.clone();
@@ -162,8 +162,14 @@ fn remote_host(value: &JsValue) -> io::Result<JsString> {
     Ok(host.clone())
 }
 
-fn recipient_missing() -> io::Error {
-    io::Error::other("Recipient main is not running")
+fn recipient_missing(state: &ServerState, id: &JsString) -> io::Error {
+    let reason = state.restoring.start_error(id).map_or_else(String::new, |error| {
+        format!(
+            ": its last start failed, and pi server tries again. {}",
+            error.to_utf8_lossy()
+        )
+    });
+    io::Error::other(format!("Recipient main is not running{reason}"))
 }
 
 pub(crate) fn receive(recipient: &JsString, value: &JsValue) -> io::Result<()> {

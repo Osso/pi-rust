@@ -82,12 +82,20 @@ fn format_session_line(session: &SessionDirectoryEntry) -> JsString {
         })
         .unwrap_or_default();
     let cwd = labelled_field(" cwd=", session.cwd.as_ref());
+    let start_error = session
+        .start_error
+        .as_ref()
+        .map(|error| {
+            let encoded = js_json::stringify_lossless(&JsValue::String(error.clone()));
+            js_format!(" start_error={}", encoded)
+        })
+        .unwrap_or_default();
     let pid = match session.pid {
         Some(pid) => format!("pid={pid}"),
         None => "pid=null".to_owned(),
     };
     js_format!(
-        "{} status={} check={} eligible={} {}{}{}{}",
+        "{} status={} check={} eligible={} {}{}{}{}{}",
         session.session_id,
         session.status.as_str(),
         session.check_status.as_str(),
@@ -95,7 +103,8 @@ fn format_session_line(session: &SessionDirectoryEntry) -> JsString {
         pid,
         name,
         goal,
-        cwd
+        cwd,
+        start_error
     )
 }
 

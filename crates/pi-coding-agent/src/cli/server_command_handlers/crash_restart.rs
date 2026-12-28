@@ -157,6 +157,7 @@ async fn restart_until_started(state: &ServerState, request: &RestartRequest) {
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(FAILED_RESTART_DELAY_LIMIT);
     }
+    state.restoring.clear_start_error(&request.session_id);
 }
 
 /// Whether a session without a worker is still recorded as owned: not stopped, archived or forgotten.
@@ -213,6 +214,7 @@ async fn restart_session(state: &ServerState, request: &RestartRequest) -> bool 
                 "pi server: restarting {kind} {session_id} failed: {}",
                 encode_node_utf8(&error)
             );
+            state.restoring.set_start_error(&request.session_id, error);
             false
         }
     }
@@ -319,6 +321,7 @@ pub(super) async fn restore_owned_record(
             );
             eprintln!("{}", encode_node_utf8(&warning));
             if let Some(restarts) = &state.crashed_sessions {
+                state.restoring.set_start_error(session_id, error);
                 let _ = restarts.send(RestartRequest {
                     session_id: session_id.clone(),
                     project_file: project_file.cloned(),

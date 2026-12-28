@@ -1532,6 +1532,44 @@ async fn a_failed_crash_restart_is_tried_again_until_it_works() {
     fixture.stop(&mut server).await;
 }
 
+/// release-manager, 2026-12-28: its disk was full, and senders only read that it was not running.
+#[tokio::test]
+async fn a_failed_restart_is_named_to_senders_and_in_the_session_list() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    daemon_data(daemon_request(&mut client, json!({"id":"fresh","type":"start_session","cwd":ROOT})).await);
+    crash_with_failing_restart(&fixture, &server).await;
+    let host = start_daemon_session(&fixture, &mut client).await;
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":host["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+
+    let send = json!({"type":"call_tool","toolName":"send_agent_message",
+        "params":{"toAgentId":"main","toSessionId":"pilot","body":"hello"}});
+    let reply = daemon_rpc(&mut client, &host, send).await["response"]["data"]["result"].clone();
+    assert_eq!(reply["isError"], true, "{reply}");
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    let reason = "Recipient main is not running: its last start failed, and pi server tries again. ";
+    assert!(text.contains(reason) && text.contains("cwd missing"), "{text}");
+    let row = pilot_directory_row(&mut client, &host).await;
+    assert_eq!(row["status"], "ended", "{row}");
+    assert!(row["startError"].as_str().unwrap().contains("cwd missing"), "{row}");
+
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    wait_for_daemon_log(&fixture, "pi server: restarted crashed session pilot", 1).await;
+    let row = pilot_directory_row(&mut client, &host).await;
+    assert_eq!(row["status"], "running", "{row}");
+    assert_eq!(row.get("startError"), None, "{row}");
+    fixture.stop(&mut server).await;
+}
+
+/// The `pilot` entry that `list_sessions` gives the agent of `host`.
+async fn pilot_directory_row(client: &mut Client, host: &Value) -> Value {
+    let list = json!({"type":"call_tool","toolName":"list_sessions","params":{"include_ended":true}});
+    let reply = daemon_rpc(client, host, list).await["response"]["data"]["result"].clone();
+    let rows = reply["details"]["sessions"].as_array().unwrap();
+    rows.iter().find(|row| row["sessionId"] == "pilot").unwrap().clone()
+}
+
 /// A full project disk directly after a pi-server restart must not record the session as stopped.
 #[tokio::test]
 async fn a_failed_reopen_after_a_daemon_restart_is_tried_again() {

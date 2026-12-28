@@ -68,6 +68,7 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
                 checked_generation: None,
                 eligible_to_receive: true,
                 unloaded: None,
+                start_error: None,
             })
         })
         .collect();
@@ -84,7 +85,9 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
         let Some(session_path) = row.get("sessionPath").and_then(JsValue::as_string).cloned() else {
             continue;
         };
-        if !unloaded.contains(&session_path) {
+        let is_unloaded = unloaded.contains(&session_path);
+        let start_error = state.restoring.start_error(id);
+        if !is_unloaded && start_error.is_none() {
             continue;
         }
         entries.push(SessionDirectoryEntry {
@@ -103,7 +106,8 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
             agent_generation: 0,
             checked_generation: None,
             eligible_to_receive: false,
-            unloaded: Some(true),
+            unloaded: is_unloaded.then_some(true),
+            start_error,
         });
     }
     Ok(entries)
@@ -118,7 +122,7 @@ fn queue_host_mail(state: &ServerState, mail: Mail) -> io::Result<()> {
             || !crate::cli::server_daemon::idle_unloaded_main(state, id)
                 .map_err(|error| io::Error::other(error.to_utf8_lossy()))?
         {
-            return Err(recipient_missing());
+            return Err(recipient_missing(state, id));
         }
     }
     enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None)
@@ -147,11 +151,11 @@ pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
         .expect("workers lock")
         .get(&mail.recipient_session_id)
         .cloned()
-        .ok_or_else(recipient_missing)?;
+        .ok_or_else(|| recipient_missing(state, &mail.recipient_session_id))?;
     {
         let worker = target.lock().expect("worker lock");
         if !worker.project_worker || !live_main(&worker, &mail.recipient_session_id) {
-            return Err(recipient_missing());
+            return Err(recipient_missing(state, &mail.recipient_session_id));
         }
     }
     deliver(&target, js_json::to_value(&mail).map_err(io::Error::other)?).await

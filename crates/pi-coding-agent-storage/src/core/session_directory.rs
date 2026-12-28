@@ -289,6 +289,7 @@ fn to_directory_entry(metadata: &SessionMetadata, health: &SessionHealthRecord, 
         checked_generation: health.checked_generation,
         eligible_to_receive: is_session_eligible_to_receive(health),
         unloaded: None,
+        start_error: None,
     }
 }
 
