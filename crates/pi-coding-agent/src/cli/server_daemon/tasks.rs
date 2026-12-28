@@ -92,8 +92,8 @@ pub(super) struct DaemonTasks {
 
 impl DaemonTasks {
     pub(super) async fn stop(self) {
-        self.links.stop().await;
-        self.sessions.stop().await;
+        name_slow_stop("links to other hosts and devices", self.links.stop()).await;
+        name_slow_stop("session timers and restore", self.sessions.stop()).await;
     }
 }
 

@@ -887,3 +887,67 @@ async fn daemon_restart_sends_no_request_after_a_complete_turn_without_a_goal() 
     assert!(request.is_err(), "{:?}", request.map(|(_, context)| context));
     fixture.stop(&mut server).await;
 }
+
+/// A host shutdown also ends the detached jobs, which a restart of the daemon keeps. The session
+/// must continue after the boot and hear that its job is lost, instead of waiting for it.
+#[tokio::test]
+async fn host_shutdown_reports_the_lost_job_to_the_reopened_session() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let entered = fixture.path("work/entered.txt");
+    let code = format!(
+        "import time\nopen({}, 'w').write('started')\ntime.sleep(600)",
+        serde_json::to_string(&entered).unwrap()
+    );
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":"Run the job."})).await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(request, "pyrun-call", "pyrun_eval", json!({"code":code}), None).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the job runs before the host stops");
+    drop(client);
+    fixture.stop(&mut server).await;
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+    assert!(log.contains("pi server: stopped: 1 of 1 sessions saved in "), "{log}");
+    assert!(kill_fixture_processes(&fixture) > 0, "the job outlives the daemon");
+
+    let (mut server, client) = fixture.start().await;
+    let mut reported = String::new();
+    while !reported.contains("Job runner process exited before terminal confirmation.") {
+        let (request, context) = provider.request().await;
+        reported = context.to_string();
+        reply_with_tool(
+            request,
+            "resumed",
+            "end_turn",
+            json!({"reason":"noted"}),
+            Some("Noted."),
+        )
+        .await;
+    }
+    assert!(reported.contains("Run the job."), "{reported}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// SIGKILLs every process that was started with this fixture's home, as the end of a host does.
+fn kill_fixture_processes(fixture: &RealDaemonFixture) -> usize {
+    let home = format!("HOME={}", fixture.path("home").display());
+    let started_here = |pid: &i32| {
+        std::fs::read(format!("/proc/{pid}/environ"))
+            .is_ok_and(|environ| environ.split(|byte| *byte == 0).any(|entry| entry == home.as_bytes()))
+    };
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(started_here)
+        .filter_map(rustix::process::Pid::from_raw)
+        .filter(|pid| rustix::process::kill_process(*pid, rustix::process::Signal::KILL).is_ok())
+        .count()
+}

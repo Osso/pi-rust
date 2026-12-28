@@ -228,13 +228,15 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         )
         .await?;
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
+    let stopping = std::time::Instant::now();
     let _ = shutdown_sender.send(true);
     tasks.stop().await;
     #[cfg(target_os = "linux")]
-    crate::cli::server_deployments::shutdown(&state).await;
-    terminate_workers(&state.workers).await;
+    name_slow_stop("deployment leases", crate::cli::server_deployments::shutdown(&state)).await;
+    let stopped = terminate_workers(&state.workers).await;
     #[cfg(unix)]
     let _ = std::fs::remove_file(&path);
+    eprintln!("pi server: {}", describe_stop(&stopped, stopping.elapsed()));
     result
 }
 
@@ -511,7 +513,8 @@ async fn serve_until_shutdown(
         }
     }
     let _ = shutdown.send(true);
-    while connections.join_next().await.is_some() {}
+    let closed = async { while connections.join_next().await.is_some() {} };
+    name_slow_stop("open connections", closed).await;
     Ok(())
 }
 
@@ -589,29 +592,87 @@ async fn load_timer(state: Arc<ServerState>) {
     }
 }
 
-async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
+/// Normal stops take about 1 s, the longest 14 s (180 stops, 2026-12). systemd kills after 90 s.
+const SLOW_STOP: Duration = Duration::from_secs(10);
+
+/// Runs one step of the daemon stop and names it in the log when it is slow, so that a stop that
+/// systemd ends with SIGKILL shows what it waited for.
+pub(super) async fn name_slow_stop<T>(step: &str, work: impl Future<Output = T>) -> T {
+    tokio::pin!(work);
+    if let Ok(done) = tokio::time::timeout(SLOW_STOP, &mut work).await {
+        return done;
+    }
+    eprintln!("pi server: stop still waits after {} s for {step}", SLOW_STOP.as_secs());
+    work.await
+}
+
+/// How one session worker ended when the daemon stopped.
+struct StoppedWorker {
+    session_id: JsString,
+    saved: bool,
+    elapsed: Duration,
+}
+
+/// A worker that ends by its own shutdown path has written its session. It exits with 0 after
+/// its stdin closed and with 143 after SIGTERM; a signal or another code means that it did not.
+fn saved_its_session(status: Option<std::process::ExitStatus>) -> bool {
+    matches!(status.and_then(|status| status.code()), Some(0 | 143))
+}
+
+/// The last line of a stop, so that the journal proves that every session was saved.
+fn describe_stop(workers: &[StoppedWorker], elapsed: Duration) -> String {
+    let saved = workers.iter().filter(|worker| worker.saved).count();
+    let mut line = format!(
+        "stopped: {saved} of {} sessions saved in {} ms",
+        workers.len(),
+        elapsed.as_millis()
+    );
+    if let Some(slowest) = workers.iter().max_by_key(|worker| worker.elapsed) {
+        let id = encode_node_utf8(&slowest.session_id);
+        line.push_str(&format!(", slowest {id} {} ms", slowest.elapsed.as_millis()));
+    }
+    let unsaved: Vec<_> = workers
+        .iter()
+        .filter(|worker| !worker.saved)
+        .map(|worker| encode_node_utf8(&worker.session_id))
+        .collect();
+    if !unsaved.is_empty() {
+        line.push_str(&format!(", not saved: {}", unsaved.join(" ")));
+    }
+    line
+}
+
+async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) -> Vec<StoppedWorker> {
     let processes = workers
         .lock()
         .expect("server worker map lock")
-        .values()
-        .filter_map(|worker| {
+        .iter()
+        .filter_map(|(session_id, worker)| {
             let mut worker = worker.lock().expect("worker state lock");
             let process = worker.child.clone()?;
             if worker.project_worker {
                 // SIGTERM would hit the launcher, not Pi. EOF lets Pi retire its listener.
                 worker.stdin.take();
             }
-            Some((process, worker.project_worker))
+            Some((session_id.clone(), process, worker.project_worker))
         })
         .collect::<Vec<_>>();
-    for (process, project) in &processes {
+    let started = std::time::Instant::now();
+    for (_, process, project) in &processes {
         if !project {
             process.kill().await;
         }
     }
-    for (process, _) in processes {
-        let _ = process.wait_exit().await;
-    }
+    let exits = processes.into_iter().map(|(session_id, process, _)| async move {
+        let step = format!("session {}", encode_node_utf8(&session_id));
+        let status = name_slow_stop(&step, process.wait_exit()).await;
+        StoppedWorker {
+            session_id,
+            saved: saved_its_session(status),
+            elapsed: started.elapsed(),
+        }
+    });
+    futures_util::future::join_all(exits).await
 }
 
 pub(super) fn broadcast(clients: &ServerClients, subscription: Subscription, frames: &[JsValue]) {
@@ -671,4 +732,34 @@ fn unix_socket_connect_error(path: &Path, error: &std::io::Error) -> JsString {
 fn unix_socket_listen_error(path: &Path, error: &std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
     pi_js_compat::node_fs::node_unix_listen_error(error, &path)
+}
+
+#[cfg(all(test, unix))]
+mod stop_tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn stop_line_names_the_slowest_and_the_unsaved_sessions() {
+        let exited = |code: i32| Some(std::process::ExitStatus::from_raw(code << 8));
+        let killed = Some(std::process::ExitStatus::from_raw(9));
+        let worker = |id: &str, status, millis| StoppedWorker {
+            session_id: id.into(),
+            saved: saved_its_session(status),
+            elapsed: Duration::from_millis(millis),
+        };
+        let workers = [
+            worker("a", exited(143), 20),
+            worker("b", killed, 70),
+            worker("c", exited(0), 30),
+        ];
+        assert_eq!(
+            describe_stop(&workers, Duration::from_millis(90)),
+            "stopped: 2 of 3 sessions saved in 90 ms, slowest b 70 ms, not saved: b"
+        );
+        assert_eq!(
+            describe_stop(&[], Duration::from_millis(5)),
+            "stopped: 0 of 0 sessions saved in 5 ms"
+        );
+    }
 }
