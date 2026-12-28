@@ -59,7 +59,9 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - [x] 2026-12-28: An `explore` agent gets no skill list in its system prompt; its parent can still name a skill file to read. Reason: in this project 125 of 131 `explore` agents in 10 days opened no skill, and the prompt and tools were 45 % of all their input. Other agent types keep the list: `implement`, `verifier` and `foreman` use skills. Test: `agents_core_session_factories::only_explore_agents_start_without_the_skill_list`.
 
-- [x] A [foreman](foreman.md) spawns ordinary children instead of consultations. Only an active, non-consultation child other than a foreman may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
+- [x] 2026-12-28: An `explore` agent has no `spawn_agent` and so no guideline to delegate; it does its search itself. Reason: in this project 52 of 72 `explore` agents (2026-12-19 to 12-21) gave their task to a second `explore` agent, 51 as their first action, also when the task forbade delegation. Test: `agents_core_session_factories::the_periodic_audit_and_explore_agents_cannot_delegate`.
+
+- [x] A [foreman](foreman.md) spawns ordinary children instead of consultations. Only an active, non-consultation child other than a foreman or an `explore` agent may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
 - [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
 - [x] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.
 - [x] Persisted consultation markers survive restart. Completion coordination reaches the exact requester, while main `wait_agent` excludes consultation activity and terminal notices.

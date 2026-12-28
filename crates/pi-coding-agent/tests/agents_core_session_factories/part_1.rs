@@ -509,6 +509,7 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
                 "set_session_name",
                 "restart_self",
                 "resume_session",
+                "spawn_agent",
             ]
         );
         assert_eq!(

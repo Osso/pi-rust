@@ -329,7 +329,8 @@ fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
         // A foreman ends its turn to wait: its jobs continue and their mail starts its next turn.
         .chain((agent.agent_type == "foreman").then_some(&"wait_agent"))
         // The audit must do its checks itself: a nested child lacks the tools that measure them.
-        .chain((agent.display_name == AUDIT_NAME).then_some(&"spawn_agent"))
+        // An explore agent must read itself: most gave their whole task to a second explore agent.
+        .chain((agent.display_name == AUDIT_NAME || agent.agent_type == "explore").then_some(&"spawn_agent"))
         .map(|name| (*name).to_owned())
         .collect()
 }

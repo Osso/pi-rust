@@ -477,10 +477,15 @@ async fn only_explore_agents_start_without_the_skill_list() {
 }
 
 /// From 2026-12-16 most audits only forwarded the report of a nested child that could not measure.
+/// Most explore agents gave their whole task to a second explore agent.
 #[tokio::test]
-async fn the_periodic_audit_cannot_delegate_its_checks() {
+async fn the_periodic_audit_and_explore_agents_cannot_delegate() {
     let env = test_env().await;
-    for (name, can_spawn) in [("periodic-checks-audit", false), ("Explorer", true)] {
+    for (name, agent_type, can_spawn) in [
+        ("periodic-checks-audit", "worker", false),
+        ("Search", "explore", false),
+        ("Worker", "worker", true),
+    ] {
         let excluded = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&excluded);
         let mut options = child_options(&env, Arc::new(Captured::default()), None, None);
@@ -489,13 +494,10 @@ async fn the_periodic_audit_cannot_delegate_its_checks() {
             *recorded.lock().unwrap() = options.exclude_tools.clone().unwrap_or_default();
             create_session(options)
         });
+        let mut agent = child_agent(&env, "agent_child", name);
+        agent.agent_type = agent_type.into();
         create_production_child_agent_session_factory(options)
-            .call(child_input(
-                &env,
-                child_agent(&env, "agent_child", name),
-                SpawnContext::Fresh,
-                "Run",
-            ))
+            .call(child_input(&env, agent, SpawnContext::Fresh, "Run"))
             .await
             .expect("child session");
         let excluded = excluded.lock().unwrap().clone();
