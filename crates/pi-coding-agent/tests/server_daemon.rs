@@ -18,6 +18,9 @@ mod computer_use;
 mod control_db_writer;
 #[path = "server_daemon/crash_restart.rs"]
 mod crash_restart;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/default_model.rs"]
+mod default_model;
 #[path = "server_daemon/device_listener.rs"]
 mod device_listener;
 #[path = "server_daemon/device_push.rs"]

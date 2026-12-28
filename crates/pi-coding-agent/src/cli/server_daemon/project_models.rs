@@ -42,11 +42,9 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     if !enabled {
         return Ok(None);
     }
-    let agent = crate::config::get_agent_dir().map_err(|e| io::Error::other(e.to_string()))?;
-    let agent = Path::new(&agent.to_utf8_lossy()).to_path_buf();
     let dir = path.with_file_name("project-models");
-    publish(&dir, "preferences", &project_preferences(&agent.join("settings.json"))?)?;
-    let config = agent.join("models.json");
+    publish_preferences(path)?;
+    let config = agent_dir()?.join("models.json");
     if !config.try_exists()? {
         return Ok(None);
     }
@@ -60,6 +58,21 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
         tokio::spawn(serve(listener, authority.into()))
     })
     .map(Some)
+}
+
+/// Gives managed projects the host's current defaults for their next sessions.
+pub(in crate::cli) fn publish_preferences(server_socket: &Path) -> io::Result<()> {
+    let preferences = project_preferences(&agent_dir()?.join("settings.json"))?;
+    publish(
+        &server_socket.with_file_name("project-models"),
+        "preferences",
+        &preferences,
+    )
+}
+
+fn agent_dir() -> io::Result<PathBuf> {
+    let agent = crate::config::get_agent_dir().map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(PathBuf::from(agent.to_utf8_lossy()))
 }
 
 pub(in crate::cli) fn bind_relay(

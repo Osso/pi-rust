@@ -281,6 +281,13 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - [x] `cancel_login {loginId}` stops the pending flow and returns success.
 - [x] `logout {provider}` removes the provider's credential from auth.json and returns `{id,loggedIn:false}`. Only providers visible in `list_logins` are valid.
 
+### Default model of new sessions
+
+Both commands accept optional `hostId` and need no open session. Pi Desktop uses them for its setting (Alessio, 2026-12-28: a picker change applies only to its session; a separate setting changes the default).
+
+- [x] `get_default_model` returns `{provider,modelId,thinkingLevel,models:[{provider,id,name,thinkingLevels}]}` from the global settings and the host's models with credentials. Unset values are absent or null. Models that an extension registers only inside a session are not listed.
+- [x] `set_default_model {provider,modelId,thinkingLevel}` saves the pair, the effort, or both in the global settings and returns the same data as `get_default_model`. Running sessions do not change. With `fileManagerPilot`, managed projects get the new default for their next sessions without a server restart. Errors: `unknown_model` (not listed on this host or without credentials), `invalid_request`. (`server_daemon::default_model::the_default_model_of_new_sessions_is_read_and_set`)
+
 ### Local grant administration
 - [x] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields.
 - [x] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist.

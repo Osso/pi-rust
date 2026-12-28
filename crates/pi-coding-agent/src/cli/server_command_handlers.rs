@@ -208,6 +208,8 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "list_logins" | "start_login" | "finish_login" | "cancel_login" | "logout" => {
             super::server_logins::dispatch(&command, context).await
         }
+        "get_default_model" => super::server_default_model::get(context).await,
+        "set_default_model" => super::server_default_model::set(context).await,
         "list_sessions" => handle_list_sessions(context),
         "start_session" => handle_start_session(context).await,
         "fork_session" => handle_branch_session(context, true).await,
