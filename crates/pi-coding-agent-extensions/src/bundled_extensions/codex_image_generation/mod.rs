@@ -25,17 +25,78 @@ use serde_json::json as schema_json;
 
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
 use crate::core::tools::node_fs::node_fs_error;
+use crate::utils::clipboard_image::extension_for_image_mime_type;
+use crate::utils::mime::detect_supported_image_mime_type;
 use crate::utils::paths::node_join;
 
 const DEFAULT_IMAGE_GENERATION_TIMEOUT_MS: u64 = 300_000;
-/// The proxy bills this model to a paid OpenAI account.
-const PROXY_IMAGE_MODEL: &str = "gpt-image-2.6-sunburst";
 /// The Codex subscription answers with this model whatever name was requested.
 const SUBSCRIPTION_IMAGE_MODEL: &str = "gpt-image-2-codex";
+
+/// The value of the tool's `model` parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ImageModelChoice {
+    GptImage,
+    NanoBanana,
+}
+
+impl ImageModelChoice {
+    const DEFAULT_NAME: &str = "gpt-image-2.6";
+    const NANO_BANANA_NAME: &str = "nano-banana-3";
+
+    fn from_params(params: &Value) -> Result<Self, HandlerError> {
+        match params.get("model") {
+            None => Ok(Self::GptImage),
+            Some(Value::String(name)) if *name == Self::DEFAULT_NAME => Ok(Self::GptImage),
+            Some(Value::String(name)) if *name == Self::NANO_BANANA_NAME => Ok(Self::NanoBanana),
+            Some(_) => Err(HandlerError::new(format!(
+                "image_gen model must be {} or {}",
+                Self::DEFAULT_NAME,
+                Self::NANO_BANANA_NAME
+            ))),
+        }
+    }
+
+    /// The model name at the proxy, which bills both models to paid accounts.
+    fn proxy_model(self) -> &'static str {
+        match self {
+            Self::GptImage => "gpt-image-2.6-sunburst",
+            Self::NanoBanana => "openrouter-gmail/google/gemini-nano-banana-3",
+        }
+    }
+
+    fn proxy_request(self, prompt: JsString) -> Value {
+        match self {
+            Self::GptImage => js_json!({
+                "model": self.proxy_model(),
+                "prompt": prompt,
+                "size": "auto",
+                "quality": "medium",
+                "output_format": "png",
+            }),
+            // OpenRouter refuses `size`, `quality` and `output_format` for this model.
+            Self::NanoBanana => js_json!({
+                "model": self.proxy_model(),
+                "prompt": prompt,
+                "resolution": "2K",
+                "aspect_ratio": "3:2",
+            }),
+        }
+    }
+
+    /// The model line of a result whose reply names no model.
+    fn unreported_model(self) -> JsString {
+        match self {
+            Self::GptImage => "not reported".into(),
+            Self::NanoBanana => js_format!("{} (requested; the reply names no model)", self.proxy_model()),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct ImageGenerationRequest {
     pub prompt: JsString,
+    pub image_model: ImageModelChoice,
     pub model: Model,
     pub api_key: Option<JsString>,
     pub headers: Option<ProviderHeaders>,
@@ -109,11 +170,13 @@ fn is_function_image_generation_tool(value: &Value) -> bool {
         && value.get("name").and_then(Value::as_string) == Some(&JsString::from("image_gen"))
 }
 
-fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, HandlerError> {
-    if let Some(model) = ctx.model()?
-        && model.provider == "proxy"
-    {
-        return resolve_proxy_image_model(ctx, model);
+fn resolve_image_generation_model(
+    ctx: &ExtensionContext,
+    image_model: ImageModelChoice,
+) -> Result<Model, HandlerError> {
+    let proxy_session_model = ctx.model()?.filter(|model| model.provider == "proxy");
+    if proxy_session_model.is_some() || image_model == ImageModelChoice::NanoBanana {
+        return resolve_proxy_image_model(ctx, proxy_session_model);
     }
     resolve_hosted_model(
         ctx,
@@ -124,9 +187,9 @@ fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, Handl
 
 /// The Images API is below the OpenAI base URL. A proxy model of another API, such as Claude,
 /// can have a different base URL, so an OpenAI model of the proxy supplies the route.
-fn resolve_proxy_image_model(ctx: &ExtensionContext, session_model: Model) -> Result<Model, HandlerError> {
-    if has_openai_base_url(&session_model) {
-        return Ok(session_model);
+fn resolve_proxy_image_model(ctx: &ExtensionContext, session_model: Option<Model>) -> Result<Model, HandlerError> {
+    if let Some(model) = session_model.filter(has_openai_base_url) {
+        return Ok(model);
     }
     ctx.model_registry()?
         .get_all()
@@ -147,7 +210,8 @@ async fn execute_image_generation(
     timeout_ms: u64,
 ) -> Result<GeneratedImage, HandlerError> {
     let prompt = required_trimmed_param(params, "prompt", "image_gen prompt is required")?;
-    let model = resolve_image_generation_model(ctx)?;
+    let image_model = ImageModelChoice::from_params(params)?;
+    let model = resolve_image_generation_model(ctx, image_model)?;
     let auth = resolve_hosted_request_auth(ctx, &model).await?;
     let timeout_message = JsString::from(format!(
         "OpenAI hosted image generation timed out after {}",
@@ -158,6 +222,7 @@ async fn execute_image_generation(
     let result = run_generation(
         ImageGenerationRequest {
             prompt: prompt.to_owned(),
+            image_model,
             model,
             api_key: auth.api_key,
             headers: auth.headers,
@@ -187,7 +252,8 @@ fn save_generated_image(image: &ImageContent, cwd: &JsString) -> Result<JsString
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).expect("OS random source must be available");
     let name = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let output_path = node_join(cwd.clone(), js_format!("image-gen-{}.png", name));
+    let extension = extension_for_image_mime_type(image.mime_type.clone()).unwrap_or("png");
+    let output_path = node_join(cwd.clone(), js_format!("image-gen-{}.{}", name, extension));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -236,13 +302,7 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
         timeout_ms: None,
         fetch: Some(proxy_fetch(request.env)),
     });
-    let params = js_json!({
-        "model": PROXY_IMAGE_MODEL,
-        "prompt": request.prompt,
-        "size": "auto",
-        "quality": "medium",
-        "output_format": "png",
-    });
+    let params = request.image_model.proxy_request(request.prompt);
     let response = client
         .generate_image(params, request.signal)
         .await
@@ -252,7 +312,7 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
         return Err(js_format!(
             "Proxy image generation used {} instead of {}; the image was not saved",
             SUBSCRIPTION_IMAGE_MODEL,
-            PROXY_IMAGE_MODEL
+            request.image_model.proxy_model()
         ));
     }
     let item = &response.data["data"][0];
@@ -260,9 +320,12 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<Generat
         .as_string()
         .ok_or_else(|| missing_image_message(item))?;
     let data = encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?;
+    let bytes = pi_js_compat::base64::buffer_from_base64(&data);
+    let mime_type = detect_supported_image_mime_type(&bytes)
+        .ok_or("Proxy image generation returned data that is not a PNG, JPEG, GIF or WebP picture")?;
     Ok(GeneratedImage {
-        image: ImageContent::new(data, "image/png"),
-        model: Some(model.unwrap_or_else(|| "not reported".into())),
+        image: ImageContent::new(data, mime_type),
+        model: Some(model.unwrap_or_else(|| request.image_model.unreported_model())),
         billing: Some(pi_js_compat::js_json!({
             "size": response.data["size"].clone(),
             "quality": response.data["quality"].clone(),
@@ -303,6 +366,11 @@ fn image_generation_schema() -> serde_json::Value {
             "prompt": {
                 "type": "string",
                 "description": "Detailed description of the image to generate."
+            },
+            "model": {
+                "type": "string",
+                "enum": [ImageModelChoice::DEFAULT_NAME, ImageModelChoice::NANO_BANANA_NAME],
+                "description": "Default gpt-image-2.6: adds fewer elements that you did not ask for. nano-banana-3: better icons and column widths and a larger picture, always landscape 3:2, at about twice the price; use it when these matter or the user asks for it."
             }
         }
     })
@@ -317,7 +385,9 @@ pub fn create_image_generation_tool_definition(options: &ImageGenerationToolOpti
     ToolDefinition {
         name: "image_gen".to_owned(),
         label: "Image Generation".into(),
-        description: "Generate a PNG through the active proxy or a logged-in Codex model.".into(),
+        description:
+            "Generate a picture and save it in the working directory. A failed call is not repeated with another model."
+                .into(),
         prompt_snippet: Some("Generate an image from a detailed prompt.".into()),
         prompt_guidelines: Some(vec![
             "Use image_gen when the user asks to create a new image.".into(),

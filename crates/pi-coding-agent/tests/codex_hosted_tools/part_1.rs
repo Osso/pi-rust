@@ -55,18 +55,12 @@ async fn image_generation_registers_tool_without_payload_handler() {
     assert_eq!(tool.name, "image_gen");
     assert_eq!(tool.label, "Image Generation");
     assert_eq!(tool.approval_required, Some(true));
+    let parameters = pi_js_compat::js_json::JsValue::from(tool.parameters);
+    assert_eq!(parameters["required"], json!(["prompt"]));
+    assert_eq!(parameters["properties"]["prompt"]["type"], json!("string"));
     assert_eq!(
-        pi_js_compat::js_json::JsValue::from(tool.parameters),
-        json!({
-            "type": "object",
-            "required": ["prompt"],
-            "properties": {
-                "prompt": {
-                    "type": "string",
-                    "description": "Detailed description of the image to generate."
-                }
-            }
-        })
+        parameters["properties"]["model"]["enum"],
+        json!(["gpt-image-2.6", "nano-banana-3"])
     );
     assert!(extension.read().handlers.before_provider_request.is_empty());
 }

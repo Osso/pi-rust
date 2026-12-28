@@ -5,13 +5,14 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
+use pi_js_compat::js_json::JsValue;
 use std::convert::Infallible;
 use std::time::Duration;
 use tokio::net::TcpListener;
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-async fn serve_image_request(listener: TcpListener, status: u16, body: String) {
+async fn serve_image_request(listener: TcpListener, expected: serde_json::Value, status: u16, body: String) {
     let (socket, _) = listener.accept().await.unwrap();
     let service = service_fn(|request: Request<Incoming>| async {
         assert_eq!(request.method(), "POST");
@@ -22,13 +23,7 @@ async fn serve_image_request(listener: TcpListener, status: u16, body: String) {
         assert_eq!(request.headers()["content-type"], "application/json");
         let bytes = request.into_body().collect().await.unwrap().to_bytes();
         let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(
-            payload,
-            serde_json::json!({
-                "model": "gpt-image-2.6-sunburst", "prompt": "Blue sail", "size": "auto", "quality": "medium",
-                "output_format": "png"
-            })
-        );
+        assert_eq!(payload, expected);
         Ok::<_, Infallible>(
             Response::builder()
                 .status(status)
@@ -52,6 +47,13 @@ async fn generate(
     generate_from_session_api(output, "openai-completions", "/custom/v1/", status, body).await
 }
 
+fn default_request() -> serde_json::Value {
+    serde_json::json!({
+        "model": "gpt-image-2.6-sunburst", "prompt": "Blue sail", "size": "auto", "quality": "medium",
+        "output_format": "png"
+    })
+}
+
 async fn generate_from_session_api(
     output: &std::path::Path,
     session_api: &str,
@@ -59,14 +61,32 @@ async fn generate_from_session_api(
     status: u16,
     body: serde_json::Value,
 ) -> Result<pi_agent_core::AgentToolResult, JsString> {
+    let session = model_with(session_api, "proxy");
+    let call = json!({"prompt":"  Blue sail  "});
+    generate_with_call(
+        output,
+        (session, session_base_path),
+        call,
+        default_request(),
+        (status, body),
+    )
+    .await
+}
+
+async fn generate_with_call(
+    output: &std::path::Path,
+    (mut model, session_base_path): (pi_ai::types::Model, &str),
+    arguments: JsValue,
+    expected: serde_json::Value,
+    (status, body): (u16, serde_json::Value),
+) -> Result<pi_agent_core::AgentToolResult, JsString> {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    let mut model = model_with(session_api, "proxy");
     model.base_url = format!("{origin}{session_base_path}").into();
     let mut openai_model = model_with("openai-completions", "proxy");
     openai_model.id = "openai-route".to_owned();
     openai_model.base_url = format!("{origin}/custom/v1/").into();
-    let server = tokio::spawn(serve_image_request(listener, status, body.to_string()));
+    let server = tokio::spawn(serve_image_request(listener, expected, status, body.to_string()));
     let runtime = create_extension_runtime();
     let extension = load_image_gen(&runtime, ImageGenerationToolOptions::default()).await;
     let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
@@ -88,13 +108,7 @@ async fn generate_from_session_api(
     options.model = Some(model);
     let harness = Harness::new(vec![extension.clone()], runtime, options).await;
     let tool = extension.read().tools.get("image_gen").unwrap().definition.clone();
-    let call = (tool.execute)(
-        "proxy".to_owned(),
-        json!({"prompt":"  Blue sail  "}),
-        None,
-        None,
-        Some(harness.context()),
-    );
+    let call = (tool.execute)("proxy".to_owned(), arguments, None, None, Some(harness.context()));
     let (result, served) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(call, server) })
         .await
         .unwrap();
@@ -163,6 +177,62 @@ async fn image_generation_reports_proxy_quota_and_missing_image_without_saving()
     assert_eq!(
         missing,
         "OpenAI hosted image generation returned no image: the reply item has no b64_json (keys: generation_id, url)"
+    );
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+}
+
+const JPEG: &str = "/9j/4AAQSkZJRgABAQ==";
+
+async fn generate_with_nano_banana(
+    output: &std::path::Path,
+    status: u16,
+    body: serde_json::Value,
+) -> Result<pi_agent_core::AgentToolResult, JsString> {
+    let codex_session = model_with("openai-codex-responses", "openai-codex");
+    let expected = serde_json::json!({
+        "model": "openrouter-gmail/google/gemini-nano-banana-3", "prompt": "Blue sail",
+        "resolution": "2K", "aspect_ratio": "3:2"
+    });
+    let arguments = json!({"prompt":"Blue sail","model":"nano-banana-3"});
+    generate_with_call(output, (codex_session, ""), arguments, expected, (status, body)).await
+}
+
+#[tokio::test]
+async fn nano_banana_uses_the_proxy_and_saves_the_format_of_the_reply() {
+    let output = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"data":[{"b64_json":JPEG}],"usage":{"total_tokens":1700,"cost":0.0669}});
+    let result = generate_with_nano_banana(output.path(), 200, body).await.unwrap();
+    let text = text_of(&result).to_utf8().unwrap();
+    let (path, model) = text.split_once('\n').unwrap();
+    assert!(path.ends_with(".jpg"), "{path}");
+    assert_eq!(
+        model,
+        "Model: openrouter-gmail/google/gemini-nano-banana-3 (requested; the reply names no model)"
+    );
+    assert_eq!(result.details.unwrap()["usage"]["cost"], json!(0.0669));
+    assert_eq!(
+        result.content[1],
+        TextOrImageContent::Image(ImageContent::new(JPEG, "image/jpeg"))
+    );
+}
+
+/// The server accepts one connection: a second request would fail the call with another error.
+#[tokio::test]
+async fn nano_banana_reports_the_upstream_error_and_saves_nothing() {
+    let output = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"error":{"code":402,"message":"Insufficient credits"}});
+    let error = generate_with_nano_banana(output.path(), 402, body).await.unwrap_err();
+    let error = error.to_utf8().unwrap();
+    assert!(
+        error.contains("402") && error.contains("Insufficient credits"),
+        "{error}"
+    );
+    let unknown = serde_json::json!({"data":[{"b64_json":"AAAA"}]});
+    assert_eq!(
+        generate_with_nano_banana(output.path(), 200, unknown)
+            .await
+            .unwrap_err(),
+        "Proxy image generation returned data that is not a PNG, JPEG, GIF or WebP picture"
     );
     assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
 }
