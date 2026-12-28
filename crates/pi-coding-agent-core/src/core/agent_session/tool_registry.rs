@@ -422,8 +422,8 @@ impl AgentSession {
             .unwrap_or_default()
     }
 
-    /// Takes up the inputs of the resource loader after a compaction, which rewrites the provider
-    /// prompt cache anyway. A running run keeps its `before_agent_start` addition on the new
+    /// Takes up the inputs of the resource loader after a compaction, which rewrites the cached
+    /// messages anyway. Unchanged inputs give the same prompt, which stays cached. A running run keeps its `before_agent_start` addition on the new
     /// prompt, so the next run sends the same prompt and does not rewrite the cache again.
     pub(super) fn refresh_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
         lock(&self.inner.base_system_prompt_options).kept = false;
