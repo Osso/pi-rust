@@ -63,8 +63,8 @@ async fn enrich_before_agent_start(
     ctx: ExtensionContext,
 ) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
     let prompt = event.prompt.trim().to_owned();
-    // Messages from other agents and goal continuations: old excerpts were almost never used there.
-    if prompt.is_empty() || event.source == InputSource::Extension {
+    // Agents write the prompts of sub-agents and of extensions: old excerpts were almost never used there.
+    if prompt.is_empty() || event.source == InputSource::Extension || ctx.is_child_agent_runtime()? {
         return Ok(None);
     }
 

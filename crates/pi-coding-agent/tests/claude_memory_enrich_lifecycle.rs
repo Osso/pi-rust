@@ -70,6 +70,10 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
             .unwrap()
             .is_none()
     );
+    assert!(
+        enrich_in_child_agent(&script, "sub-agent task").await.is_none(),
+        "a sub-agent starts without old session text"
+    );
     assert_eq!(fs::read_to_string(&started).unwrap(), "first\nsecond\n");
     fs::remove_file(&release).unwrap();
     fs::remove_file(&started).unwrap();
@@ -198,6 +202,17 @@ async fn secret_memory_enrich_child() {
     let before = extension.read().handlers.before_agent_start[0].clone();
     let result = before.call(event("prompt"), runner.create_context()).await.unwrap();
     assert_enrichment_message(result.unwrap(), "old note: key=[secret:DUMMY_MEMORY_ end");
+}
+
+async fn enrich_in_child_agent(script: &std::path::Path, prompt: &str) -> Option<BeforeAgentStartEventResult> {
+    let (extension, mut runner) = create_enrich_extension_runner(script).await;
+    let mut context_actions = shared_extensions::context_actions();
+    context_actions.get_multi_agent_agent_id = Some(Arc::new(|| Some("agent_1".into())));
+    runner
+        .bind_core(shared_extensions::actions(), context_actions, None)
+        .unwrap();
+    let before = extension.read().handlers.before_agent_start[0].clone();
+    before.call(event(prompt), runner.create_context()).await.unwrap()
 }
 
 async fn create_enrich_extension_runner(
