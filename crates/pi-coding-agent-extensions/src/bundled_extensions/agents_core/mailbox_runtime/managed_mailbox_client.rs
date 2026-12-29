@@ -36,7 +36,8 @@ pub(super) async fn deliver(
     {
         return Err(HandlerError::new("Project mailbox messages cannot include files."));
     }
-    let sender = current_message_sender_agent(store, Some(ctx))?;
+    let sender = message_sender_agent_or_empty(store, sender_id);
+    let current_sender = current_message_sender_agent(store, &sender)?;
     let rpc = ctx.worker_rpc()?;
     let mut payload = json!({"recipientSessionId":recipient,"body":params.message});
     if let Some(host) = &params.to_host {
@@ -56,7 +57,7 @@ pub(super) async fn deliver(
     }
     Ok(tool_result(
         session_message_sent_text(params.to_host.as_ref()),
-        json!({"agent":sender,"message":record}),
+        json!({"agent":current_sender,"message":record}),
     ))
 }
 

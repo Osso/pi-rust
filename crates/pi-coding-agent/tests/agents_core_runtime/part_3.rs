@@ -75,6 +75,9 @@ async fn federation_tool_rejects_unlisted_and_malformed_addresses_without_queuei
         .await
         .unwrap();
         assert_eq!(result.is_error, Some(true), "{host}: {:?}", text(&result));
+        let details = result.details.unwrap();
+        assert_eq!(details["agent"], json!(empty_agent("main")));
+        assert_eq!(details["message"]["status"], json!("failed"));
         assert!(store.list_mailbox_messages().unwrap().is_empty());
         assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
     }
@@ -177,6 +180,74 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
         assert_eq!(mailbox.data.get("recipientHost"), Some(&Value::String(expected)));
         pi_coding_agent::core::host_relay_store::ack_relay_mailbox(&path, &mailbox).unwrap();
     }
+}
+
+#[tokio::test]
+async fn messages_send_to_another_main_returns_running_main_sender() {
+    use pi_coding_agent::core::session_control_db::{
+        RuntimeMailboxAddress, RuntimeMailboxMessageStatus, register_runtime_mailbox_listener,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let receiver = test_dir();
+    let timestamp = pi_coding_agent::utils::iso_time::now_iso_string();
+    let metadata = json!({
+        "sessionPath": receiver.session_path,
+        "id": receiver.session_id,
+        "cwd": receiver.cwd,
+        "createdAt": timestamp,
+        "modifiedAt": timestamp,
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    write_session_metadata(&test.control_db_path, &json::from_value(&metadata).unwrap()).unwrap();
+    let recipient = RuntimeMailboxAddress {
+        session_id: receiver.session_id.clone(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&receiver.session_path),
+        Default::default(),
+    )
+    .unwrap();
+
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(store),
+        ..Default::default()
+    });
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let sender_session = ctx.session_manager().unwrap().get_session_id();
+    assert_ne!(sender_session, recipient.session_id);
+    let request = json!({
+        "method": "messages.send",
+        "params": {"toAgentId": "main", "toSessionId": recipient.session_id, "body": "Hello, other main"},
+    });
+    let details = handler.handle(&request, &ctx, None, None).await.unwrap();
+
+    let sender = &details["agent"];
+    assert_eq!(sender["id"], json!("main"));
+    assert_eq!(sender["agentType"], json!("main"));
+    assert_eq!(sender["lifecycle"], json!("running"));
+    let created_at = sender["createdAt"].as_string().unwrap();
+    assert_ne!(created_at, "1970-01-01T00:00:00.000Z");
+    assert_eq!(sender["updatedAt"], sender["createdAt"]);
+    assert_eq!(details["message"]["fromAgentId"], json!("main"));
+    assert_eq!(details["message"]["status"], json!("pending"));
+
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected one queued message, got {rows:?}");
+    };
+    assert_eq!(row.recipient, recipient);
+    assert_eq!(row.sender.session_id, sender_session);
+    assert_eq!(row.sender.agent_id, None);
+    assert_eq!(row.body, "Hello, other main");
+    assert_eq!(row.status, RuntimeMailboxMessageStatus::Pending);
+    assert_eq!(json!(row.store_ref.message_id), details["message"]["id"]);
 }
 
 #[tokio::test]

@@ -157,7 +157,7 @@ impl MultiAgentStore {
             || recipient.and_then(|agent| agent.parent_id.as_ref()) == Some(from_agent_id)
     }
 
-    pub(super) fn create_main_thread_snapshot(&self) -> Result<AgentSnapshot, MultiAgentStoreError> {
+    pub fn create_main_thread_snapshot(&self) -> Result<AgentSnapshot, MultiAgentStoreError> {
         let timestamp = self.now()?;
         Ok(AgentSnapshot {
             key_order: vec![

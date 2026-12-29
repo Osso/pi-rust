@@ -2,6 +2,7 @@
 //! `runtime_enqueue`; lifecycle notification mirroring lives in `lifecycle_mirror`.
 
 use pi_js_compat::js_format;
+use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::AgentToolResult;
@@ -88,7 +89,7 @@ pub async fn send_agent_message(
     let sender = current_message_sender_id(ctx)?;
     let params = match normalize_send_route(params, ctx) {
         Ok(normalized) => normalized,
-        Err(reason) => return route_error_result(store, params, ctx, sender, reason),
+        Err(reason) => return Ok(route_error_result(store, params, sender, reason)),
     };
     let params = &params;
     #[cfg(target_os = "linux")]
@@ -101,13 +102,13 @@ pub async fn send_agent_message(
     if sender.is_some()
         && let Some(reason) = session_message_route_error(db.as_ref(), params)?
     {
-        return route_error_result(store, params, ctx, sender, reason);
+        return Ok(route_error_result(store, params, sender, reason));
     }
     if is_remote_session_message(params)
         && let Some(ctx) = ctx
         && let Some(reason) = check_remote_session(params, ctx).await?
     {
-        return route_error_result(store, params, Some(ctx), sender, reason);
+        return Ok(route_error_result(store, params, sender, reason));
     }
     if is_remote_session_message(params)
         || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id))
@@ -169,18 +170,17 @@ fn normalize_send_route(
 fn route_error_result(
     store: &MultiAgentStore,
     params: &SendAgentMessageParams,
-    ctx: Option<&ExtensionContext>,
     sender: Option<JsString>,
     reason: JsString,
-) -> Result<AgentToolResult, HandlerError> {
+) -> AgentToolResult {
     let sender = sender.unwrap_or_else(|| "unknown_subagent".into());
-    Ok(error_tool_result(
+    error_tool_result(
         JsString::from("Could not send agent message to ")
             + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
             + ": "
             + reason,
-        json!({"agent": current_message_sender_agent(store, ctx)?, "message": empty_direct_message(&sender, &params.to_agent_id, &params.message)}),
-    ))
+        json!({"agent": message_sender_agent_or_empty(store, &sender), "message": empty_direct_message(&sender, &params.to_agent_id, &params.message)}),
+    )
 }
 
 /// A direct child that is closed, runs an ACP program, or is blocked in `ask_questions`, cannot read an ordinary message.
@@ -220,7 +220,7 @@ fn unreachable_direct_child_message_result(
             + ": "
             + reason,
         json!({
-            "agent": store.get_agent(sender_id).unwrap_or_else(|| empty_agent(sender_id)),
+            "agent": message_sender_agent_or_empty(store, sender_id),
             "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
         }),
     )))
@@ -357,7 +357,7 @@ fn validate_explicit_runtime_target(
             + to_session_id
             + ".",
         json!({
-            "agent": current_message_sender_agent(store, ctx)?,
+            "agent": message_sender_agent_or_empty(store, &sender_id),
             "message": empty_direct_message(&sender_id, &params.to_agent_id, &params.message),
         }),
     )))
@@ -442,13 +442,14 @@ fn send_main_runtime_session_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
-    let sender = current_message_sender_agent(store, ctx)?;
     let sender_id = current_message_sender_id(ctx)?;
+    let snapshot_id = sender_id.clone().unwrap_or_else(|| "unknown_subagent".into());
+    let sender = message_sender_agent_or_empty(store, &snapshot_id);
     let Some(to_session_id) = params.to_session_id.clone() else {
         return Ok(unavailable_session_message(
             params,
             &sender,
-            &sender_id.clone().unwrap_or_else(|| "unknown_subagent".into()),
+            &snapshot_id,
             "target session unavailable.",
         ));
     };
@@ -456,11 +457,12 @@ fn send_main_runtime_session_message(
         return Ok(unavailable_session_message(
             params,
             &sender,
-            &"unknown_subagent".into(),
+            &snapshot_id,
             "subagent runtime identity is unavailable.",
         ));
     };
 
+    let current_sender = current_message_sender_agent(store, &sender)?;
     let message = record_outbound_session_message(store, params, sender_id)?;
     let target_agent_id = runtime_target_agent_id(params);
     let to_host = params.to_host.clone();
@@ -473,7 +475,7 @@ fn send_main_runtime_session_message(
     }
     Ok(tool_result(
         session_message_sent_text(params.to_host.as_ref().filter(|_| remote)),
-        json!({"agent": sender, "message": message}),
+        json!({"agent": current_sender, "message": message}),
     ))
 }
 
@@ -652,12 +654,21 @@ pub fn current_message_sender_id(ctx: Option<&ExtensionContext>) -> Result<Optio
     Ok(Some(MAIN_THREAD_AGENT_ID.into()))
 }
 
-fn current_message_sender_agent(
+fn message_sender_agent_or_empty(store: &MultiAgentStore, sender_id: &JsString) -> AgentSnapshot {
+    store.get_agent(sender_id).unwrap_or_else(|| empty_agent(sender_id))
+}
+
+fn current_message_sender_agent<'a>(
     store: &MultiAgentStore,
-    ctx: Option<&ExtensionContext>,
-) -> Result<AgentSnapshot, HandlerError> {
-    let sender_id = current_message_sender_id(ctx)?.unwrap_or_else(|| "unknown_subagent".into());
-    Ok(store.get_agent(&sender_id).unwrap_or_else(|| empty_agent(&sender_id)))
+    sender: &'a AgentSnapshot,
+) -> Result<Cow<'a, AgentSnapshot>, HandlerError> {
+    if sender.id != MAIN_THREAD_AGENT_ID {
+        return Ok(Cow::Borrowed(sender));
+    }
+    store
+        .create_main_thread_snapshot()
+        .map(Cow::Owned)
+        .map_err(|error| HandlerError::new(error.message))
 }
 
 fn resolve_agent_runtime_session_id(store: &MultiAgentStore, to_agent_id: &JsString) -> Option<Option<JsString>> {
