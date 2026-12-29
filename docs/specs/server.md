@@ -121,8 +121,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 ### Shared project models
 
 - [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount the model runtime directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs, including `/v1/images/generations`, to the configured proxy. Leave ordinary sessions unchanged.
-- [x] If the upstream connection is refused, return `502 Bad Gateway` with `Project inference unavailable` and log a forward failure with `ConnectionRefused`, without request data or credentials (`project_models::project_models_log_refused_upstream_without_request_data`).
-- [ ] Distinguish downstream connection, upstream connection and forward failures in the daemon log. Include the Hyper category and I/O error kind when available. Do not log raw cause messages, request data, headers or keys. Do not change the response or its streaming behavior, and do not retry.
+- [x] If the upstream connection is refused, return `502 Bad Gateway` with `Project inference unavailable` and log a forward failure with `ConnectionRefused`, without the query string or either credential (`crates/pi-coding-agent/tests/server_daemon/project_models.rs::project_models_log_refused_upstream_without_request_data`).
+- [ ] Distinguish downstream connection, upstream connection and forward failures in the daemon log (`crates/pi-coding-agent/src/cli/server_daemon/project_models.rs`). Include the Hyper category and I/O error kind when available. Do not log raw cause messages, request data, headers or keys. Do not change the response or its streaming behavior, and do not retry.
 
 ### Managed daemon shutdown
 
