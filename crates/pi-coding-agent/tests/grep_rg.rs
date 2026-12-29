@@ -451,6 +451,90 @@ fn grep_caps_long_lines_and_total_output() {
     );
 }
 
+#[test]
+fn grep_shows_late_literal_and_regex_matches_with_context() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let early = format!("{}head terminate", "é😀".repeat(162)); // Exactly 500 UTF-16 units.
+    let late = format!(
+        "{}{} left terminate right {}",
+        "😀".repeat(260),
+        "\r".repeat(64),
+        "😀".repeat(260)
+    );
+    std::fs::write(
+        temp.path().join("a.txt"),
+        format!("{early}{}terminate\r\n{late}\r\nthird terminate\n", "a".repeat(100)),
+    )
+    .unwrap();
+
+    for (pattern, literal) in [("terminate", true), ("term[a-z]+", false)] {
+        let result = grep_result(&tool, json!({"pattern":pattern,"literal":literal,"path":"a.txt"}));
+        let text = grep_text(&result).to_utf8().unwrap();
+        let (matches, notice) = text.split_once("\n\n").unwrap();
+        let mut lines = matches.lines();
+        assert_eq!(lines.next().unwrap(), format!("a.txt:1: {early}... [truncated]"));
+        let excerpt = grep_line_excerpt(lines.next().unwrap(), "a.txt:2: ");
+        assert!(excerpt.contains(" left terminate right "), "{excerpt}");
+        assert!(excerpt.starts_with('😀') && excerpt.ends_with('😀'), "{excerpt}");
+        assert!(!excerpt.contains('\r'));
+        assert_eq!(lines.next().unwrap(), "a.txt:3: third terminate");
+        assert_eq!(lines.next(), None);
+        assert_eq!(
+            notice,
+            "[Some lines truncated to 500 chars. Use read tool to see full lines]"
+        );
+        assert_eq!(result.details, Some(json!({"linesTruncated":true})));
+    }
+
+    let limited = grep_result(&tool, json!({"pattern":"terminate","limit":1,"context":1}));
+    let text = grep_text(&limited).to_utf8().unwrap();
+    let excerpt = grep_line_excerpt(text.lines().nth(1).unwrap(), "a.txt-2- ");
+    assert_eq!(excerpt, "😀".repeat(250));
+    assert_eq!(
+        limited.details,
+        Some(json!({"matchLimitReached":1,"linesTruncated":true}))
+    );
+}
+
+#[test]
+fn grep_shows_late_matches_in_omitted_and_non_utf8_lines() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let mut input = format!("{} omitted terminate end\n", "λ".repeat(6000)).into_bytes();
+    input.extend([0xff; 700]);
+    input.extend_from_slice(b" invalid terminate end\n");
+    std::fs::write(temp.path().join("a.txt"), input).unwrap();
+    let result = grep_result(&tool, json!({"pattern":"terminate","literal":true}));
+    let text = grep_text(&result).to_utf8().unwrap();
+    let mut lines = text.lines();
+    assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:1: ").ends_with(" omitted terminate end"));
+    assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:2: ").ends_with(" invalid terminate end"));
+    assert_eq!(result.details, Some(json!({"linesTruncated":true})));
+}
+
+#[test]
+fn grep_keeps_the_start_of_a_match_wider_than_the_excerpt() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let line = format!("{}[{}]", "a".repeat(499), "b".repeat(600));
+    std::fs::write(temp.path().join("a.txt"), line).unwrap();
+    let result = grep_result(&tool, json!({"pattern":r"\[b+\]"}));
+    let text = grep_text(&result).to_utf8().unwrap();
+    let excerpt = grep_line_excerpt(text.lines().next().unwrap(), "a.txt:1: ");
+    assert_eq!(excerpt, format!("[{}", "b".repeat(499)));
+}
+
+fn grep_line_excerpt<'a>(line: &'a str, label: &str) -> &'a str {
+    let excerpt = line
+        .strip_prefix(label)
+        .unwrap()
+        .strip_suffix("... [truncated]")
+        .unwrap();
+    assert!(excerpt.encode_utf16().count() <= 500, "{excerpt}");
+    excerpt
+}
+
 fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
     use pi_ai::request::BoxFuture;
     use pi_coding_agent::core::tools::grep::{GrepOperations, GrepToolOptions};

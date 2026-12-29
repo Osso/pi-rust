@@ -7,7 +7,22 @@ pub(super) struct MatchEntry {
     pub(super) file_path: JsString,
     pub(super) line_number: f64,
     pub(super) is_match: bool,
-    pub(super) line_text: Option<JsString>,
+    pub(super) line_text: Option<RgText>,
+    pub(super) first_submatch_bytes: Option<Range<usize>>,
+}
+
+pub(super) enum RgText {
+    Text(JsString),
+    Bytes(Vec<u8>),
+}
+
+impl RgText {
+    pub(super) fn text(&self) -> Cow<'_, JsString> {
+        match self {
+            Self::Text(text) => Cow::Borrowed(text),
+            Self::Bytes(bytes) => Cow::Owned(String::from_utf8_lossy(bytes).as_ref().into()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -47,14 +62,20 @@ impl MatchCollection {
     }
 }
 
-fn decode_rg_text(data: Option<&JsValue>) -> Option<JsString> {
+fn decode_rg_text(data: Option<&JsValue>) -> Option<RgText> {
     let data = data?;
     if let Some(text) = data.get("text").and_then(Value::as_string) {
-        return Some(text.clone());
+        return Some(RgText::Text(text.clone()));
     }
     let bytes = data.get("bytes").and_then(Value::as_string)?;
-    let bytes = pi_js_compat::base64::buffer_from_base64(bytes.clone());
-    Some(String::from_utf8_lossy(&bytes).into_owned().into())
+    Some(RgText::Bytes(pi_js_compat::base64::buffer_from_base64(bytes.clone())))
+}
+
+fn first_submatch_bytes(data: &JsValue) -> Option<Range<usize>> {
+    let submatch = data.get("submatches")?.as_array()?.first()?;
+    let start = usize::try_from(submatch.get("start")?.as_u64()?).ok()?;
+    let end = usize::try_from(submatch.get("end")?.as_u64()?).ok()?;
+    (start <= end).then_some(start..end)
 }
 
 fn parse_rg_event(line: &str) -> Option<JsValue> {
@@ -82,19 +103,23 @@ fn match_entry_from_rg_event(event: &JsValue, search: &GrepSearch) -> Option<Mat
     if !is_match && event_type != Some(&JsString::from("context")) {
         return None;
     }
-    let data = event.get("data");
-    let file_path = decode_rg_text(data.and_then(|data| data.get("path")))?;
+    let data = event.get("data")?;
+    let path = decode_rg_text(data.get("path"))?;
+    let file_path = match path {
+        RgText::Text(text) => text,
+        bytes => bytes.text().into_owned(),
+    };
     if file_path.is_empty() {
         return None;
     }
-    let line_number = data.and_then(|data| data.get("line_number")).and_then(Value::as_f64)?;
+    let line_number = data.get("line_number").and_then(Value::as_f64)?;
     if search.is_directory
         && let Some(glob) = search.input.glob.as_ref().filter(|glob| !glob.is_empty())
         && !matches_grep_glob(&format_path(&search.search_path, search.is_directory, &file_path), glob)
     {
         return None;
     }
-    let line_data = data.and_then(|data| data.get("lines"));
+    let line_data = data.get("lines");
     let omitted = line_data
         .and_then(|lines| lines.get("omitted"))
         .is_some_and(pi_js_compat::js_json::is_truthy);
@@ -104,6 +129,7 @@ fn match_entry_from_rg_event(event: &JsValue, search: &GrepSearch) -> Option<Mat
         line_number,
         is_match,
         line_text,
+        first_submatch_bytes: if is_match { first_submatch_bytes(data) } else { None },
     })
 }
 

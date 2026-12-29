@@ -67,6 +67,16 @@ pub struct TruncatedLine {
     pub was_truncated: bool,
 }
 
+impl TruncatedLine {
+    /// Marks an excerpt that omits part of the original line.
+    pub fn with_omission(text: JsString) -> Self {
+        Self {
+            text: text + TRUNCATION_MARKER,
+            was_truncated: true,
+        }
+    }
+}
+
 /// Formats the full JavaScript number domain.
 pub fn format_size(bytes: f64) -> String {
     use pi_js_compat::number::{js_number_to_string, to_fixed};
@@ -128,10 +138,7 @@ pub fn truncate_line(line: impl Into<JsString>, max_chars: Option<f64>) -> Trunc
             was_truncated: false,
         };
     }
-    TruncatedLine {
-        text: slice_head(line, max_chars) + TRUNCATION_MARKER,
-        was_truncated: true,
-    }
+    TruncatedLine::with_omission(slice_head(line, max_chars))
 }
 
 /// Returns the first `max_units` UTF-16 units without splitting a valid surrogate pair.

@@ -8,8 +8,10 @@ use crate::utils::paths::node_basename;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
+use std::ops::Range;
 use std::sync::Arc;
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
@@ -30,8 +32,8 @@ use super::render_utils::{
 use super::tool_definition_wrapper::create_tool_definition_from_agent_tool;
 use super::tool_definition_wrapper::wrap_agent_tool;
 use super::truncate::{
-    DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncationOptions, TruncationResult, format_size, truncate_head,
-    truncate_line,
+    DEFAULT_MAX_BYTES, GREP_MAX_LINE_LENGTH, TruncatedLine, TruncationOptions, TruncationResult, format_size,
+    truncate_head, truncate_line,
 };
 use crate::core::extensions::types::{HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
 use crate::modes::interactive::theme::{Theme, ThemeColor};
@@ -41,7 +43,7 @@ use crate::utils::tools_manager::{Tool, ensure_tool};
 
 mod render;
 mod rg_search;
-use rg_search::{MatchCollection, MatchEntry, collect_matches, read_grep_file_lines};
+use rg_search::{MatchCollection, MatchEntry, RgText, collect_matches, read_grep_file_lines};
 
 pub use render::{render_call, render_result};
 
@@ -319,7 +321,7 @@ async fn format_match_entries(
     for entry in entries {
         let relative = format_path(search_path, is_directory, &entry.file_path);
         let text = if let Some(text) = &entry.line_text {
-            Some(text)
+            Some(text.text())
         } else {
             let lines = match file_cache.entry(&entry.file_path) {
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
@@ -327,9 +329,9 @@ async fn format_match_entries(
                     slot.insert(read_grep_file_lines(operations, &entry.file_path).await)
                 }
             };
-            indexed_line(lines, entry.line_number)
+            indexed_line(lines, entry.line_number).map(Cow::Borrowed)
         };
-        let (line, truncated) = format_grep_line(&relative, entry, text);
+        let (line, truncated) = format_grep_line(&relative, entry, text.as_deref());
         lines_truncated |= truncated;
         lines.push(line);
     }
@@ -423,15 +425,8 @@ fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Opt
             false,
         );
     };
-    let mut units = line_text
-        .units()
-        .iter()
-        .copied()
-        .filter(|&unit| unit != u16::from(b'\r'));
-    let last = units.next_back().filter(|&unit| unit != u16::from(b'\n'));
-    // Retain one extra unit so the shared truncator detects overflow.
-    let prefix = units.chain(last).take(GREP_MAX_LINE_LENGTH + 1);
-    let truncated = truncate_line(JsString::from_utf16(prefix.collect()), None);
+    let start = match_excerpt_start(entry, line_text);
+    let truncated = truncate_grep_excerpt(line_text, start);
     let separator = if entry.is_match { ":" } else { "-" };
     let output = js_format!(
         "{}{}{}{} ",
@@ -441,6 +436,75 @@ fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Opt
         separator
     ) + truncated.text;
     (output, truncated.was_truncated)
+}
+
+fn match_excerpt_start(entry: &MatchEntry, line: &JsString) -> usize {
+    let Some(span) = entry.first_submatch_bytes.as_ref().filter(|_| entry.is_match) else {
+        return 0;
+    };
+    if line.len() <= GREP_MAX_LINE_LENGTH || span.end < GREP_MAX_LINE_LENGTH {
+        return 0;
+    }
+    let bytes = match &entry.line_text {
+        Some(RgText::Bytes(bytes)) => Cow::Borrowed(bytes.as_slice()),
+        _ => Cow::Owned(encode_node_utf8(line).into_bytes()),
+    };
+    let Some(span) = normalized_match_units(&bytes, span) else {
+        return 0;
+    };
+    if span.end <= GREP_MAX_LINE_LENGTH {
+        return 0;
+    }
+    let context = GREP_MAX_LINE_LENGTH.saturating_sub(span.len()) / 2;
+    span.start.saturating_sub(context)
+}
+
+/// Map ripgrep's raw byte range to the displayed UTF-16 line, rounding out to whole characters.
+fn normalized_match_units(bytes: &[u8], span: &Range<usize>) -> Option<Range<usize>> {
+    if span.end > bytes.len() {
+        return None;
+    }
+    let chars_with_width = bytes.utf8_chunks().flat_map(|chunk| {
+        let valid = chunk.valid().chars().map(|ch| (ch, ch.len_utf8()));
+        let invalid = (!chunk.invalid().is_empty()).then_some(('\u{fffd}', chunk.invalid().len()));
+        valid.chain(invalid)
+    });
+    let (mut offset, mut start, mut end) = (0, 0, 0);
+    for (ch, width) in chars_with_width {
+        if offset >= span.end {
+            break;
+        }
+        offset += width;
+        if ch != '\r' {
+            end += ch.len_utf16();
+        }
+        if offset <= span.start {
+            start = end;
+        }
+    }
+    Some(start..end)
+}
+
+fn truncate_grep_excerpt(line: &JsString, start: usize) -> TruncatedLine {
+    use pi_js_compat::unicode::{is_high_surrogate, is_low_surrogate};
+
+    let mut units = line.units().iter().copied().filter(|&unit| unit != u16::from(b'\r'));
+    let last = units.next_back().filter(|&unit| unit != u16::from(b'\n'));
+    let mut units = units.chain(last).peekable();
+    if start > 0 {
+        let cuts_pair =
+            units.nth(start - 1).is_some_and(is_high_surrogate) && units.peek().copied().is_some_and(is_low_surrogate);
+        if cuts_pair {
+            units.next();
+        }
+    }
+    // Retain one extra unit so the shared truncator detects overflow.
+    let excerpt = units.take(GREP_MAX_LINE_LENGTH + 1).collect();
+    let truncated = truncate_line(JsString::from_utf16(excerpt), None);
+    if start > 0 && !truncated.was_truncated {
+        return TruncatedLine::with_omission(truncated.text);
+    }
+    truncated
 }
 
 fn indexed_line(file_lines: &[JsString], line_number: f64) -> Option<&JsString> {
@@ -548,18 +612,21 @@ mod lossless_context_tests {
                 line_number: 1.0,
                 is_match: false,
                 line_text: None,
+                first_submatch_bytes: None,
             },
             MatchEntry {
                 file_path: full_path.clone(),
                 line_number: 2.0,
                 is_match: true,
                 line_text: None,
+                first_submatch_bytes: None,
             },
             MatchEntry {
                 file_path: full_path.clone(),
                 line_number: 3.0,
                 is_match: false,
                 line_text: None,
+                first_submatch_bytes: None,
             },
         ];
         let (output, was_truncated) = format_match_entries(&operations, &root, true, &entries).await;

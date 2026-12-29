@@ -15,7 +15,8 @@ Sandboxed searches use the [shared path expansion rules](find-tool.md#paths-and-
 - [x] Apply limits as the source does: `context` is zero unless positive, then floor it and cap it at `Number.MAX_SAFE_INTEGER`; `limit` is `Math.max(1, Math.floor(limit ?? 100))`. Preserve JavaScript number behavior.
 - [x] Use ripgrep's `match` and `context` events for output. Decode `text` fields before base64 `bytes` fields. Read a file only when ripgrep omits a line or supplies no text. Cache those reads per execution.
 - [x] Print each line once. A match inside the last allowed match's trailing context is context output. Report a match-limit notice only when a later match falls outside that context window and is cut off.
-- [x] Preserve ripgrep line numbers for CRLF and bare-CR content. Normalize line text as the source does, truncate long lines, and keep the result within the shared byte cap.
+- [x] Preserve ripgrep line numbers for CRLF and bare-CR content. Remove carriage returns and the final line feed from line text. Keep the result within the shared byte cap.
+- [x] Limit line excerpts to 500 UTF-16 units without splitting surrogate pairs. Keep the prefix for context lines and when the first match fits in the prefix. Otherwise, show the first match with nearby text. If the match is too long to fit, show its start. Keep the truncation marker and notice.
 - [x] If ripgrep exits with code 2 without a match-limit stop, keep matches and report unsearchable paths. When the search stops at the match limit and has matches, keep the unsearchable-path notices ripgrep wrote before it was stopped. Show only the final 160 UTF-16 units of a long first error line and count later lines.
 - [x] (2026-12-28) Accept a regex with a NUL escape (`\x00`, `\x{0}`, `\x{00}`, `\u0000`): pass `--text`, because ripgrep refuses such a pattern otherwise. Binary files are then searched as text (`grep_rg.rs::grep_finds_nul_bytes_in_a_binary_file`).
 - [x] Preserve literal backslashes in POSIX filename components. Normalize path separators, not filename characters.
@@ -45,6 +46,7 @@ Sandboxed searches use the [shared path expansion rules](find-tool.md#paths-and-
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_uses_real_ripgrep_argv_and_reports_missing_binary` — context cap, scripted match/context decoding, text over bytes, per-execution cached reads, code-2 errors and errors before limit stop, missing binary, and running-child abort.
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_preserves_literal_backslash_and_normalizes_crlf_and_bare_cr` — literal POSIX backslash and ripgrep line numbers across CRLF and bare CR.
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_caps_long_lines_and_total_output` — 500-unit line and 10 KiB output cap, details and notices.
+- `crates/pi-coding-agent/tests/grep_rg.rs` — late literal and regex matches, unchanged prefixes for early matches and context, Unicode-safe excerpts, matches in omitted and non-UTF-8 lines, and matches wider than the excerpt.
 - `crates/pi-coding-agent/tests/grep_rg.rs::grep_invalid_pattern_errors_and_renderer_shows_only_errors` — invalid-pattern process error, hidden success, warning details and collapsed/expanded error preview.
 
 ## Out of scope
