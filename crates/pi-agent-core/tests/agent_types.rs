@@ -187,6 +187,7 @@ fn agent_context_and_hook_contexts_are_constructible() {
             .collect::<pi_js_compat::js_json::JsObject>(),
     );
     let before = BeforeToolCallContext {
+        restored: false,
         assistant_message: AssistantMessage::empty("api", "provider", "model", 1.0),
         tool_call: call,
         args: std::sync::Arc::new(std::sync::Mutex::new(JsValue::from(json!({})))),

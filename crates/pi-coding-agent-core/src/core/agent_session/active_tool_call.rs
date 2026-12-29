@@ -67,6 +67,7 @@ impl AgentSession {
             tools: Some(self.inner.agent.tools()),
         };
         Ok(BeforeToolCallContext {
+            restored: false,
             assistant_message,
             tool_call,
             args: Arc::new(Mutex::new(validated)),

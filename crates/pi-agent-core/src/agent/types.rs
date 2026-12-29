@@ -443,6 +443,8 @@ impl AgentEvent {
 /// Context passed to `beforeToolCall`.
 #[derive(Clone)]
 pub struct BeforeToolCallContext {
+    /// The call belongs to an unfinished tool batch recovered from the transcript.
+    pub restored: bool,
     pub assistant_message: AssistantMessage,
     pub tool_call: AgentToolCall,
     /// Validated arguments. Shared so the hook can mutate them in place;

@@ -256,7 +256,14 @@ async fn resume_pending_tool_batch(
         return Ok(ResumeOutcome::Continue);
     };
     let batch_partly_saved = matches!(current_context.messages.last(), Some(AgentMessage::ToolResult(_)));
-    let batch = execute_tool_calls(current_context, &pending_tool_message, config, signal, emit).await?;
+    let mut restored_config = config.clone();
+    if let Some(before_tool_call) = restored_config.before_tool_call.take() {
+        restored_config.before_tool_call = Some(Arc::new(move |mut context, signal| {
+            context.restored = true;
+            before_tool_call(context, signal)
+        }));
+    }
+    let batch = execute_tool_calls(current_context, &pending_tool_message, &restored_config, signal, emit).await?;
     for result in &batch.messages {
         current_context.messages.push(result.clone().into());
         new_messages.push(result.clone().into());

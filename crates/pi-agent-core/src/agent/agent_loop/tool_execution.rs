@@ -431,6 +431,7 @@ async fn apply_before_tool_call(
 
     let args_cell = Arc::new(Mutex::new(validated_args));
     let before_context = BeforeToolCallContext {
+        restored: false,
         assistant_message: assistant_message.clone(),
         tool_call: tool_call.clone(),
         args: Arc::clone(&args_cell),

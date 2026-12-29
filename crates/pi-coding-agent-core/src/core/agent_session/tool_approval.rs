@@ -1,4 +1,25 @@
 use super::*;
+use crate::core::remote_host::remote_host_target;
+
+#[cfg(test)]
+mod tests;
+
+const RESTORED_REMOTE_CALL_REASON: &str =
+    "Remote execution outcome is unknown. The call was not repeated. Check the remote result before retrying.";
+
+fn block_restored_remote_call(context: &BeforeToolCallContext) -> Option<BeforeToolCallResult> {
+    let name = context.tool_call.name.as_str();
+    if !context.restored || !matches!(name, "pyrun_eval" | "bash") {
+        return None;
+    }
+    let args = context.args_snapshot();
+    let host = args.get("host").filter(|host| !host.is_null());
+    remote_host_target(host, name).ok().flatten()?;
+    Some(BeforeToolCallResult {
+        block: Some(true),
+        reason: Some(RESTORED_REMOTE_CALL_REASON.into()),
+    })
+}
 
 /// Tool-call rejection for a `host=` call from a `networkAccess: "disabled"` session.
 pub const NETWORK_DISABLED_HOST_CALL_REASON: &str =
@@ -24,10 +45,19 @@ impl AgentSession {
         &self,
         context: BeforeToolCallContext,
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
+        self.clear_thinking_phase_deadline();
+        if let Some(blocked) = block_restored_remote_call(&context) {
+            return Ok(Some(blocked));
+        }
         let result = self.resolve_tool_approval(&context).await?;
-        if result.as_ref().is_none_or(|result| result.block != Some(true))
-            && let Err(error) = self.start_compaction_before_blocking_question(&context).await
-        {
+        if result.as_ref().is_some_and(|result| result.block == Some(true)) {
+            return Ok(result);
+        }
+        // Approval handlers can rewrite the validated arguments.
+        if let Some(blocked) = block_restored_remote_call(&context) {
+            return Ok(Some(blocked));
+        }
+        if let Err(error) = self.start_compaction_before_blocking_question(&context).await {
             eprintln!("Failed to prepare compaction before the blocking question: {error}");
         }
         Ok(result)
@@ -39,7 +69,6 @@ impl AgentSession {
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         use crate::core::permissions::orchestrator::{ApprovalOrchestratorOptions, orchestrate_tool_approval};
 
-        self.clear_thinking_phase_deadline();
         if self.inner.no_supervisor
             && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&context.tool_call.name.as_str())
         {
