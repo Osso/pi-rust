@@ -5,8 +5,8 @@ use super::{
 };
 use crate::cli::server_worker::{control_db_path, supervisor_session_id};
 use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
-    enqueue_stored_runtime_mailbox_message,
+    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAcceptanceCheck, RuntimeMailboxAddress,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 mod host;
@@ -172,9 +172,14 @@ fn recipient_missing(state: &ServerState, id: &JsString) -> io::Error {
     io::Error::other(format!("Recipient main is not running{reason}"))
 }
 
-pub(crate) fn receive(recipient: &JsString, value: &JsValue) -> io::Result<()> {
+/// `is_accepted` tells whether the recipient's transcript already has a message.
+pub(crate) fn receive(
+    recipient: &JsString,
+    value: &JsValue,
+    is_accepted: &RuntimeMailboxAcceptanceCheck,
+) -> io::Result<()> {
     if let Some(relayed) = value.get("relayed") {
-        return relay::receive(recipient, relayed);
+        return relay::receive(recipient, relayed, is_accepted);
     }
     let mail: Mail = js_json::from_value(value).map_err(io::Error::other)?;
     if mail.recipient_session_id != *recipient || mail.sender_session_id.is_empty() {

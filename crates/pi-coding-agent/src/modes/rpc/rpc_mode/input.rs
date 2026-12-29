@@ -350,7 +350,12 @@ async fn dispatch_worker_or_session_command(
         }
         #[cfg(target_os = "linux")]
         "receive_project_mail" if crate::config::is_project_worker() => {
-            crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"])
+            let is_accepted = {
+                let manager = session.session_manager_handle();
+                let manager = manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance(&manager)
+            };
+            crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"], &*is_accepted)
                 .map_err(|e| CallbackError::from(e.to_string()))?;
             session.wake_runtime_mailbox();
             command_response(command, true, None).map(Some)

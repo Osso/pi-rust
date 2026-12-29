@@ -68,10 +68,14 @@ fn refuse_parent_request(
     queue_parent_request_refusal(db, &host, &mail, &error.to_string().into()).map_err(io::Error::other)
 }
 
-pub(super) fn receive(id: &JsString, value: &JsValue) -> io::Result<()> {
+pub(super) fn receive(id: &JsString, value: &JsValue, is_accepted: &RuntimeMailboxAcceptanceCheck) -> io::Result<()> {
     let mut input: EnqueueStoredRuntimeMailboxMessageInput = js_json::from_value(value).map_err(io::Error::other)?;
     if input.recipient.session_id != *id || input.recipient.agent_id.is_some() || input.recipient_host.is_some() {
         return Err(io::Error::other("Wrong project mailbox address"));
+    }
+    // The host sends a message again when it could not delete its own copy after the first transfer.
+    if is_accepted(&input.store_ref).map_err(io::Error::other)? {
+        return Ok(());
     }
     let db = control_db_path().map_err(io::Error::other)?;
     if is_relay_parent_request(&input.message) {

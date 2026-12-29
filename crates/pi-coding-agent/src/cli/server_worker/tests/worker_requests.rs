@@ -16,7 +16,8 @@ fn project_pipe_fixture() {
         let command = parse_lossless(line.unwrap()).unwrap();
         let data = match command["type"].as_string().unwrap().to_utf8_lossy().as_str() {
             "receive_project_mail" => {
-                if let Err(error) = project_mailbox::receive(&id.as_str().into(), &command["mail"]) {
+                let is_accepted = accepted_messages(&id);
+                if let Err(error) = project_mailbox::receive(&id.as_str().into(), &command["mail"], &*is_accepted) {
                     let response =
                         js_json!({"type":"response","id":command["id"],"success":false,"error":error.to_string()});
                     writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
@@ -36,6 +37,23 @@ fn project_pipe_fixture() {
         writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
         std::io::stdout().flush().unwrap();
     }
+}
+
+fn transcript_path(state_dir: &Path, id: &str) -> std::path::PathBuf {
+    state_dir.join(format!("{id}.jsonl"))
+}
+
+/// The receipts in the worker's transcript, when the test gave it one.
+fn accepted_messages(id: &str) -> std::sync::Arc<crate::core::session_control_db::RuntimeMailboxAcceptanceCheck> {
+    use crate::core::session_manager::SessionManager;
+    let state_dir = std::env::var(crate::config::env_state_dir()).unwrap();
+    let path = transcript_path(Path::new(&state_dir), id);
+    let session = if path.exists() {
+        SessionManager::open(&path.to_str().unwrap().into(), None, None).unwrap()
+    } else {
+        SessionManager::in_memory(None, None).unwrap()
+    };
+    crate::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance(&session)
 }
 
 fn launch(state: &ServerState, root: &Path, project: &str, id: &str) -> SharedWorker {
@@ -142,13 +160,9 @@ async fn worker_requests_list_and_deliver_to_sibling_and_other_project_without_c
     stop_workers([source, sibling, other]).await;
 }
 
-#[tokio::test]
-async fn project_registration_transfers_queued_relay_text_to_private_db() {
+/// Queues "hello\nthere" for the main `pilot` in the host inbox.
+fn import_relay_text(host: &JsString) {
     use crate::core::host_relay_store::{RelayMailbox, import_relay_mailbox};
-    let root = tempfile::tempdir().unwrap();
-    let state = test_mailbox_state();
-    let host = get_control_db_path(root.path().to_str().unwrap());
-    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
     let message = RelayMailbox {
         seq: 1,
         session_path: "remote.jsonl".into(),
@@ -157,26 +171,64 @@ async fn project_registration_transfers_queued_relay_text_to_private_db() {
             "recipientSessionId":"pilot","recipientAgentId":null,"senderSessionId":"browser-cli","senderAgentId":null,
             "fromAgentId":"main","toAgentId":"main","body":"hello\nthere","threadId":"demo"}),
     };
-    import_relay_mailbox(&host, &"aso".into(), &message, &"hub".into()).unwrap();
-    assert!(
-        list_runtime_mailbox_messages(&host)
-            .unwrap()
-            .iter()
-            .any(|row| row.body == "hello\nthere")
-    );
-    let worker = launch(&state, root.path(), "one", "pilot");
-    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    import_relay_mailbox(host, &"aso".into(), &message, &"hub".into()).unwrap();
+    assert!(has_relay_text(host));
+}
+
+fn has_relay_text(host: &JsString) -> bool {
+    let rows = list_runtime_mailbox_messages(host).unwrap();
+    rows.iter().any(|row| row.body == "hello\nthere")
+}
+
+async fn wait_for_transfer(host: &JsString) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while list_runtime_mailbox_messages(&host)
-            .unwrap()
-            .iter()
-            .any(|row| row.body == "hello\nthere")
-        {
+        while has_relay_text(host) {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_repeated_transfer_of_an_accepted_message_is_not_delivered_again() {
+    use crate::core::runtime_mailbox_transcript::RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE;
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    import_relay_text(&host);
+    // The first transfer was accepted, but the host kept its copy.
+    let store_ref = list_runtime_mailbox_messages(&host).unwrap()[0].store_ref.clone();
+    let entries = [
+        js_json!({"type":"session","version":3,"id":"pilot","timestamp":super::super::now_iso(),"cwd":root.path().to_str().unwrap()}),
+        js_json!({"type":"custom","id":"a1","parentId":null,"timestamp":super::super::now_iso(),
+            "customType":RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE,"data":{"mailboxStoreRefs":[store_ref]}}),
+    ];
+    let transcript: String = entries
+        .iter()
+        .map(|entry| format!("{}\n", stringify_lossless(entry)))
+        .collect();
+    std::fs::create_dir_all(root.path().join("one")).unwrap();
+    std::fs::write(transcript_path(&root.path().join("one"), "pilot"), transcript).unwrap();
+
+    let worker = launch(&state, root.path(), "one", "pilot");
+    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    wait_for_transfer(&host).await;
+    assert!(list_runtime_mailbox_messages(private).unwrap().is_empty());
+    stop_workers([worker]).await;
+}
+
+#[tokio::test]
+async fn project_registration_transfers_queued_relay_text_to_private_db() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    import_relay_text(&host);
+    let worker = launch(&state, root.path(), "one", "pilot");
+    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    wait_for_transfer(&host).await;
     let rows = list_runtime_mailbox_messages(private).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].sender_host, Some("aso".into()));
