@@ -41,16 +41,15 @@ fn warns_about_auto_backgrounding_only_with_wait_agent() {
         ..options("/repo/project")
     })
     .unwrap();
-    assert!(prompt.contains(
-        "Supported long-running command tools such as bash and Pyrun are automatically backgrounded after 10 minutes"
-    ));
+    assert!(prompt.contains("after 10 minutes by default, or earlier for mail, steering or restart"));
+    assert!(prompt.contains("Use wait_agent for completion notices"));
 
     let prompt = build_system_prompt(&BuildSystemPromptOptions {
         selected_tools: Some(vec!["bash".to_owned()]),
         ..options("/repo/project")
     })
     .unwrap();
-    assert!(!prompt.contains("use wait_agent to wait for any agent completion"));
+    assert!(!prompt.contains("Use wait_agent for completion notices"));
 }
 
 #[test]

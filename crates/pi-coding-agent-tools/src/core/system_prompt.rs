@@ -162,7 +162,7 @@ fn command_tool_guidelines(tools: &[&str]) -> Vec<JsString> {
     if has_backgroundable_command_tool && tools.contains(&"wait_agent") {
         let auto_background_after_minutes = DEFAULT_AUTO_DETACH_AFTER_MS / MILLISECONDS_PER_MINUTE;
         guidelines.push(js_format!(
-            "Supported long-running command tools such as bash and Pyrun are automatically backgrounded after {} minutes; use wait_agent to wait for any agent completion, then inspect reported background job details or attached log files instead of assuming the command stopped.",
+            "Bash and Pyrun can move to the background after {} minutes by default, or earlier for mail, steering or restart. A job ID is not a result. Use wait_agent for completion notices. Check the result or log before retrying.",
             auto_background_after_minutes
         ));
     }
