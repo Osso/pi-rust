@@ -16,6 +16,7 @@ async fn main_runtime_with_handles(
     test: &TestDir,
     store: &Arc<MultiAgentStore>,
     handles: MultiAgentRuntimeHandles,
+    session_manager: SharedSessionManager,
 ) -> (ExtensionRunner, ExtensionContext) {
     let options = MultiAgentExtensionOptions {
         store: Some(Arc::clone(store)),
@@ -34,9 +35,6 @@ async fn main_runtime_with_handles(
     )
     .await
     .unwrap();
-    let session_manager = Arc::new(Mutex::new(
-        SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).expect("session"),
-    ));
     let store = Some(Arc::clone(store));
     test_context_with_extensions(test, session_manager, None, None, false, vec![extension], store).await
 }
@@ -100,17 +98,39 @@ fn settled(handles: &MultiAgentRuntimeHandles, agent_id: &str) -> impl Future<Ou
 
 #[tokio::test]
 async fn relocation_recovers_a_nested_consultation_owned_by_the_child_session() {
-    let test = test_dir();
+    let mut test = test_dir();
+    let agent_dir = JsString::from(test._dir.path().display().to_string());
+    let cwd = JsString::from(&test.cwd);
+    let dir = pi_coding_agent::core::session_manager::get_default_session_dir(&cwd, Some(&agent_dir)).unwrap();
+    let mut manager = SessionManager::create(&cwd, Some(&dir), None).unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&test.control_db_path.clone().into()), Default::default())
+        .unwrap();
+    test.session_path = manager.get_session_file().unwrap().clone();
+    test.session_id = manager.get_session_id().clone();
+    let manager = Arc::new(Mutex::new(manager));
     let store = store_with_persistence(&test);
     seed_child_named(&store, &test, "worker", "worker-session", "Worker");
     seed_consultation(&store, &test, "consultation", "consultation-session", "worker".into());
-    let (runner, ctx) = main_runtime_with_handles(&test, &store, create_multi_agent_runtime_handles()).await;
+    let (runner, ctx) = main_runtime_with_handles(
+        &test,
+        &store,
+        create_multi_agent_runtime_handles(),
+        Arc::clone(&manager),
+    )
+    .await;
     let main_session = ctx.session_manager().unwrap().get_session_id();
     register_parent_listener(&test, &ctx);
     set_owner(&test, "worker", &main_session, None);
     set_owner(&test, "consultation", &"worker-session".into(), Some("worker"));
 
+    manager.lock().unwrap().relocate(&agent_dir, Some(&agent_dir)).unwrap();
+    let moved = ctx.session_manager().unwrap().get_session_file().unwrap();
+    assert_ne!(moved, test.session_path);
     emit_relocation_shutdown(&runner).await;
+    test.session_path = moved;
+    let store = store_with_persistence(&test);
+    store.restore_from_session_manager(&*manager.lock().unwrap()).unwrap();
     let handles = create_multi_agent_runtime_handles();
     let factory = AttachedSessionFactory::new(|_input| {
         let session = FakeSession::new("recovered", None);
@@ -174,7 +194,8 @@ async fn relocation_ends_the_old_dispatch_before_recovery_replaces_it() {
     let store = store_with_persistence(&test);
     seed_child_named(&store, &test, "worker", "worker-session", "Worker");
     let handles = create_multi_agent_runtime_handles();
-    let (runner, ctx) = main_runtime_with_handles(&test, &store, handles.clone()).await;
+    let manager = SessionManager::open(&test.session_path, None, Some(&test.cwd.clone().into())).unwrap();
+    let (runner, ctx) = main_runtime_with_handles(&test, &store, handles.clone(), Arc::new(Mutex::new(manager))).await;
     register_parent_listener(&test, &ctx);
     set_owner(&test, "worker", &ctx.session_manager().unwrap().get_session_id(), None);
 
