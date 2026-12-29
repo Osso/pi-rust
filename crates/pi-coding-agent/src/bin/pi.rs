@@ -48,6 +48,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = pi_coding_agent::cli::run_project_archive_command(&args)
         .or_else(|| pi_coding_agent::cli::run_project_read_file_command(&args))
+        .or_else(|| pi_coding_agent::cli::run_project_write_file_command(&args))
     {
         return exit_code(code);
     }

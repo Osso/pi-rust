@@ -269,7 +269,7 @@ fn delete_removes_the_session_its_sub_agents_and_their_metadata() {
 }
 
 #[test]
-fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
+fn delete_removes_moved_sub_agents_without_metadata_and_all_session_files() {
     let fixture = Fixture::new("moved");
     let history = fixture.root.join(".pi-move-test");
     fs::create_dir(&history).unwrap();
@@ -285,6 +285,9 @@ fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
         let bash_output = fixture.agent.join("detached-jobs").join(id).join("bash_1/output.log");
         fs::create_dir_all(bash_output.parent().unwrap()).unwrap();
         fs::write(&bash_output, "output").unwrap();
+        let attachment = history.join("attachments").join(id).join("1-mail.eml");
+        fs::create_dir_all(attachment.parent().unwrap()).unwrap();
+        fs::write(&attachment, "mail").unwrap();
         path
     };
     let main = write("main", None);
@@ -305,12 +308,18 @@ fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
 
     assert_success(&fixture.run_as("delete", "main", &main));
 
-    let job_directories =
-        |path: &Path| [&history, &fixture.agent].map(|root| root.join("detached-jobs").join(path.file_stem().unwrap()));
+    let artifacts = |path: &Path| {
+        [
+            history.join("detached-jobs"),
+            fixture.agent.join("detached-jobs"),
+            history.join("attachments"),
+        ]
+        .map(|root| root.join(path.file_stem().unwrap()))
+    };
     for path in [&main, &child, &grandchild, &new_child] {
         assert!(!path.exists(), "{}", path.display());
         assert!(
-            job_directories(path).iter().all(|jobs| !jobs.exists()),
+            artifacts(path).iter().all(|directory| !directory.exists()),
             "{}",
             path.display()
         );
@@ -318,7 +327,7 @@ fn delete_removes_moved_sub_agents_without_metadata_and_all_job_output() {
     for path in [&fork, &other, &other_child] {
         assert!(path.exists(), "{}", path.display());
         assert!(
-            job_directories(path).iter().all(|jobs| jobs.exists()),
+            artifacts(path).iter().all(|directory| directory.exists()),
             "{}",
             path.display()
         );

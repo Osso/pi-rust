@@ -75,6 +75,7 @@ pub mod server_spoke_link;
 mod server_stall_log;
 mod server_subscription_quota;
 pub mod server_worker;
+mod server_write_session_file;
 pub mod session_picker;
 pub mod sessions_command;
 pub mod startup_ui;
@@ -94,6 +95,7 @@ pub use questions_control::handle_questions_control;
 pub use questions_tui::handle_questions_command;
 pub use server_daemon::handle_server_command;
 pub use server_read_session_file::run_project_read_file_command;
+pub use server_write_session_file::run_project_write_file_command;
 pub use sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome, handle_sessions_command};
 
 /// `--help` or `-h`, as accepted after a CLI command or subcommand name.

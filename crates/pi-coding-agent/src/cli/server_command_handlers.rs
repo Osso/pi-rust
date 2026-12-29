@@ -265,6 +265,9 @@ async fn dispatch_session_and_device_command(command: &str, context: &mut Comman
         super::server_subscription_quota::COMMAND => super::server_subscription_quota::list(context).await,
         "list_directory" => crate::cli::server_list_directory::list_directory(context).await,
         super::server_read_session_file::COMMAND => super::server_read_session_file::read_session_file(context).await,
+        super::server_write_session_file::COMMAND => {
+            super::server_write_session_file::write_session_file(context).await
+        }
         _ => {
             context.fail("unknown_command", js_format!("Unknown server command: {}", command));
             Ok(())
@@ -332,6 +335,7 @@ fn feature_list(is_hub: bool) -> JsValue {
         JsValue::String("rpc".into()),
         JsValue::String("questions".into()),
         JsValue::String(super::server_read_session_file::COMMAND.into()),
+        JsValue::String(super::server_write_session_file::COMMAND.into()),
     ];
     if is_hub {
         features.push(JsValue::String("machines".into()));

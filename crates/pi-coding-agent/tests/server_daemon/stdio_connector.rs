@@ -101,7 +101,7 @@ async fn parity_daemon_ignores_an_empty_hub_setting() {
         .expect("server features");
     assert_eq!(
         stringify_lossless(features),
-        r#"["sessions","rpc","questions","read_session_file"]"#
+        r#"["sessions","rpc","questions","read_session_file","write_session_file"]"#
     );
     drop(reader);
     stop_server(&mut server, &socket_path).await;

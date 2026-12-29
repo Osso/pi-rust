@@ -14,7 +14,8 @@ mod background_jobs;
 mod session_tree;
 
 pub use session_tree::MOVED_HISTORY_PREFIX;
-use session_tree::{list_descendants, remove_job_directories};
+pub use session_tree::attachment_directory;
+use session_tree::{list_descendants, remove_artifact_directories};
 
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -60,7 +61,7 @@ pub async fn delete_session_tree(path: &JsString, db: Option<&JsString>) -> Sess
     let db = db.filter(|db| !db.is_empty());
     let mut deleted = Vec::new();
     let mut result = delete_tree_files(path, db, &mut deleted).await;
-    if let Err(error) = remove_job_directories(&deleted) {
+    if let Err(error) = remove_artifact_directories(&deleted) {
         result = failure(error);
     }
     if let Some(db) = db.filter(|_| !deleted.is_empty())

@@ -56,7 +56,7 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
         memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))],
         'accountQuotas':[dict(user='allison',uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
     sys.exit(0)
-if '--project-read-file' in sys.argv:
+if '--project-read-file' in sys.argv or '--project-write-file' in sys.argv:
     # The sandbox shows the project directory at /home/osso/file-manager and runs the installed pi.
     view = str(root / 'srv/file-manager')
     args = [arg.replace('/home/osso/file-manager', view) for arg in sys.argv[6:]]
@@ -2161,6 +2161,47 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     })
     .await
     .expect("woken project session running");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn client_file_for_an_unloaded_project_session_is_written_in_the_project_sandbox() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    std::fs::write(fixture.path("installed-pi"), env!("CARGO_BIN_EXE_pi")).unwrap();
+    // Larger than a pipe buffer.
+    let bytes = vec![7; 300_000];
+    let reply = daemon_request(
+        &mut client,
+        write_session_file::write_request("pilot", "../mail 1.eml", &bytes),
+    )
+    .await;
+    let path = daemon_data(reply)["path"].as_str().unwrap().to_owned();
+    let directory = fixture.path("srv/file-manager/.pi/attachments/pilot");
+    assert!(
+        path.starts_with(directory.to_str().unwrap()) && path.ends_with("-mail 1.eml"),
+        "{path}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+    let launch = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let launch: Value = serde_json::from_str(launch.lines().last().unwrap()).unwrap();
+    assert_eq!(
+        launch,
+        json!([
+            "-n",
+            LAUNCHER,
+            "file-manager",
+            ".",
+            "--",
+            "--project-write-file",
+            "/home/osso/file-manager/.pi/pilot.jsonl",
+            "mail 1.eml"
+        ])
+    );
+    let rows = listed(&mut client).await;
+    assert_eq!(rows[0]["unloaded"], true, "{rows:?}");
     drop(client);
     fixture.stop(&mut server).await;
 }

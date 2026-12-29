@@ -90,6 +90,8 @@ mod worker_executables;
 #[cfg(target_os = "linux")]
 #[path = "server_daemon/worker_hub_relay.rs"]
 mod worker_hub_relay;
+#[path = "server_daemon/write_session_file.rs"]
+mod write_session_file;
 use owned_restore::worker_child_pid;
 use rpc_control::{
     MockProvider, count_user_text, crash_fixture_worker, daemon_rpc, reply_with_tool, start_controlled_session,

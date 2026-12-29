@@ -599,6 +599,12 @@ async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     let reply = daemon_request(&mut dashboard, read).await;
     assert_eq!(reply["hostId"], spoke_host, "{reply}");
     assert_eq!(daemon_data(reply)["data"], read_session_file::PNG_BASE64);
+    let mut write = write_session_file::write_request(session_id, "mail.eml", b"mail");
+    write["hostId"] = json!(spoke_host);
+    let reply = daemon_request(&mut dashboard, write).await;
+    assert_eq!(reply["hostId"], spoke_host, "{reply}");
+    let stored = daemon_data(reply)["path"].as_str().unwrap().to_owned();
+    assert_eq!(std::fs::read(stored).unwrap(), b"mail");
 
     let rename =
         |id: &str, name| json!({"id":"rename","type":"rename_session","hostId":spoke_host,"sessionId":id,"name":name});

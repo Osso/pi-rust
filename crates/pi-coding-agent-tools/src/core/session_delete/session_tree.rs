@@ -70,11 +70,20 @@ fn plain_path(path: &JsString) -> JsString {
         .unwrap_or_else(|| path.clone())
 }
 
-/// Removes the background job output of each deleted transcript: Pyrun stores it beside the
-/// transcript, Bash stores it in the agent directory.
-pub(super) fn remove_job_directories(deleted: &[JsString]) -> Result<(), JsString> {
+/// The files that clients sent with messages of this session.
+pub fn attachment_directory(transcript: &JsString) -> JsString {
+    node_join(
+        node_join(node_dirname(transcript), "attachments"),
+        artifact_session_name(transcript),
+    )
+}
+
+/// Removes the client files and the background job output of each deleted transcript: Pyrun stores
+/// its output beside the transcript, Bash stores it in the agent directory.
+pub(super) fn remove_artifact_directories(deleted: &[JsString]) -> Result<(), JsString> {
     let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
     for transcript in deleted {
+        remove_directory(&attachment_directory(transcript))?;
         let session_name = artifact_session_name(transcript);
         for root in [node_dirname(transcript), agent_dir.clone()] {
             remove_directory(&node_join(node_join(root, "detached-jobs"), &session_name))?;
@@ -86,7 +95,7 @@ pub(super) fn remove_job_directories(deleted: &[JsString]) -> Result<(), JsStrin
 fn remove_directory(directory: &JsString) -> Result<(), JsString> {
     match fs::remove_dir_all(encode_node_utf8(directory)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(js_format!(
-            "Cannot delete background job output: {}",
+            "Cannot delete the files of the session: {}",
             node_fs_error(&error, "rm", directory)
         )),
         _ => Ok(()),
