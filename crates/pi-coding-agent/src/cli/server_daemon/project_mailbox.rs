@@ -172,12 +172,13 @@ fn recipient_missing(state: &ServerState, id: &JsString) -> io::Error {
     io::Error::other(format!("Recipient main is not running{reason}"))
 }
 
+/// Stores the mail for this project main and returns why a parent request cannot be routed, if so.
 /// `is_accepted` tells whether the recipient's transcript already has a message.
 pub(crate) fn receive(
     recipient: &JsString,
     value: &JsValue,
     is_accepted: &RuntimeMailboxAcceptanceCheck,
-) -> io::Result<()> {
+) -> io::Result<Option<JsString>> {
     if let Some(relayed) = value.get("relayed") {
         return relay::receive(recipient, relayed, is_accepted);
     }
@@ -185,7 +186,8 @@ pub(crate) fn receive(
     if mail.recipient_session_id != *recipient || mail.sender_session_id.is_empty() {
         return Err(io::Error::other("Wrong project mailbox address"));
     }
-    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None)
+    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None)?;
+    Ok(None)
 }
 
 fn host_main(state: &ServerState, id: &JsString) -> bool {

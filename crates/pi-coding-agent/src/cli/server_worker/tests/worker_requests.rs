@@ -16,15 +16,21 @@ fn project_pipe_fixture() {
         let command = parse_lossless(line.unwrap()).unwrap();
         let data = match command["type"].as_string().unwrap().to_utf8_lossy().as_str() {
             "receive_project_mail" => {
-                let is_accepted = accepted_messages(&id);
-                if let Err(error) = project_mailbox::receive(&id.as_str().into(), &command["mail"], &*is_accepted) {
-                    let response =
-                        js_json!({"type":"response","id":command["id"],"success":false,"error":error.to_string()});
-                    writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
-                    std::io::stdout().flush().unwrap();
-                    continue;
+                let delivered = if take_delivery_failure() {
+                    Err(std::io::Error::other("temporary failure"))
+                } else {
+                    project_mailbox::receive(&id.as_str().into(), &command["mail"], &*accepted_messages(&id))
+                };
+                match delivered {
+                    Ok(refused) => js_json!({"refused": refused}),
+                    Err(error) => {
+                        let response =
+                            js_json!({"type":"response","id":command["id"],"success":false,"error":error.to_string()});
+                        writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
+                        std::io::stdout().flush().unwrap();
+                        continue;
+                    }
                 }
-                JsValue::Null
             }
             "probe" => {
                 writeln!(std::io::stdout(), "\n{}", stringify_lossless(&command["request"])).unwrap();
@@ -37,6 +43,14 @@ fn project_pipe_fixture() {
         writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
         std::io::stdout().flush().unwrap();
     }
+}
+
+/// A file with this name in the worker's state directory makes its next delivery fail.
+const DELIVERY_FAILURE: &str = "fail-next-delivery";
+
+fn take_delivery_failure() -> bool {
+    let state_dir = std::env::var(crate::config::env_state_dir()).unwrap();
+    std::fs::remove_file(Path::new(&state_dir).join(DELIVERY_FAILURE)).is_ok()
 }
 
 fn transcript_path(state_dir: &Path, id: &str) -> std::path::PathBuf {
@@ -298,15 +312,51 @@ fn queue_imported_parent_request(host: &JsString) {
     enqueue_stored_runtime_mailbox_message(host, &input).unwrap();
 }
 
+fn has_parent_request(host: &JsString) -> bool {
+    let rows = list_runtime_mailbox_messages(host).unwrap();
+    rows.iter().any(|row| row.body == "report\nready")
+}
+
+#[tokio::test]
+async fn project_inbox_keeps_a_parent_request_after_a_temporary_delivery_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    seed_remote_child_tree(&private, "running");
+    queue_imported_parent_request(&host);
+    let failure = root.path().join("one").join(DELIVERY_FAILURE);
+    std::fs::write(&failure, "").unwrap();
+
+    let worker = launch(&state, root.path(), "one", "pilot");
+    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while failure.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        // The next periodic wake delivers it.
+        while has_parent_request(&host) {
+            project_mailbox::wake_inbox(&state, &"pilot".into());
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the request is delivered on a later drain");
+    let rows = list_runtime_mailbox_messages(private).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].recipient.agent_id, Some("agent_277".into()));
+    assert!(
+        list_runtime_mailbox_messages(&host).unwrap().is_empty(),
+        "no refusal goes to the child"
+    );
+    stop_workers([worker]).await;
+}
+
 async fn drain_parent_request(root: &Path, state: &ServerState, host: &JsString) -> SharedWorker {
     let worker = launch(state, root, "one", "pilot");
     project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while list_runtime_mailbox_messages(host)
-            .unwrap()
-            .iter()
-            .any(|row| row.body == "report\nready")
-        {
+        while has_parent_request(host) {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })

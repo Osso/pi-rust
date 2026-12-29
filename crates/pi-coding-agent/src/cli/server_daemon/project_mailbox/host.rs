@@ -158,10 +158,16 @@ pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
             return Err(recipient_missing(state, &mail.recipient_session_id));
         }
     }
-    deliver(&target, js_json::to_value(&mail).map_err(io::Error::other)?).await
+    deliver(&target, js_json::to_value(&mail).map_err(io::Error::other)?).await?;
+    Ok(())
 }
 
-pub(super) async fn deliver(target: &crate::cli::server_command::SharedWorker, mail: JsValue) -> io::Result<()> {
+/// Returns the worker's reason when it cannot route a parent request; an error means that the mail
+/// may not have arrived.
+pub(super) async fn deliver(
+    target: &crate::cli::server_command::SharedWorker,
+    mail: JsValue,
+) -> io::Result<Option<JsString>> {
     let command = pi_js_compat::js_json!({"type":"receive_project_mail","mail":mail});
     let reply = rpc_command(target, command.into_object().expect("mail command"))
         .await
@@ -173,5 +179,5 @@ pub(super) async fn deliver(target: &crate::cli::server_command::SharedWorker, m
             |reason| reason.to_utf8_lossy(),
         )));
     }
-    Ok(())
+    Ok(reply["data"]["refused"].as_string().cloned())
 }

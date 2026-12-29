@@ -355,10 +355,15 @@ async fn dispatch_worker_or_session_command(
                 let manager = manager.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 crate::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance(&manager)
             };
-            crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"], &*is_accepted)
-                .map_err(|e| CallbackError::from(e.to_string()))?;
+            let refused = crate::cli::server_daemon::project_mailbox::receive(
+                &session.session_id(),
+                &command["mail"],
+                &*is_accepted,
+            )
+            .map_err(|e| CallbackError::from(e.to_string()))?;
             session.wake_runtime_mailbox();
-            command_response(command, true, None).map(Some)
+            let data = pi_js_compat::js_json!({"refused": refused});
+            command_response(command, true, Some(("data", data))).map(Some)
         }
         "describe_session" => {
             let db =
