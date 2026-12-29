@@ -1,4 +1,5 @@
 use super::*;
+use std::io;
 
 fn serialize_entries(entries: &[FileEntry]) -> Result<Vec<u8>, SessionManagerError> {
     let mut content = Vec::new();
@@ -7,6 +8,59 @@ fn serialize_entries(entries: &[FileEntry]) -> Result<Vec<u8>, SessionManagerErr
         writeln!(content, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
     }
     Ok(content)
+}
+
+fn open_append_file(path: &JsString) -> io::Result<File> {
+    // No `create`: an archived or deleted transcript must not be recreated without its header.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // Windows append-only handles cannot truncate. Exclude other writers before seeking.
+        const FILE_SHARE_READ: u32 = 0x1;
+        const FILE_SHARE_DELETE: u32 = 0x4;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+            .open(encode_node_utf8(path))?;
+        file.seek(SeekFrom::End(0))?;
+        Ok(file)
+    }
+    #[cfg(not(windows))]
+    OpenOptions::new().append(true).open(encode_node_utf8(path))
+}
+
+fn rollback_append(file: &File, original_len: u64, written: usize) -> io::Result<()> {
+    if file.metadata()?.len() != original_len + written as u64 {
+        return Err(io::Error::other("transcript length changed during append"));
+    }
+    file.set_len(original_len)
+}
+
+fn write_appended_line(file: &mut File, line: &[u8]) -> Result<(), (io::Error, Option<io::Error>)> {
+    let mut written = 0;
+    let mut original_len = None;
+    let cause = loop {
+        let remaining = &line[written..];
+        match file.write(remaining) {
+            Ok(count) if count == remaining.len() => return Ok(()),
+            Ok(0) => break io::ErrorKind::WriteZero.into(),
+            Ok(count) => {
+                // The first short append leaves the cursor immediately after its bytes.
+                if written == 0 {
+                    original_len = Some(file.stream_position().map(|end| end - count as u64));
+                }
+                written += count;
+            }
+            Err(cause) if cause.kind() == io::ErrorKind::Interrupted => continue,
+            Err(cause) => break cause,
+        }
+    };
+    let rollback = match original_len {
+        Some(len) => len.and_then(|len| rollback_append(file, len, written)),
+        None => Ok(()),
+    };
+    Err((cause, rollback.err()))
 }
 
 fn links_to_recovered_entry(entry: &SessionEntry) -> bool {
@@ -113,15 +167,23 @@ impl SessionManager {
             terminate_trailing_line(session_file)?;
             self.unterminated_session_file = None;
         }
-        let line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
-        // No `create`: a transcript removed under this process (archive, delete) must fail the
-        // append instead of being recreated without its header.
-        let mut file = OpenOptions::new()
-            .append(true)
-            .open(encode_node_utf8(session_file))
-            .map_err(|cause| filesystem_error(&cause, "open", session_file))?;
-        writeln!(file, "{line}").map_err(|cause| filesystem_error(&cause, "write", session_file))?;
-        Ok(())
+        let mut line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
+        line.push('\n');
+        let mut file =
+            open_append_file(session_file).map_err(|cause| filesystem_error(&cause, "open", session_file))?;
+        let Err((cause, rollback_error)) = write_appended_line(&mut file, line.as_bytes()) else {
+            return Ok(());
+        };
+        let write_error = filesystem_error(&cause, "write", session_file);
+        if let Some(cause) = rollback_error {
+            self.unterminated_session_file = Some(session_file.clone());
+            return Err(error(pi_js_compat::js_format!(
+                "{}; append rollback failed: {}",
+                write_error.message(),
+                cause.to_string()
+            )));
+        }
+        Err(write_error)
     }
 
     pub(super) fn persist_entry(&mut self, entry: &SessionEntry) -> Result<(), SessionManagerError> {
@@ -198,5 +260,89 @@ impl SessionManager {
         let record = record.ok_or_else(|| error(JsString::from("Missing persisted compaction ") + entry_id))?;
         appending::replace_compaction_summary(record.object_mut(), summary);
         self.rewrite_file_with_entries(&entries)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    use std::process::Command;
+
+    #[test]
+    fn failed_session_append_rolls_back_partial_record() {
+        const CHILD: &str = "PI_TEST_SESSION_APPEND_FSIZE_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            check_append_under_file_size_limit();
+            return;
+        }
+
+        // SIG_IGN survives exec. Only this child ignores SIGXFSZ and sets RLIMIT_FSIZE.
+        let output = Command::new("python3")
+            .arg("-c")
+            .arg("import os, signal, sys; signal.signal(signal.SIGXFSZ, signal.SIG_IGN); os.execv(sys.argv[1], sys.argv[1:])")
+            .arg(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed;"),
+            "file-size-limited child exited with {}:\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn check_append_under_file_size_limit() {
+        const BLOCK_BOUNDARY: usize = 4096;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let session_file = JsString::from(path.to_str().unwrap());
+        fs::write(
+            &path,
+            b"{\"type\":\"session\",\"version\":3,\"id\":\"fsize\",\"cwd\":\"/\",\"timestamp\":\"2025-01-01T00:00:00Z\"}\n",
+        )
+        .unwrap();
+        let mut session = SessionManager::open(&session_file, None, None).unwrap();
+        let original_leaf = session.append_thinking_level_change(&"low".into()).unwrap();
+        let original = fs::read(&path).unwrap();
+        let entry = SessionEntry::Known(KnownSessionEntry::Custom(CustomEntry {
+            id: "rejected".into(),
+            parent_id: Some(original_leaf.clone()),
+            timestamp: "2025-01-01T00:00:01Z".into(),
+            custom_type: "file-size-limit".into(),
+            data: Some(JsValue::String("x".repeat(BLOCK_BOUNDARY).into())),
+        }));
+        let json = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone())).unwrap();
+        let limit = getrlimit(Resource::Fsize);
+        for (case, max_size) in [
+            ("inside JSON at the block boundary", BLOCK_BOUNDARY),
+            ("immediately before the newline", original.len() + json.len()),
+            ("before any bytes", original.len()),
+        ] {
+            setrlimit(
+                Resource::Fsize,
+                Rlimit {
+                    current: Some(max_size as u64),
+                    maximum: limit.maximum,
+                },
+            )
+            .unwrap();
+            let result = session.append_entry(&entry);
+            setrlimit(Resource::Fsize, limit).unwrap();
+
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains("EFBIG"), "{case}: {error}");
+            assert_eq!(fs::read(&path).unwrap(), original, "{case}");
+            assert_eq!(session.get_leaf_id(), Some(&original_leaf), "{case}");
+        }
+
+        let retry = session.append_custom_entry(&"after-error".into(), None).unwrap();
+        let reopened = SessionManager::open(&session_file, None, None).unwrap();
+        assert_eq!(reopened.get_entries().len(), 2);
+        assert_eq!(reopened.get_leaf_id(), Some(&retry));
+        assert_eq!(reopened.get_leaf_entry().unwrap().parent_id(), Some(&original_leaf));
     }
 }
