@@ -53,6 +53,10 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests
 - `crates/pi-coding-agent/tests/supervisor_inspect_session.rs` for the shared inspection implementation
 
+## Task tracker TLS
+
+Supervisor polling, acknowledgements and lt-watch requests to `https://tasks.localdomain:443` trust `/etc/ssl/osso/nas-ca.pem` in addition to platform roots. These requests connect directly, verify the hostname and certificate, and do not follow redirects. Other origins use the standard client without this root.
+
 ## Known gaps (current cycle)
 
 - Memory use still depends on the largest JSONL record and the sizes of the 30 retained messages.
@@ -62,7 +66,3 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - A detached Supervisor resident and `supervisor` CLI entrypoint: the pinned source deletes `src/supervisor/main.ts`. The Architect resident console remains.
 - Legacy Supervisor session IDs and directories in resident-session filtering: the pinned source still classifies those sessions as resident for listing and cleanup.
 - Live `tasks.localdomain` requests: due-task tests use a local HTTP server.
-
-### Task tracker TLS
-
-Supervisor polling, acknowledgements and lt-watch requests to `https://tasks.localdomain:443` trust `/etc/ssl/osso/nas-ca.pem` in addition to platform roots. These requests connect directly, verify the hostname and certificate, and do not follow redirects. Other origins use the standard client without this root.
