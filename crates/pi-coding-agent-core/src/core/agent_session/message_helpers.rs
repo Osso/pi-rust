@@ -1,3 +1,5 @@
+use crate::supervisor::response_tool::SUPERVISOR_RESPONSE_TOOL_NAME;
+
 use super::*;
 
 /// `getAssistantMessageText`: text blocks plus signed public narration.
@@ -135,28 +137,20 @@ pub(super) fn assistant_tool_calls(message: &AssistantMessage) -> Vec<&AgentTool
         .collect()
 }
 
-pub(super) fn find_trailing_assistant_tool_batch(messages: &[AgentMessage]) -> Option<&AssistantMessage> {
-    for message in messages.iter().rev() {
-        match message {
-            AgentMessage::ToolResult(_) => continue,
-            AgentMessage::Assistant(assistant) => return Some(assistant),
-            _ => return None,
-        }
-    }
-    None
-}
-
-pub(super) fn is_completed_end_turn_batch(messages: &[AgentMessage], tool_calls: &[&AgentToolCall]) -> bool {
-    if tool_calls.is_empty() || tool_calls.iter().any(|call| call.name != "end_turn") {
+fn is_completed_terminal_tool_batch(results: &[AgentMessage], tool_calls: &[&AgentToolCall]) -> bool {
+    if tool_calls.is_empty() {
         return false;
     }
+    let successful_results = results.iter().filter_map(|message| match message {
+        AgentMessage::ToolResult(result) if !result.is_error => Some(result),
+        _ => None,
+    });
     tool_calls.iter().all(|call| {
-        messages.iter().any(|message| {
-            let AgentMessage::ToolResult(result) = message else {
-                return false;
-            };
-            result.tool_call_id == call.id && result.tool_name == "end_turn" && !result.is_error
-        })
+        let ends_turn = matches!(call.name.as_str(), "end_turn" | SUPERVISOR_RESPONSE_TOOL_NAME);
+        ends_turn
+            && successful_results
+                .clone()
+                .any(|result| result.tool_call_id == call.id && result.tool_name == call.name)
     })
 }
 
@@ -192,19 +186,17 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
         std::ops::ControlFlow::Break(continue_run) => return continue_run,
         std::ops::ControlFlow::Continue(relevant) => relevant,
     };
-    let Some(last) = relevant.last() else {
-        return false;
+    let Some(last_message_index) = relevant
+        .iter()
+        .rposition(|message| !matches!(message, AgentMessage::ToolResult(_)))
+    else {
+        return !relevant.is_empty();
     };
-    let assistant = match last {
+    let trailing_results = &relevant[last_message_index + 1..];
+    let assistant = match &relevant[last_message_index] {
         AgentMessage::User(_) => return true,
         AgentMessage::Assistant(assistant) => assistant.as_ref(),
-        AgentMessage::ToolResult(_) => {
-            let Some(assistant) = find_trailing_assistant_tool_batch(&relevant[..relevant.len() - 1]) else {
-                return true;
-            };
-            assistant
-        }
-        _ => return false,
+        _ => return !trailing_results.is_empty(),
     };
     match assistant.stop_reason {
         StopReason::Aborted => return true,
@@ -213,7 +205,7 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
         _ => {}
     }
     let tool_calls = assistant_tool_calls(assistant);
-    if is_completed_end_turn_batch(relevant, &tool_calls) {
+    if is_completed_terminal_tool_batch(trailing_results, &tool_calls) {
         return false;
     }
     !tool_calls.is_empty() && tool_calls.iter().all(|call| call.name != "resume_session")

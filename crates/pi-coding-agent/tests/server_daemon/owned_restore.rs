@@ -262,6 +262,40 @@ async fn server_restart_is_recorded_before_continuation_and_absent_from_provider
 }
 
 #[tokio::test]
+async fn daemon_restart_sends_no_request_after_a_completed_supervisor_response() {
+    use pi_coding_agent::supervisor::SUPERVISOR_RESPONSE_TOOL_NAME;
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let session = json!({"sessionId":"supervisor-reply", "cwd":fixture.path("work")});
+    let path = fixture.seed_ended_session("supervisor-reply");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (prefix, last) = text.trim_end().rsplit_once('\n').unwrap();
+    let mut reply: serde_json::Value = serde_json::from_str(last).unwrap();
+    reply["message"]["stopReason"] = json!("toolUse");
+    reply["message"]["content"] = json!([
+        {"type":"toolCall","id":"decision","name":SUPERVISOR_RESPONSE_TOOL_NAME,"arguments":{"kind":"complete"}}
+    ]);
+    let result = json!({
+        "type":"message","id":"result","parentId":reply["id"],"timestamp":reply["timestamp"],
+        "message":{
+            "role":"toolResult","toolCallId":"decision","toolName":SUPERVISOR_RESPONSE_TOOL_NAME,
+            "content":[{"type":"text","text":"Supervisor response recorded."}],"isError":false,
+            "timestamp":reply["message"]["timestamp"]
+        }
+    });
+    std::fs::write(&path, format!("{prefix}\n{reply}\n{result}\n")).unwrap();
+    std::fs::write(fixture.path("agent/server-sessions.json"), json!([session]).to_string()).unwrap();
+
+    let (mut server, mut client) = fixture.start().await;
+    wait_for_restored_worker(&mut client, &session).await;
+    let request = tokio::time::timeout(Duration::from_secs(3), provider.request()).await;
+    fixture.stop(&mut server).await;
+    assert_eq!(restart_entries(&path), [json!(["custom", {"reason":"server"}])]);
+    assert!(request.is_err(), "restart sent an unexpected model request");
+}
+
+#[tokio::test]
 async fn daemon_restore_reports_unknown_remote_outcomes_without_replaying_commands() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();

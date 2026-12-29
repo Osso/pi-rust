@@ -6,6 +6,7 @@ use pi_ai::types::{
     ToolResultRole, Usage, UserContent, UserMessage, UserRole,
 };
 use pi_coding_agent::core::agent_session::should_continue_interrupted_session;
+use pi_coding_agent::supervisor::SUPERVISOR_RESPONSE_TOOL_NAME;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue;
 use serde_json::json;
@@ -29,14 +30,19 @@ fn assistant_message(content: Vec<AssistantContent>, stop_reason: StopReason) ->
 }
 
 fn end_turn_call() -> AssistantContent {
+    tool_call("call-1", "end_turn", json!({"reason": "done"}))
+}
+
+fn supervisor_response_call() -> AssistantContent {
+    tool_call("decision", SUPERVISOR_RESPONSE_TOOL_NAME, json!({"kind": "complete"}))
+}
+
+fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> AssistantContent {
     AssistantContent::ToolCall(ToolCall {
         r#type: ToolCallTag::Tag,
-        id: "call-1".to_owned(),
-        name: "end_turn".to_owned(),
-        arguments: (json!({"reason": "done"}).as_object().cloned().unwrap_or_default())
-            .into_iter()
-            .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-            .collect::<pi_js_compat::js_json::JsObject>(),
+        id: id.to_owned(),
+        name: name.to_owned(),
+        arguments: JsValue::from(arguments).into_object().unwrap(),
         execution: None,
         thought_signature: None,
         arguments_error: None,
@@ -48,14 +54,25 @@ fn end_turn_call() -> AssistantContent {
     })
 }
 
-fn end_turn_result(is_error: bool) -> AgentMessage {
+fn end_turn_result() -> AgentMessage {
+    tool_result("call-1", "end_turn", "Turn ended: done", false)
+}
+
+fn supervisor_response_result() -> AgentMessage {
+    tool_result(
+        "decision",
+        SUPERVISOR_RESPONSE_TOOL_NAME,
+        "Supervisor response recorded.",
+        false,
+    )
+}
+
+fn tool_result(id: &str, name: &str, text: &str, is_error: bool) -> AgentMessage {
     AgentMessage::ToolResult(ToolResultMessage {
         role: ToolResultRole::Tag,
-        tool_call_id: "call-1".to_owned(),
-        tool_name: "end_turn".to_owned(),
-        content: vec![pi_ai::types::TextOrImageContent::Text(TextContent::new(
-            "Turn ended: done",
-        ))],
+        tool_call_id: id.to_owned(),
+        tool_name: name.to_owned(),
+        content: vec![pi_ai::types::TextOrImageContent::Text(TextContent::new(text))],
         details: None,
         is_error,
         timestamp: 2.0,
@@ -93,9 +110,97 @@ fn a_completed_end_turn_batch_does_not_continue() {
     let messages = [
         user_message("hello"),
         assistant_message(vec![end_turn_call()], StopReason::ToolUse),
-        end_turn_result(false),
+        end_turn_result(),
     ];
     assert!(!should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn a_completed_supervisor_response_batch_does_not_continue() {
+    let messages = [
+        user_message("Review the goal"),
+        assistant_message(vec![supervisor_response_call()], StopReason::ToolUse),
+        supervisor_response_result(),
+    ];
+    assert!(!should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn a_refused_supervisor_response_continues() {
+    let messages = [
+        user_message("Review the goal"),
+        assistant_message(vec![supervisor_response_call()], StopReason::ToolUse),
+        tool_result(
+            "decision",
+            SUPERVISOR_RESPONSE_TOOL_NAME,
+            "Retry supervisor_response with a valid decision",
+            true,
+        ),
+    ];
+    assert!(should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn a_missing_terminal_result_cannot_use_a_success_from_an_earlier_batch() {
+    for (tool, call, success) in [
+        ("end_turn", end_turn_call(), end_turn_result()),
+        (
+            SUPERVISOR_RESPONSE_TOOL_NAME,
+            supervisor_response_call(),
+            supervisor_response_result(),
+        ),
+    ] {
+        let messages = [
+            user_message("First request"),
+            assistant_message(vec![call.clone()], StopReason::ToolUse),
+            success,
+            user_message("Next request"),
+            assistant_message(vec![call], StopReason::ToolUse),
+        ];
+        assert!(
+            should_continue_interrupted_session(&messages),
+            "missing result for {tool}"
+        );
+    }
+}
+
+#[test]
+fn a_supervisor_response_mixed_with_an_ordinary_tool_continues() {
+    let messages = [
+        user_message("Review the goal"),
+        assistant_message(
+            vec![
+                tool_call("read-1", "read", json!({"path": "report.txt"})),
+                supervisor_response_call(),
+            ],
+            StopReason::ToolUse,
+        ),
+        tool_result("read-1", "read", "Report contents", false),
+        supervisor_response_result(),
+    ];
+    assert!(should_continue_interrupted_session(&messages));
+}
+
+#[test]
+fn a_resume_session_batch_does_not_continue_but_a_working_directory_change_does() {
+    for (tool, path, should_continue) in [
+        ("resume_session", "/sessions/other.jsonl", false),
+        ("change_working_directory", "/work/other", true),
+    ] {
+        let messages = [
+            user_message("Switch to the target"),
+            assistant_message(
+                vec![tool_call("switch", tool, json!({"path": path}))],
+                StopReason::ToolUse,
+            ),
+            tool_result("switch", tool, "Done", false),
+        ];
+        assert_eq!(
+            should_continue_interrupted_session(&messages),
+            should_continue,
+            "{tool}"
+        );
+    }
 }
 
 #[test]
@@ -173,7 +278,7 @@ fn a_prompt_followed_by_a_hidden_context_message_still_continues() {
     assert!(should_continue_interrupted_session(&[
         user_message("hi"),
         assistant_message(vec![end_turn_call()], StopReason::ToolUse),
-        end_turn_result(false),
+        end_turn_result(),
         user_message("interrupted prompt"),
         reminder.clone(),
     ]));
