@@ -83,7 +83,15 @@ fn legacy_duplicate_ids_reopen_expand_and_append_without_rewriting() {
 
 #[test]
 fn legacy_duplicate_at_slice_cutoff_does_not_link_forward() {
-    let contents = LEGACY_TRANSCRIPT.replace(r#""firstKeptEntryId":"aa""#, r#""firstKeptEntryId":"bb""#);
+    let contents = LEGACY_TRANSCRIPT
+        .replace(
+            r#""firstKeptEntryId":"bb","summary":"first""#,
+            r#""firstKeptEntryId":"aa","summary":"first""#,
+        )
+        .replace(
+            r#""firstKeptEntryId":"aa","summary":"second""#,
+            r#""firstKeptEntryId":"bb","summary":"second""#,
+        );
     let (_dir, path) = write_transcript(&contents);
     let mut session = SessionManager::open(&path, None, None).unwrap();
     let sliced = session.get_entries();
@@ -99,8 +107,11 @@ fn legacy_duplicate_at_slice_cutoff_does_not_link_forward() {
     assert_ne!(expanded.parent_id(), Some(omitted_parent));
     assert_eq!(session.get_branch(None).len(), 8);
 
-    // Edit from a fresh sliced reopen so the write must find the full record on disk.
+    // Edit from a fresh slice that contains the earlier compaction but not its first kept entry.
     let mut reopened = SessionManager::open(&path, None, None).unwrap();
+    reopened
+        .update_compaction_summary(&"first-summary".into(), &"edited earlier".into())
+        .unwrap();
     reopened
         .update_compaction_summary(&"aa".into(), &"edited".into())
         .unwrap();
@@ -113,6 +124,16 @@ fn legacy_duplicate_at_slice_cutoff_does_not_link_forward() {
     );
     let full = load_entries_from_file(&path).unwrap();
     assert_eq!(full.len(), 9);
+    let old_assistant = full[2].entry().unwrap();
+    let earlier_summary = full[4].entry().unwrap().object();
+    assert_eq!(
+        earlier_summary.get("summary").and_then(JsValue::as_string).unwrap(),
+        "edited earlier"
+    );
+    assert_eq!(
+        earlier_summary.get("firstKeptEntryId").and_then(JsValue::as_string),
+        old_assistant.id()
+    );
     for pair in full[1..].windows(2) {
         assert_eq!(pair[1].entry().unwrap().parent_id(), pair[0].entry().unwrap().id());
     }
