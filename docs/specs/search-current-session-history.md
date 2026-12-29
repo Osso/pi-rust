@@ -14,6 +14,7 @@
 - [x] (2026-12-28) Keep the result inside the 10 KiB that the model sees of a tool result. If the page is longer, cut each long text to one common length: around the first match, or from the start of a text without a match, and state how many characters are omitted. A smaller `limit` gives longer texts. A page with too many entries for 80 characters each can still exceed the limit (`a_page_of_long_entries_fits_the_visible_result_and_shows_each_match`).
 - [x] Return matched entries with their visible content and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
 - [x] (2026-12-26) Omit thinking blocks and the signatures of text and tool call blocks from matched and neighboring entries, before the result is serialized or saved to a log file. Do not change the transcript.
+- [ ] For current and parent searches, omit image blocks from matched and neighboring entries before serialization so raw base64 does not crowd out text. Do not change the transcript.
 - [x] (2026-12-12) When searching a loaded imported record, do not copy opaque hosted result tokens to match or return the summary.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
 - [x] (2026-12-12) Use one snapshot for the loaded branch and context IDs. Do not copy loaded `custom` payloads. Continue into file history from the parent of the oldest loaded record, even if that record is `custom`.
