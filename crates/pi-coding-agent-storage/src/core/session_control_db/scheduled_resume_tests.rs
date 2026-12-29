@@ -11,6 +11,7 @@ fn resume() -> ScheduledResume {
         session_path: "/sessions/2026-12-20-main.jsonl".into(),
         due_ms: 1,
         prompt: JsString::from_utf16(vec![0x41, UNPAIRED_HIGH_SURROGATE, 0x42]),
+        reminder: false,
     }
 }
 
@@ -83,6 +84,69 @@ fn scheduled_resume_replaces_and_rejects_stale_or_future_dispatch() {
     cancel_scheduled_resume(&db, &future.session_id).unwrap();
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
     assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
+}
+
+#[test]
+fn scheduled_resume_migrates_v15_without_changing_prompt_json() {
+    const LEGACY_PROMPT_JSON: &str = r#""A\ud800B""#;
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let mut row = resume();
+    let legacy = Connection::open(db.to_string()).unwrap();
+    legacy
+        .execute_batch(
+            "PRAGMA user_version = 15;
+             CREATE TABLE scheduled_resumes (
+                 session_id TEXT PRIMARY KEY NOT NULL, session_path TEXT NOT NULL,
+                 due_ms INTEGER NOT NULL, prompt_json TEXT NOT NULL
+             );",
+        )
+        .unwrap();
+    legacy
+        .execute(
+            "INSERT INTO scheduled_resumes (session_id, session_path, due_ms, prompt_json) VALUES (?, ?, ?, ?)",
+            params![row.session_id, row.session_path, row.due_ms, LEGACY_PROMPT_JSON],
+        )
+        .unwrap();
+
+    assert_eq!(list_scheduled_resumes(&db).unwrap(), [row.clone()]);
+    assert_eq!(schema::read_user_version(&legacy).unwrap(), 15);
+    for reminder in [false, true] {
+        row.reminder = reminder;
+        schedule_resume(&db, &row).unwrap();
+        assert_eq!(list_scheduled_resumes(&db).unwrap(), [row.clone()]);
+        let stored: String = legacy
+            .query_row("SELECT prompt_json FROM scheduled_resumes", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, LEGACY_PROMPT_JSON);
+    }
+}
+
+#[test]
+fn scheduled_resume_rejects_dispatch_after_mode_only_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let old = resume();
+    let reminder = ScheduledResume {
+        reminder: true,
+        ..old.clone()
+    };
+    schedule_resume(&db, &old).unwrap();
+    let stale = list_scheduled_resumes(&db).unwrap().pop().unwrap();
+    schedule_resume(&db, &reminder).unwrap();
+    assert!(!dispatch_scheduled_resume(&db, &stale).unwrap());
+    assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
+
+    let current = list_scheduled_resumes(&db).unwrap().pop().unwrap();
+    assert_eq!(current, reminder);
+    assert!(dispatch_scheduled_resume(&db, &current).unwrap());
+    assert!(!dispatch_scheduled_resume(&db, &current).unwrap());
+    assert!(list_scheduled_resumes(&db).unwrap().is_empty());
+    let pending = read_pending_relay_text(&db, &current.session_id).unwrap();
+    let [mail] = pending.as_slice() else {
+        panic!("expected one reminder message, got {pending:?}");
+    };
+    assert_eq!(mail.message["body"].as_string().unwrap(), &current.prompt);
 }
 
 #[test]

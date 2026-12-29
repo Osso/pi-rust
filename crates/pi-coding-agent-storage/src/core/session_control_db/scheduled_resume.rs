@@ -16,6 +16,7 @@ pub struct ScheduledResume {
     pub session_path: JsString,
     pub due_ms: i64,
     pub prompt: JsString,
+    pub reminder: bool,
 }
 
 /// Replace any schedule for this session.
@@ -25,10 +26,18 @@ pub fn schedule_resume(db: &JsString, row: &ScheduledResume) -> Result<(), Contr
     }
     with_control_db(db, |db| {
         db.execute(
-            "INSERT INTO scheduled_resumes (session_id, session_path, due_ms, prompt_json) VALUES (?, ?, ?, ?)
+            "INSERT INTO scheduled_resumes (session_id, session_path, due_ms, prompt_json, reminder)
+             VALUES (?, ?, ?, ?, ?)
              ON CONFLICT(session_id) DO UPDATE SET
-                 session_path = excluded.session_path, due_ms = excluded.due_ms, prompt_json = excluded.prompt_json",
-            params![row.session_id, row.session_path, row.due_ms, encode_prompt(&row.prompt)],
+                 session_path = excluded.session_path, due_ms = excluded.due_ms,
+                 prompt_json = excluded.prompt_json, reminder = excluded.reminder",
+            params![
+                row.session_id,
+                row.session_path,
+                row.due_ms,
+                encode_prompt(&row.prompt),
+                row.reminder
+            ],
         )?;
         Ok(())
     })
@@ -37,7 +46,8 @@ pub fn schedule_resume(db: &JsString, row: &ScheduledResume) -> Result<(), Contr
 pub fn list_scheduled_resumes(db: &JsString) -> Result<Vec<ScheduledResume>, ControlDbError> {
     with_control_db(db, |db| {
         let mut statement = db.prepare(
-            "SELECT session_id, session_path, due_ms, prompt_json FROM scheduled_resumes ORDER BY due_ms, session_id",
+            "SELECT session_id, session_path, due_ms, prompt_json, reminder
+             FROM scheduled_resumes ORDER BY due_ms, session_id",
         )?;
         let mut rows = statement.query([])?;
         let mut schedules = Vec::new();
@@ -70,6 +80,7 @@ fn decode_schedule(row: &Row<'_>) -> Result<ScheduledResume, ControlDbError> {
         session_path: row.get(1)?,
         due_ms: row.get(2)?,
         prompt,
+        reminder: row.get(4)?,
     })
 }
 
@@ -117,12 +128,14 @@ fn take_due_schedule(db: &Connection, row: &ScheduledResume) -> Result<bool, Con
     let now = js_now_millis() as i64;
     Ok(db.execute(
         "DELETE FROM scheduled_resumes
-         WHERE session_id = ? AND session_path = ? AND due_ms = ? AND prompt_json = ? AND due_ms <= ?",
+         WHERE session_id = ? AND session_path = ? AND due_ms = ? AND prompt_json = ? AND reminder = ?
+           AND due_ms <= ?",
         params![
             row.session_id,
             row.session_path,
             row.due_ms,
             encode_prompt(&row.prompt),
+            row.reminder,
             now
         ],
     )? == 1)

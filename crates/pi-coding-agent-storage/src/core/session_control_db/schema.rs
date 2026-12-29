@@ -98,7 +98,8 @@ const CREATE_SCHEMA_SQL: &str = "
 			session_id TEXT PRIMARY KEY NOT NULL,
 			session_path TEXT NOT NULL,
 			due_ms INTEGER NOT NULL,
-			prompt_json TEXT NOT NULL
+			prompt_json TEXT NOT NULL,
+			reminder INTEGER NOT NULL DEFAULT 0
 		);
 		CREATE INDEX IF NOT EXISTS scheduled_resumes_path_idx ON scheduled_resumes(session_path);
 
@@ -490,7 +491,13 @@ fn add_missing_coordination_columns(db: &Connection) -> Result<(), ControlDbErro
     add_missing_architect_request_columns(db)?;
     add_missing_supervisor_request_columns(db)?;
     add_missing_shared_channel_origin_columns(db)?;
-    add_missing_incoming_message_columns(db)
+    add_missing_incoming_message_columns(db)?;
+    apply_column_alterations(
+        db,
+        "scheduled_resumes",
+        &[("reminder", "INTEGER NOT NULL DEFAULT 0")],
+        &[],
+    )
 }
 
 pub(crate) fn read_user_version(db: &Connection) -> Result<i64, ControlDbError> {
