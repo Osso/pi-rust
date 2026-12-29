@@ -11,6 +11,7 @@ use hyper_util::rt::TokioIo;
 use notify::RecommendedWatcher;
 use serde_json::{Value, json};
 use std::convert::Infallible;
+use std::error::Error;
 use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -267,20 +268,36 @@ async fn connection(socket: UnixStream, authority: Arc<str>) {
     let service = service_fn(move |request| {
         let authority = authority.clone();
         async move {
-            Ok::<_, Infallible>(
-                forward(request, &authority)
-                    .await
-                    .unwrap_or_else(|_| failure(StatusCode::BAD_GATEWAY)),
-            )
+            let response = forward(request, &authority).await.unwrap_or_else(|error| {
+                log_inference_error("forward", error.as_ref());
+                failure(StatusCode::BAD_GATEWAY)
+            });
+            Ok::<_, Infallible>(response)
         }
     });
-    if let Err(e) = hyper::server::conn::http1::Builder::new()
+    if let Err(error) = hyper::server::conn::http1::Builder::new()
         .serve_connection(TokioIo::new(socket), service)
         .await
     {
-        eprintln!("pi project inference connection: {e}");
+        log_inference_error("downstream", &error);
     }
 }
+
+fn log_inference_error(stage: &str, error: &(dyn Error + 'static)) {
+    let sources = || std::iter::successors(Some(error), |&error| error.source());
+    let hyper = sources().find_map(|error| error.downcast_ref::<hyper::Error>());
+    let io_kind = sources()
+        .find_map(|error| error.downcast_ref::<io::Error>())
+        .map(io::Error::kind);
+    // Hyper 1.12 Display is a fixed category; Debug includes the arbitrary source.
+    let class = match hyper {
+        Some(error) => error.to_string(),
+        None if io_kind.is_some() => "io".into(),
+        None => "other".into(),
+    };
+    eprintln!("pi project inference {stage}: class={class}; io_kind={io_kind:?}");
+}
+
 fn failure(status: StatusCode) -> Reply {
     let body = Full::new(Bytes::from_static(b"Project inference unavailable"))
         .map_err(|never| match never {})
@@ -289,10 +306,7 @@ fn failure(status: StatusCode) -> Reply {
     *response.status_mut() = status;
     response
 }
-async fn forward(
-    request: Request<Incoming>,
-    authority: &str,
-) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+async fn forward(request: Request<Incoming>, authority: &str) -> Result<Reply, Box<dyn Error + Send + Sync>> {
     let path = request.uri().path();
     if request.method() != Method::POST || !INFERENCE_PATHS.contains(&path) {
         return Ok(failure(StatusCode::FORBIDDEN));
@@ -323,15 +337,12 @@ async fn forward(
     send_upstream(request, authority).await
 }
 
-async fn send_upstream(
-    request: Request<Incoming>,
-    authority: &str,
-) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+async fn send_upstream(request: Request<Incoming>, authority: &str) -> Result<Reply, Box<dyn Error + Send + Sync>> {
     let stream = TcpStream::connect(authority).await?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(async move {
         if let Err(error) = connection.await {
-            eprintln!("pi project inference upstream: {error}");
+            log_inference_error("upstream", &error);
         }
     });
     let response = sender.send_request(request).await?;
