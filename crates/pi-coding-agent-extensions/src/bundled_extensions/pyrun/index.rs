@@ -84,7 +84,7 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 17] = [
         "run.<program>(*args) executes immediately, sends stdout/stderr to the tool output by default, and returns ONLY the exit code (int). Example: `exit_code = run.git('status')`.",
     ),
     PyrunJsonl(
-        "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `result = cli.git('status').cwd(repo).env(KEY='value').capture().run()`.",
+        "cli.<program>(*args) returns a chainable CommandBuilder. cli.* builders forward output and return an exit code by default; use `.capture().run()` only when stdout/stderr or a structured CommandResult must be inspected. Example: `exit_code = cli.git('status').cwd(repo).run()`.",
     ),
     PyrunJsonl(
         "Use tools.ssh({ host, user, port, password }) for SSH commands that need password auth; it wraps sshpass automatically.",
