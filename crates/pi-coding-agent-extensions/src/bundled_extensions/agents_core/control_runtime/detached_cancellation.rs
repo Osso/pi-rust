@@ -114,9 +114,24 @@ pub fn request_direct_detached_runtime_cancellations(
     parent_agent_id: &JsString,
     reason: &JsString,
 ) -> Result<(), HandlerError> {
-    for agent in read_running_background_jobs(store, parent_agent_id)? {
-        let result = request_persisted_detached_runtime_cancellation(store, &agent, Some(reason), Some(true))?;
+    let jobs = read_running_background_jobs(store, parent_agent_id)?;
+    cancel_background_jobs(store, parent_agent_id, &jobs, reason)
+}
+
+/// Cancels the jobs. A job that ended after `jobs` was read needs no cancellation.
+pub fn cancel_background_jobs(
+    store: &Arc<MultiAgentStore>,
+    parent_agent_id: &JsString,
+    jobs: &[AgentSnapshot],
+    reason: &JsString,
+) -> Result<(), HandlerError> {
+    for agent in jobs {
+        let result = request_persisted_detached_runtime_cancellation(store, agent, Some(reason), Some(true))?;
         if let CancelReservedAgentResult::Err { error, .. } = result {
+            let running = read_running_background_jobs(store, parent_agent_id)?;
+            if !running.iter().any(|job| job.id == agent.id) {
+                continue;
+            }
             return Err(HandlerError::new(js_format!(
                 "Could not cancel detached runtime {} during subagent terminal cleanup: {}",
                 agent.id,

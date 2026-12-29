@@ -99,6 +99,50 @@ fn detached_cancellation_treats_absent_persisted_state_as_empty() {
     );
 }
 
+#[test]
+fn a_job_that_ends_during_the_cleanup_does_not_fail_it() {
+    use pi_coding_agent::bundled_extensions::agents_core::control_runtime::cancel_background_jobs;
+    use pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::create_lifecycle_coordinator;
+    use pi_coding_agent::core::lifecycle_coordinator::{
+        FinalizeChildCommandInput, LifecycleCommandResult, PrepareChildCommandInput,
+    };
+    use pi_coding_agent::core::session_control_db::CreateMultiAgentChildWithRuntimeOwnershipResult;
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let coordinator = create_lifecycle_coordinator(&store).unwrap();
+    let spawn = json!({"parentId":"main","displayName":"background-job","agentType":"background","cwd":"/tmp",
+        "permission":{"policy":"on-request","narrowed":true},"worker":{"adapter":"runtime","handleId":"job"}});
+    let output = json!({"fileRefs":[{"path":"/tmp/job","label":"Bash output"}]});
+    let prepared = coordinator
+        .prepare_child(&PrepareChildCommandInput {
+            spawn: pi_js_compat::js_json::from_value(&spawn).unwrap(),
+            agent_id: None,
+            detached: Some(true),
+            result: Some(pi_js_compat::js_json::from_value(&output).unwrap()),
+        })
+        .unwrap();
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    let committed = coordinator
+        .commit_running_child(&prepared, &"owner".into(), &identity, None)
+        .unwrap();
+    let CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent: job, ownership } = committed else {
+        panic!("job commit {committed:?}")
+    };
+    let finalized = coordinator
+        .finalize_child(&FinalizeChildCommandInput {
+            agent: (*job).clone(),
+            ownership: *ownership,
+            error: None,
+            result: job.result.clone(),
+            terminal_lifecycle: "completed".to_owned(),
+        })
+        .unwrap();
+    assert!(matches!(finalized, LifecycleCommandResult::Ok { .. }), "{finalized:?}");
+
+    // The cleanup read the job while it still ran.
+    cancel_background_jobs(&store, &"main".into(), &[*job], &"cleanup".into()).unwrap();
+}
+
 #[tokio::test]
 async fn child_terminal_path_cancels_detached_runtime_before_settling() {
     use pi_coding_agent::core::lifecycle_coordinator::{LifecycleCommandResult, OwnedLifecycleCommandInput};
