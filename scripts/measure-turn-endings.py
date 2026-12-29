@@ -11,6 +11,7 @@ end_with_text      end_turn in the same message as full reply text
 end_narrated       end_turn in the same message as a reply that arrived only as a summary
 end_refused        end_turn calls that were refused
 extra_cache_read   cached tokens read by the plain_then_end requests
+first_plain_*      same plain categories, first observed plain reply per user or Supervisor turn only
 """
 
 import argparse
@@ -96,7 +97,10 @@ def classify_end(message):
 
 def measure(path, since, counts, works_on):
     messages = list(read_messages(path, since))
+    first_plain = True
     for index, (entry_id, message, session_kind) in enumerate(messages):
+        if message["role"] in ("user", "supervisor"):
+            first_plain = True
         following = messages[index + 1][1] if index + 1 < len(messages) else None
         if message["role"] == "toolResult" and message.get("toolName") == "end_turn" and message.get("isError"):
             counts[session_kind, "(all)"]["end_refused"] += 1
@@ -107,6 +111,9 @@ def measure(path, since, counts, works_on):
         if not names and has_text(message):
             kind = classify_plain_reply(following)
             model[kind] += 1
+            if first_plain:
+                model[f"first_{kind}"] += 1
+                first_plain = False
             if kind == "plain_then_end":
                 model["extra_cache_read"] += following.get("usage", {}).get("cacheRead", 0)
             elif kind == "plain_then_work":
