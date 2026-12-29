@@ -165,20 +165,8 @@ async fn prompt_suffix_loader(cwd: &JsString) -> Arc<StaticResourceLoader> {
     let runtime = create_extension_runtime();
     let extension = load_extension_from_factory(
         Arc::new(|api| {
-            api.on_before_agent_start(|event: BeforeAgentStartEvent, _: ExtensionContext| {
-                Box::pin(async move {
-                    let system_prompt = match event.prompt.to_utf8_lossy().as_str() {
-                        "empty suffix" => event.system_prompt,
-                        "replace prompt" => JsString::from("Replacement prompt"),
-                        _ => event.system_prompt + PROMPT_SUFFIX,
-                    };
-                    Ok(Some(BeforeAgentStartEventResult {
-                        message: None,
-                        system_prompt: Some(system_prompt),
-                    }))
-                }) as BoxFuture<'static, _>
-            })
-            .expect("register start handler");
+            api.on_before_agent_start(patch_test_prompt)
+                .expect("register start handler");
             Box::pin(async { Ok(()) })
         }),
         cwd,
@@ -195,6 +183,23 @@ async fn prompt_suffix_loader(cwd: &JsString) -> Arc<StaticResourceLoader> {
             runtime,
         }),
         ..Default::default()
+    })
+}
+
+fn patch_test_prompt(
+    event: BeforeAgentStartEvent,
+    _: ExtensionContext,
+) -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+    let system_prompt = match event.prompt.to_utf8_lossy().as_str() {
+        "empty suffix" => event.system_prompt,
+        "replace prompt" => JsString::from("Replacement prompt"),
+        _ => event.system_prompt + PROMPT_SUFFIX,
+    };
+    Box::pin(async move {
+        Ok(Some(BeforeAgentStartEventResult {
+            message: None,
+            system_prompt: Some(system_prompt),
+        }))
     })
 }
 
