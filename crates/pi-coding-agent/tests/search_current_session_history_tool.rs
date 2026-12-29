@@ -414,5 +414,65 @@ async fn peak_search_skips_retained_custom_entries() {
     eprintln!("retained custom peak: +{growth} KiB");
 }
 
+#[tokio::test]
+async fn matched_and_neighboring_entries_omit_image_blocks() {
+    const IMAGE_DATA: &str = "c3ludGhldGljIGltYWdlIGJ5dGVz";
+    const IMAGE_TEXT: &str = "Read image file [image/png]";
+    let (_temp_dir, mut manager) = manager_fixture();
+    manager
+        .append_message(user_message("Inspect the screenshot", 1))
+        .unwrap();
+    let mut assistant = AssistantMessage::empty("openai-responses", "openai", "gpt", 2.0);
+    assistant
+        .content
+        .push(AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+            "call",
+            "read",
+            serde_json::from_str(r#"{"path":"screenshot.png"}"#).unwrap(),
+        )));
+    manager
+        .append_message(AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+    let mixed = json!({
+        "role": "toolResult", "toolCallId": "call", "toolName": "read", "isError": false, "timestamp": 3,
+        "content": [
+            {"type": "text", "text": IMAGE_TEXT},
+            {"type": "image", "data": IMAGE_DATA, "mimeType": "image/png"}
+        ]
+    });
+    manager.append_message(js_json::from_value(&mixed).unwrap()).unwrap();
+    let path = manager.get_session_file().cloned().expect("session path");
+    let transcript_path = path.to_utf8().expect("UTF-8 session path");
+    let original_bytes = std::fs::read(&transcript_path).expect("read transcript");
+    let manager = Arc::new(Mutex::new(manager));
+    let parent = parent_context(Some(path), Some("child")).await;
+
+    for (query, matched) in [(IMAGE_TEXT, true), ("screenshot.png", false)] {
+        let params = json!({"query": query, "context_entries": 1});
+        let current_result = search(&manager, params.clone()).await;
+        let parent_result = search_parent(params, parent.clone())
+            .await
+            .expect("search parent history");
+        for (source, result) in [("current", current_result), ("parent", parent_result)] {
+            let entry = details(&result)["entries"].as_array().unwrap().last().unwrap();
+            assert_eq!(details(&result)["totalMatches"], json!(1), "{source}: {query}");
+            assert_eq!(entry["role"], json!("toolResult"), "{source}: {query}");
+            assert_eq!(entry["matched"], json!(matched), "{source}: {query}");
+            assert_eq!(
+                entry["content"],
+                json!([{"type": "text", "text": IMAGE_TEXT}]),
+                "{source}: {query}"
+            );
+            let visible = js_json::to_value(&result.content).unwrap();
+            let visible = visible[0]["text"].as_string().unwrap();
+            assert!(visible.contains(IMAGE_TEXT), "{source}: {query}");
+            assert!(!visible.contains(IMAGE_DATA), "{source}: {query}");
+        }
+    }
+    let image_query = search(&manager, json!({"query": IMAGE_DATA})).await;
+    assert_eq!(details(&image_query)["totalMatches"], json!(0));
+    assert_eq!(std::fs::read(&transcript_path).unwrap(), original_bytes);
+}
+
 #[path = "search_current_session_history_tool/part_1.rs"]
 mod part_1;
