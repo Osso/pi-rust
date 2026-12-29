@@ -181,3 +181,30 @@ async fn acp_profile_is_refused_where_pi_restricts_the_child() {
         assert!(store.list_agents().is_empty(), "no agent record is created");
     }
 }
+
+#[tokio::test]
+async fn foreman_profile_with_an_acp_program_is_refused() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let settings = json!({"agents": {"foreman": {"acp": ["agy", "acp"]}}, "sandboxProfile": "full-access"});
+    let (_runner, ctx) = parent_context(&test, settings);
+    let params = json!({"agentType": "foreman", "prompt": "go"});
+    let handles = create_multi_agent_runtime_handles();
+    let error = spawn_agent(spawn_runtime_input(
+        Arc::clone(&store),
+        ctx,
+        &handles,
+        unused_factory(),
+        params,
+    ))
+    .await
+    .expect_err("ACP foreman");
+    assert!(
+        error
+            .message
+            .to_utf8_lossy()
+            .contains("foreman cannot run in an ACP program"),
+        "{error:?}"
+    );
+    assert!(store.list_agents().is_empty(), "no agent record is created");
+}

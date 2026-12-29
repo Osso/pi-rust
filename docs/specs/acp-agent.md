@@ -12,7 +12,8 @@ An agent profile with an `acp` key starts that program, given as a list of progr
 {"agents": {"agy": {"acp": ["/home/user/.local/bin/agy", "acp"]}}}
 ```
 
-Without the key nothing changes. `spawn_agent` with that `agentType` selects the program.
+Without the key nothing changes. `spawn_agent` with that `agentType` selects the program. The `foreman`
+type cannot have the key, because a foreman needs messages after its first task.
 
 ## Behavior
 

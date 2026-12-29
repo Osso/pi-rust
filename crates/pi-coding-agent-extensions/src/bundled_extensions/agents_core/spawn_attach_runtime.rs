@@ -314,6 +314,11 @@ fn build_prepare_spawn_command(
     let model = if input.params.host.is_some() {
         None
     } else if profile.acp {
+        if is_foreman(&agent_type) {
+            return Err(HandlerError::new(
+                "A foreman cannot run in an ACP program: it needs messages after its first task",
+            ));
+        }
         Some(acp_model(&agent_type))
     } else {
         spawn_model_metadata(profile, &input.ctx)?
