@@ -42,8 +42,11 @@ def pyrun_inputs():
     executable = shutil.which("pyrun-jsonl")
     if not executable:
         return
-    executable = Path(executable)
-    yield executable
+    executable = Path(executable).absolute()
+    # In a masked home, recreate the launcher at its PATH location. Where the
+    # link survives the root bind, bubblewrap must mount its target instead.
+    masked = executable.parts[1] in {"home", "root", "tmp", "run"} and not executable.is_relative_to(ROOT)
+    yield executable if masked else executable.resolve()
     shebang = executable.read_text().splitlines()[0]
     if not shebang.startswith("#!"):
         raise RuntimeError("pyrun-jsonl must name its interpreter")
