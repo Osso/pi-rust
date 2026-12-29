@@ -45,8 +45,13 @@ def read_messages(path, since):
                 kind = "child"
             elif kind != "child" and entry.get("customType") in GOAL_KINDS:
                 kind = GOAL_KINDS[entry["customType"]]
-            if entry.get("type") == "message" and entry.get("timestamp", "") >= since:
+            if entry.get("timestamp", "") < since:
+                continue
+            if entry.get("type") == "message":
                 yield entry["id"], entry["message"], kind
+            elif entry.get("type") == "custom_message" and entry.get("customType") == "supervisor":
+                # The Supervisor started another turn. Its work was not an automatic extra request.
+                yield entry["id"], {"role": "supervisor"}, kind
 
 
 def tool_name(call):
@@ -60,10 +65,10 @@ def tool_names(message):
 
 
 def count_later_calls(messages, index):
-    """Tool calls other than end_turn after this message and before the next user message."""
+    """Tool calls other than end_turn after this message and before the next user or Supervisor message."""
     count = 0
     for _, message, _ in messages[index + 1 :]:
-        if message["role"] == "user":
+        if message["role"] in ("user", "supervisor"):
             break
         if message["role"] == "assistant":
             count += sum(name != "end_turn" for name in tool_names(message))
