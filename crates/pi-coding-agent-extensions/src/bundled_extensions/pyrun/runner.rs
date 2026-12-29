@@ -18,6 +18,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::core::extensions::types::{BoxFuture, HandlerError};
 use crate::utils::child_process::{exit_signal_name, keep_output_tail, node_spawn_error_message};
 use crate::utils::secret_filter::SecretFilter;
+use crate::utils::shell::{track_detached_child_pid, untrack_detached_child_pid};
 
 mod console_masking;
 mod line_protocol;
@@ -226,6 +227,9 @@ impl RunnerProcess {
 
 impl Drop for RunnerProcess {
     fn drop(&mut self) {
+        if let Some(pid) = self.pid {
+            untrack_detached_child_pid(pid);
+        }
         // After an exit only its own process group can still have members.
         if self.detached || !self.exited {
             terminate_process(self.pid, self.detached, self.inherited_group);
@@ -349,8 +353,13 @@ impl PyrunRunner {
             }
         }
         let child = process_command.spawn().map_err(|error| spawn_error(&command, &error))?;
+        let pid = child.id();
+        if let Some(pid) = pid.filter(|_| detached) {
+            // A shutdown can exit before this evaluation runs again and drops its process.
+            track_detached_child_pid(pid);
+        }
         Ok(RunnerProcess {
-            pid: child.id(),
+            pid,
             child,
             detached,
             inherited_group: self.options.inherited_process_group_id,
