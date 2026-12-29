@@ -17,12 +17,11 @@ first_plain_*      same plain categories, first observed plain reply per user or
 import argparse
 import base64
 import collections
-from datetime import datetime, timezone
 import json
 import pathlib
 import re
 
-from session_paths import newest_session_paths
+from session_paths import iso_time, newest_session_paths
 
 
 WRAPPED_END_TURN = re.compile(r"(?:print\()?\s*pi\.tools\.call\(\s*['\"]end_turn['\"].*", re.DOTALL)
@@ -34,11 +33,6 @@ def is_narration(block):
         return b"narration" in base64.b64decode(block.get("thinkingSignature", "") + "===")
     except ValueError:
         return False
-
-
-def iso_time(text):
-    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def read_messages(path, since, until):

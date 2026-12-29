@@ -1,5 +1,6 @@
-"""Select saved Pi transcripts. Copy this file alongside any script that imports it."""
+"""Shared helpers for saved Pi transcripts. Copy this file alongside any script that imports it."""
 
+from datetime import datetime, timezone
 import re
 
 
@@ -8,6 +9,12 @@ SESSION_STEM = re.compile(
     r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})",
     re.ASCII,
 )
+
+
+def iso_time(text):
+    """Parse an ISO timestamp, treating an omitted time zone as UTC."""
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def session_key(path):

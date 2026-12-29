@@ -48,7 +48,7 @@ def write_session(path, entries):
     with path.open("w", encoding="utf-8") as lines:
         for index, entry in enumerate(entries):
             timestamp = (BASE_TIME + timedelta(seconds=index)).isoformat()
-            lines.write(json.dumps(dict(entry, timestamp=timestamp)) + "\n")
+            lines.write(json.dumps({"timestamp": timestamp, **entry}) + "\n")
 
 
 class SupervisorReport(unittest.TestCase):
@@ -77,6 +77,40 @@ class SupervisorReport(unittest.TestCase):
         self.assertCountEqual(
             [" ".join(line.split()) for line in reviews.splitlines()[2:]],
             ["project newest 1 1 0 0 0", ".pi-move-old notes 1 1 0 0 0"],
+        )
+
+    def test_cli_window_includes_fractional_z_timestamps_and_excludes_exact_until(self):
+        events = [
+            ("2026-12-29T17:15:29.999Z", assistant("prior")),
+            ("2026-12-29T12:15:30-05:00", start("prior-model")),
+            ("2026-12-29T17:15:30.859Z", assistant("active")),
+            ("2026-12-29T17:15:30.870Z", start("continued")),
+            ("2026-12-29T18:15:31.859+01:00", continuation("continued")),
+            ("2026-12-29T17:15:32.000Z", status("Waiting: later", "prior-model", scheduled=True)),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_session(
+                root / "project" / "session.jsonl",
+                [dict(entry, timestamp=timestamp) for timestamp, entry in events],
+            )
+            output = subprocess.check_output(
+                [
+                    sys.executable, "-B", str(SCRIPT), str(root),
+                    "--since", "2026-12-29T17:15:30Z",
+                    "--until", "2026-12-29T12:15:32-05:00",
+                ],
+                text=True,
+            )
+
+        next_messages, reviews = output.strip().split("\n\n")
+        self.assertEqual(
+            [" ".join(line.split()) for line in next_messages.splitlines()[1:]],
+            ["project active supervisor 1 1 1 1"],
+        )
+        self.assertEqual(
+            [" ".join(line.split()) for line in reviews.splitlines()[2:]],
+            ["project active 1 1 0 0 0", "project prior 1 0 0 0 1"],
         )
 
     def test_reports_next_messages_and_review_outcomes_from_newest_copies(self):

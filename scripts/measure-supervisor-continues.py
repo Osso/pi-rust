@@ -7,15 +7,9 @@ import argparse
 import collections
 import json
 import statistics
-from datetime import datetime
 from pathlib import Path
 
-from session_paths import newest_session_paths
-
-
-def seconds(first, second):
-    start, end = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (first, second))
-    return (end - start).total_seconds()
+from session_paths import iso_time, newest_session_paths
 
 
 def tool_calls(message):
@@ -65,16 +59,20 @@ def track_review(entry, supervisor, model, reviews):
             reviews[display_id] = (start_model, outcome)
 
 
-def count_session(entries, since, record):
+def count_session(entries, since, record, until=None):
     ended = continued = None
     calls, model = 0, "-"
     review_model, reviews = "-", {}
     for entry in entries:
+        raw_timestamp = entry.get("timestamp")
+        timestamp = iso_time(raw_timestamp) if raw_timestamp else None
+        if timestamp and until and timestamp >= until:
+            continue
         message = entry.get("message") if isinstance(entry.get("message"), dict) else {}
         role = message.get("role")
         if role == "assistant":
             review_model = message.get("model") or review_model
-        if (entry.get("timestamp") or "") < since:
+        if timestamp is None or timestamp < since:
             continue
         supervisor = entry.get("type") == "custom_message" and entry.get("customType") == "supervisor"
         track_review(entry, supervisor, review_model, reviews)
@@ -84,7 +82,7 @@ def count_session(entries, since, record):
                 continued = None
             if ended:
                 follow = "supervisor" if supervisor else "message"
-                result = (model, follow, seconds(ended, entry["timestamp"]))
+                result = (model, follow, (timestamp - ended).total_seconds())
                 if supervisor:
                     continued, calls = result, 0
                 else:
@@ -93,9 +91,9 @@ def count_session(entries, since, record):
         elif role == "assistant":
             model = message.get("model") or model
             calls += sum(call.get("name") != "end_turn" for call in tool_calls(message))
-            ended = entry["timestamp"] if message.get("stopReason") == "stop" and not tool_calls(message) else None
+            ended = timestamp if message.get("stopReason") == "stop" and not tool_calls(message) else None
         elif role == "toolResult" and message.get("toolName") == "end_turn" and not message.get("isError"):
-            ended = entry["timestamp"]
+            ended = timestamp
     if continued:
         record(*continued, calls)
     return reviews.values()
@@ -115,7 +113,8 @@ def print_reviews(reviews):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", type=Path, nargs="+", help="session directories, searched recursively")
-    parser.add_argument("--since", required=True, help="ISO time; count events from this time onward")
+    parser.add_argument("--since", required=True, type=iso_time, help="include entries from this ISO time (default zone UTC)")
+    parser.add_argument("--until", type=iso_time, help="exclude entries at or after this ISO time (default zone UTC)")
     options = parser.parse_args()
     times, few = collections.defaultdict(list), collections.Counter()
     reviews = collections.defaultdict(collections.Counter)
@@ -126,7 +125,7 @@ def main():
             times[folder, model, follow].append(delay)
             few[folder, model, follow] += calls is not None and calls < 3
 
-        for model, outcome in count_session(read_entries(path), options.since, record):
+        for model, outcome in count_session(read_entries(path), options.since, record, options.until):
             reviews[folder, model][outcome] += 1
     print(f"{'folder':24} {'model':22} {'next':10} {'count':>5} {'median s':>8} {'p90 s':>7} {'<3 calls':>8}")
     for key, values in sorted(times.items(), key=lambda item: -len(item[1])):
