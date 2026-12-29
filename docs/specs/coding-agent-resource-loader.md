@@ -17,7 +17,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ### Rule files
 
 - [x] Load only regular `.md` files, follow symlinks to regular files, skip directories, dangling symlinks, and self-referential symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
-- [x] A rule-only refresh replaces both the loaded file list and the combined rule text. It drops deleted rules without reloading other resources. See [when compaction refreshes rules](coding-agent-system-prompt.md).
+- [x] A rule-only refresh replaces both the loaded file list and the combined rule text. It drops deleted rules without reloading other resources. Report a denied directory scan or file metadata lookup with the affected path. Keep the previous rules and do not commit a compaction with an incomplete rule list. See [when compaction refreshes rules](coding-agent-system-prompt.md).
 
 ### Skills
 

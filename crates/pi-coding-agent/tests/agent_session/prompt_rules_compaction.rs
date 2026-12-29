@@ -9,15 +9,7 @@ const NEW_RULE: &str = "Use the revised checklist.";
 
 #[tokio::test]
 async fn live_compaction_rereads_edited_rule() {
-    let directory = tempfile::tempdir().expect("session directory");
-    let rules_dir = directory.path().join("rules");
-    std::fs::create_dir(&rules_dir).expect("create rules directory");
-    let rule = rules_dir.join("checklist.md");
-    std::fs::write(&rule, OLD_RULE).expect("write original rule");
-    let faux = faux_provider(RegisterFauxProviderOptions {
-        models: Some(vec![faux_model()]),
-        ..Default::default()
-    });
+    let (directory, rule, faux) = disk_rule_fixture();
     let session = create_session_with_disk_rules(directory.path(), &faux).await;
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorded_requests = Arc::clone(&requests);
@@ -86,15 +78,7 @@ async fn live_compaction_rejects_rule_stat_failure_and_can_retry() {
         return;
     }
 
-    let directory = tempfile::tempdir().expect("session directory");
-    let rules_dir = directory.path().join("rules");
-    fs::create_dir(&rules_dir).expect("create rules directory");
-    let rule = rules_dir.join("checklist.md");
-    fs::write(&rule, OLD_RULE).expect("write original rule");
-    let faux = faux_provider(RegisterFauxProviderOptions {
-        models: Some(vec![faux_model()]),
-        ..Default::default()
-    });
+    let (directory, rule, faux) = disk_rule_fixture();
     let session = create_session_with_disk_rules(directory.path(), &faux).await;
     let turn = faux_assistant_message("Done.", Default::default());
     faux.set_responses(vec![turn.clone().into(), turn.into()]);
@@ -109,7 +93,7 @@ async fn live_compaction_rejects_rule_stat_failure_and_can_retry() {
     fs::create_dir(&target_dir).expect("create symlink target directory");
     let target = target_dir.join("check-record.md");
     fs::write(&target, LINKED_RULE).expect("write linked rule");
-    let linked_rule = rules_dir.join("zz.md");
+    let linked_rule = rule.with_file_name("zz.md");
     symlink(&target, &linked_rule).expect("link to regular rule file");
     let target_permissions = fs::metadata(&target_dir).expect("stat target directory").permissions();
     let summary = faux_assistant_message("Earlier work summarized.", Default::default());
@@ -138,17 +122,34 @@ async fn live_compaction_rejects_rule_stat_failure_and_can_retry() {
     );
     assert_eq!(read_saved_prompt_basis(&session_file), original_basis);
 
-    faux.set_responses(vec![summary.into()]);
+    faux.set_responses(vec![
+        summary.into(),
+        faux_assistant_message("Resumed.", Default::default()).into(),
+    ]);
     session
         .compact(None)
         .await
         .expect("retry with directory search restored");
+    session.prompt("Resume work", PromptOptions::default()).await.unwrap();
     let prompt = session.system_prompt();
     assert!(prompt.contains(NEW_RULE));
     assert!(!prompt.contains(OLD_RULE));
     let expected_rules = format!("{NEW_RULE}\n\n{LINKED_RULE}");
     assert_eq!(read_saved_rules(&session_file), expected_rules.as_str());
     session.dispose();
+}
+
+fn disk_rule_fixture() -> (tempfile::TempDir, std::path::PathBuf, FauxProviderHandle) {
+    let directory = tempfile::tempdir().expect("session directory");
+    let rules_dir = directory.path().join("rules");
+    std::fs::create_dir(&rules_dir).expect("create rules directory");
+    let rule = rules_dir.join("checklist.md");
+    std::fs::write(&rule, OLD_RULE).expect("write original rule");
+    let faux = faux_provider(RegisterFauxProviderOptions {
+        models: Some(vec![faux_model()]),
+        ..Default::default()
+    });
+    (directory, rule, faux)
 }
 
 async fn create_session_with_disk_rules(directory: &Path, faux: &FauxProviderHandle) -> AgentSession {

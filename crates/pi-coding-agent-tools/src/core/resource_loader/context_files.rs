@@ -2,9 +2,20 @@
 
 use super::*;
 
+fn absent_rule_path(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    let symlink_loop = rustix::io::Errno::LOOP.raw_os_error();
+    #[cfg(windows)]
+    let symlink_loop = 1921; // ERROR_CANT_RESOLVE_FILENAME
+    is_missing_or_not_directory(error) || error.raw_os_error() == Some(symlink_loop)
+}
+
 fn read_rule_file_names(dir_path: &JsString, path: &Path) -> Result<Vec<JsString>, JsString> {
-    let entries =
-        fs::read_dir(path).map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if absent_rule_path(&error) => return Ok(Vec::new()),
+        Err(error) => return Err(pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path)),
+    };
     let entries = entries
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| pi_js_compat::node_fs::node_fs_error(&error, "scandir", dir_path))?;
@@ -16,13 +27,9 @@ fn read_rule_file_names(dir_path: &JsString, path: &Path) -> Result<Vec<JsString
         }
 
         let file_path = node_join(dir_path, name.clone());
-        let entry_path = entry.path();
-        if !entry_path.exists() {
-            continue;
-        }
-        let metadata = match fs::metadata(entry_path) {
+        let metadata = match fs::metadata(entry.path()) {
             Ok(metadata) => metadata,
-            Err(error) if is_missing_or_not_directory(&error) => continue,
+            Err(error) if absent_rule_path(&error) => continue,
             Err(error) => {
                 return Err(pi_js_compat::node_fs::node_fs_error(&error, "stat", &file_path));
             }
@@ -39,10 +46,6 @@ fn read_rule_file_names(dir_path: &JsString, path: &Path) -> Result<Vec<JsString
 pub fn load_rules_files_from_dir(dir_path: &JsString) -> Result<Vec<RuleFile>, JsString> {
     let encoded = encode_node_utf8(dir_path);
     let path = Path::new(&encoded);
-    if !path.exists() || !path.is_dir() {
-        return Ok(Vec::new());
-    }
-
     let mut files = Vec::new();
     for name in read_rule_file_names(dir_path, path)? {
         let file_path = node_join(dir_path, name);
