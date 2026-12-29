@@ -228,7 +228,7 @@ impl AcpTurn {
         match result {
             Ok(usage) => self.transcript.finish(&usage),
             Err(error) => {
-                self.transcript.close_open_calls()?;
+                self.transcript.close_failed_turn()?;
                 Err(error)
             }
         }

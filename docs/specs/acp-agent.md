@@ -43,6 +43,7 @@ type cannot have the key, because a foreman needs messages after its first task.
 
 These fail the child with the exact cause: the program cannot start, no session within 60 seconds, a
 missing login (the user logs in on that host), an exit before the end of the turn (with the end of
-stderr), 30 minutes without a message, and a stop reason other than `end_turn`.
+stderr), 30 minutes without a message, a stop reason other than `end_turn`, and (2026-12-29) a turn that ends
+without text after its last tool call. (2026-12-29) Text that arrived before a failure stays in the transcript.
 
 An ACP agent does not continue after a Pi restart, and `attach_session_agent` refuses the type.

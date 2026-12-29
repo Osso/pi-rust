@@ -30,6 +30,10 @@ for line in sys.stdin:
         update(sessionUpdate="tool_call", toolCallId="t1", title="read_file", kind="read", status="pending", rawInput={"path": "a.txt"})
         if task == "crash":
             sys.stderr.write("disk is full\n"); sys.stderr.flush(); helper.kill(); sys.exit(3)
+        if task == "silent":
+            update(sessionUpdate="tool_call_update", toolCallId="t1", status="completed")
+            send({"id": prompt, "result": {"stopReason": "end_turn"}})
+            continue
         if task == "hang":
             update(sessionUpdate="tool_call_update", toolCallId="t1", status="in_progress")
             continue
@@ -234,6 +238,18 @@ async fn aborted_acp_agent_stops_its_program_and_the_commands_it_started() {
 }
 
 #[tokio::test]
+async fn acp_agent_that_ends_without_a_report_fails() {
+    let env = acp_env().await;
+    let session = start(&env, None).await.expect("ACP session");
+    let error = session.prompt("silent".into(), false).await.expect_err("no report");
+    assert_eq!(
+        error,
+        "The ACP program ended its turn without a report after its last tool call"
+    );
+    session.dispose().await.expect("dispose");
+}
+
+#[tokio::test]
 async fn acp_agent_reports_a_missing_login_and_an_exit_as_errors() {
     let env = acp_env().await;
     let session = start(&env, None).await.expect("ACP session");
@@ -243,6 +259,7 @@ async fn acp_agent_reports_a_missing_login_and_an_exit_as_errors() {
         error.contains("exit status: 3") && error.contains("disk is full"),
         "{error}"
     );
+    assert_eq!(outline(&session.messages()), ["user crash", "assistant I read first."]);
 
     std::fs::write(std::path::Path::new(&env.cwd).join("logged-out"), "").expect("marker");
     let error = start(&env, None).await.err().expect("login error").to_utf8_lossy();

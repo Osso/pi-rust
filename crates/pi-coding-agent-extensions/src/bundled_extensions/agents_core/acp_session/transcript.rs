@@ -74,12 +74,25 @@ impl AcpTranscript {
 
     pub(super) fn finish(&mut self, usage: &Value) -> Result<(), JsString> {
         self.close_open_calls()?;
+        if self.text.trim().is_empty() {
+            return Err("The ACP program ended its turn without a report after its last tool call".into());
+        }
         let content = self.take_text();
         self.append_assistant(content, StopReason::Stop, read_usage(usage))
     }
 
+    /// Keeps the text that arrived before the turn failed.
+    pub(super) fn close_failed_turn(&mut self) -> Result<(), JsString> {
+        self.close_open_calls()?;
+        let content = self.take_text();
+        if content.is_empty() {
+            return Ok(());
+        }
+        self.append_assistant(content, StopReason::Stop, Usage::default())
+    }
+
     /// Gives each unfinished call a result, so that the transcript stays complete after a failed turn.
-    pub(super) fn close_open_calls(&mut self) -> Result<(), JsString> {
+    fn close_open_calls(&mut self) -> Result<(), JsString> {
         for (id, tool) in std::mem::take(&mut self.tools) {
             if tool.recorded {
                 self.append_result(id, &tool, "The turn ended before this call had a result.".into(), true)?;
