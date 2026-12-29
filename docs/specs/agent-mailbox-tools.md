@@ -29,6 +29,7 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] `send_agent_message` to a direct child that waits in a blocking `ask_questions` fails with `Could not send agent message to <agentId>: agent is waiting on ask_questions requestId <requestId>; use answer_question with agentId "<agentId>" and requestId "<requestId>".` and queues nothing. A blocked child wakes only on `answer_question`, so an ordinary message would wait unread. A nonblocking open question does not block messages (user decision 2026-12-15; `agents_core_runtime::part_3::send_agent_message_rejects_child_blocked_on_ask_questions_and_allows_nonblocking`).
 
 - [x] Expose the exact body/toHost schemas, descriptions and guidelines
+- [ ] For a successful cross-session `send_agent_message` to `toAgentId: "main"`, return `Sent.` for a local target or `Queued message for relay to <host>.` for a remote target. Do not repeat the supplied session ID in either receipt. A receipt confirms acceptance for enqueue or relay, not delivery or that the recipient read the message. Errors and delivery rules do not change.
 - [x] Check for caller-eligible pending runtime messages without claiming them
 
 ## How it works
