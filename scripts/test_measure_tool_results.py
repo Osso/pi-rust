@@ -11,12 +11,12 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().with_name('measure-tool-results.py')
 
 
-def write_transcript(path, messages, day=29):
+def write_transcript(path, messages, day=29, *, timestamps=None):
     with path.open('w') as log:
         for sec, message in enumerate(messages):
             entry = {
                 'type': 'message',
-                'timestamp': f'2026-12-{day}T00:00:{sec:02}Z',
+                'timestamp': timestamps[sec] if timestamps is not None else f'2026-12-{day}T00:00:{sec:02}Z',
                 'id': f'{path.stem}-{sec}',
                 'message': message,
             }
@@ -35,6 +35,36 @@ def run_report(*args):
 
 
 class ToolResultsTest(unittest.TestCase):
+    def test_cli_counts_only_calls_with_start_and_result_in_window(self):
+        calls = [
+            ('grep', '2026-12-29T11:24:20.999Z', '2026-12-29T11:24:21Z'),
+            ('read', '2026-12-29T11:24:21.000Z', '2026-12-29T06:24:22-05:00'),
+            ('find', '2026-12-29T11:24:22.500Z', '2026-12-29T12:24:23.000+01:00'),
+            ('ls', '2026-12-29T11:24:23Z', '2026-12-29T11:24:24Z'),
+        ]
+        messages, timestamps = [], []
+        for tool, start, result in calls:
+            messages.append({'role': 'assistant', 'content': [{'type': 'toolCall', 'id': tool}]})
+            messages.append({
+                'role': 'toolResult', 'toolCallId': tool, 'toolName': tool,
+                'content': [{'type': 'text', 'text': 'result'}],
+            })
+            timestamps.extend([start, result])
+
+        since, until = '2026-12-29T11:24:21Z', '2026-12-29T11:24:23Z'
+        with tempfile.TemporaryDirectory() as root:
+            write_transcript(Path(root, 'session.jsonl'), messages, timestamps=timestamps)
+            for args, expected in [
+                ([], ['grep', 'read', 'find', 'ls']),
+                (['--since', since], ['read', 'find', 'ls']),
+                (['--until', until], ['grep', 'read']),
+                (['--since', since, '--until', until], ['read']),
+                (['--since', '2026-12-29T06:24:21-05:00', '--until', until], ['read']),
+            ]:
+                with self.subTest(args=args):
+                    rows = run_report(root, *args).split('\n\n', 1)[0].splitlines()[1:]
+                    self.assertCountEqual([row.split()[:2] for row in rows], [[tool, '1'] for tool in expected])
+
     def test_newest_failure_is_not_the_last_directory_scanned(self):
         with tempfile.TemporaryDirectory() as root:
             roots = []
