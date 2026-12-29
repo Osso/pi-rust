@@ -94,7 +94,7 @@ class ToolResultsTest(unittest.TestCase):
         )
         legacy, pairs = repeated_pairs.split(header)
         self.assertCountEqual([line.strip() for line in pairs.splitlines()], expected)
-        self.assertIn('    3 AttributeError run\n', legacy)
+        self.assertIn('    3 AttributeError run', legacy.splitlines())
 
     def test_cap_counts_only_structured_truncation_per_call(self):
         capped = {'details': {'truncation': {'truncated': True}}}
