@@ -3,12 +3,15 @@ use pi_ai::providers::faux::{
     FauxAssistantMessageOptions, FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
     faux_assistant_message, faux_provider, faux_tool_call,
 };
+use pi_ai::types::{Context, Message, TextOrImageContent, UserContent, UserMessage};
 use pi_coding_agent::core::agent_session::AgentSession;
 use pi_coding_agent::core::extensions::types::LoadExtensionsResult;
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
 use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::supervisor::service::SUPERVISOR_REQUEST_POLICY;
 use pi_js_compat::js_json;
+use pi_js_compat::js_json::{encode_node_utf8, parse_lossless};
 
 async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> AgentSession {
     let path = JsString::from(cwd);
@@ -53,7 +56,7 @@ async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> 
     session
 }
 
-fn scripted_supervisor_response(call_id: &str, arguments: &JsValue) -> FauxResponseStep {
+fn scripted_supervisor_response(call_id: &str, arguments: &JsValue) -> AssistantMessage {
     faux_assistant_message(
         faux_tool_call(
             "supervisor_response",
@@ -65,7 +68,40 @@ fn scripted_supervisor_response(call_id: &str, arguments: &JsValue) -> FauxRespo
             ..Default::default()
         },
     )
-    .into()
+}
+
+fn assert_goal_idle_review_context(context: &Context, payload: &JsValue) {
+    let system_prompt = context.system_prompt.as_ref().expect("provider system prompt");
+    assert!(
+        system_prompt.contains(SUPERVISOR_REQUEST_POLICY),
+        "missing Supervisor request policy in the first goal review system prompt"
+    );
+
+    let request_text = context
+        .messages
+        .iter()
+        .find_map(|message| {
+            let Message::User(UserMessage {
+                content: UserContent::Blocks(blocks),
+                ..
+            }) = message
+            else {
+                return None;
+            };
+            let [TextOrImageContent::Text(text)] = blocks.as_slice() else {
+                return None;
+            };
+            let text = encode_node_utf8(&text.text);
+            text.starts_with("[Supervisor request]").then_some(text)
+        })
+        .expect("Supervisor request in the first provider context");
+    let (_, request_json) = request_text
+        .split_once("\nRequest:\n")
+        .expect("Supervisor request JSON");
+    let request = parse_lossless(request_json).expect("valid Supervisor request JSON");
+    assert_eq!(request["kind"], js_json!("goal_idle_review"));
+    assert_eq!(request["payload"]["objective"], payload["objective"]);
+    assert_eq!(request["payload"]["openQuestions"], payload["openQuestions"]);
 }
 
 fn post_supervisor_turn_request(db: &JsString, kind: SupervisorRequestKind, payload: &JsValue) -> i64 {
@@ -109,28 +145,46 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     let db = session.control_db_path().unwrap();
     let escalate = js_json!({"kind":"escalate", "reason":"The user must choose."});
     let complete = js_json!({"kind":"complete", "reason":"The build passed."});
-    faux.set_responses(vec![
-        scripted_supervisor_response(
-            "goal-continue",
-            &js_json!({"kind":"continue", "reason":"Work remains."}),
-        ),
-        scripted_supervisor_response("goal-escalate", &escalate),
-        scripted_supervisor_response("goal-blank", &js_json!({"kind":"complete", "reason":" "})),
-        scripted_supervisor_response("goal-complete", &complete),
-    ]);
-    let goal_id = post_supervisor_turn_request(
-        &db,
-        SupervisorRequestKind::GoalIdleReview,
-        &js_json!({"objective":"Verify the build"}),
+    let goal_payload = js_json!({
+        "objective": "Verify the release build",
+        "openQuestions": [{
+            "requestId": "release-notes-question",
+            "questions": ["Should I attach the build log to the release notes?"]
+        }]
+    });
+    let captured = Arc::new(Mutex::new(None));
+    let captured_request = Arc::clone(&captured);
+    let first_response = scripted_supervisor_response(
+        "goal-continue",
+        &js_json!({"kind":"continue", "reason":"Work remains."}),
     );
+    faux.set_responses(vec![
+        FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
+            *captured_request.lock().unwrap() = Some(context);
+            let response = first_response.clone();
+            Box::pin(async move { Ok(response) })
+        })),
+        scripted_supervisor_response("goal-escalate", &escalate).into(),
+        scripted_supervisor_response("goal-blank", &js_json!({"kind":"complete", "reason":" "})).into(),
+        scripted_supervisor_response("goal-complete", &complete).into(),
+    ]);
+    let goal_id = post_supervisor_turn_request(&db, SupervisorRequestKind::GoalIdleReview, &goal_payload);
     let goal = wait_for_completed_request(&db, goal_id).await;
+    let first_request = captured
+        .lock()
+        .unwrap()
+        .take()
+        .expect("first goal review provider context");
+    assert_goal_idle_review_context(&first_request, &goal_payload);
     assert_supervisor_tool_result(&session, "goal-continue", true);
     assert_supervisor_tool_result(&session, "goal-escalate", true);
     assert_supervisor_tool_result(&session, "goal-blank", true);
     assert_supervisor_tool_result(&session, "goal-complete", false);
     assert_eq!(goal.response.as_ref(), Some(&complete));
 
-    faux.set_responses(vec![scripted_supervisor_response("question-escalate", &escalate)]);
+    faux.set_responses(vec![
+        scripted_supervisor_response("question-escalate", &escalate).into(),
+    ]);
     let question_id = post_path_question_request(&db, "escalation-control");
     notify_supervisor_request(&db);
     let question = wait_for_request_status(&db, question_id, SupervisorRequestStatus::Escalated).await;
@@ -138,7 +192,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     assert_eq!(question.response.as_ref(), Some(&escalate));
 
     let approve = js_json!({"kind":"approve", "reason":"A bounded read."});
-    faux.set_responses(vec![scripted_supervisor_response("approval-approve", &approve)]);
+    faux.set_responses(vec![scripted_supervisor_response("approval-approve", &approve).into()]);
     let approval_id = post_supervisor_turn_request(
         &db,
         SupervisorRequestKind::ApprovalReview,
@@ -149,7 +203,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     assert_eq!(approval.response.as_ref(), Some(&approve));
 
     let advisory = js_json!({"kind":"advisory", "answer":"The build passed."});
-    faux.set_responses(vec![scripted_supervisor_response("advisory-answer", &advisory)]);
+    faux.set_responses(vec![scripted_supervisor_response("advisory-answer", &advisory).into()]);
     let advisory_id = post_supervisor_turn_request(
         &db,
         SupervisorRequestKind::SupervisorAdvisory,
