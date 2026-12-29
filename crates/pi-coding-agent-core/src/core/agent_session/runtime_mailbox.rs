@@ -549,10 +549,13 @@ impl AgentSession {
         }
         let assistant = self.find_last_assistant_message();
         let lifecycle = runtime_mailbox_steering_lifecycle(assistant.as_ref());
-        let detail = assistant
-            .as_ref()
-            .filter(|message| message.stop_reason != StopReason::Aborted)
-            .and_then(runtime_mailbox_steering_detail);
+        let detail = match lifecycle {
+            AgentLifecycle::Completed => find_turn_report(&self.inner.agent.messages()),
+            AgentLifecycle::Failed => assistant.and_then(|message| message.error_message),
+            _ => None,
+        }
+        .map(|detail| detail.trim())
+        .filter(|detail| !detail.is_empty());
         for agent_id in &agent_ids {
             if self.complete_runtime_mailbox_steered_agent(agent_id, lifecycle, detail.as_ref())? {
                 continue;

@@ -53,6 +53,14 @@ async fn steering_turn_leaves_a_foreman_running() {
 }
 
 async fn steer_agent_turn(agent_type: &str) -> (TestEnv, Arc<MultiAgentStore>, JsString) {
+    let reply = faux_assistant_message("steer done", FauxAssistantMessageOptions::default());
+    steer_agent_turn_with(agent_type, vec![reply]).await
+}
+
+async fn steer_agent_turn_with(
+    agent_type: &str,
+    steered_replies: Vec<pi_ai::types::AssistantMessage>,
+) -> (TestEnv, Arc<MultiAgentStore>, JsString) {
     let env = test_env(true).await;
     env.session
         .bind_extensions(ExtensionBindings {
@@ -96,10 +104,9 @@ async fn steer_agent_turn(agent_type: &str) -> (TestEnv, Arc<MultiAgentStore>, J
         panic!("steering rejected: {steered:?}");
     };
     enqueue_steering_transport(&env, &message.id, "agent_1");
-    env.faux.set_responses(vec![
-        faux_assistant_message("initial reply", FauxAssistantMessageOptions::default()).into(),
-        faux_assistant_message("steer done", FauxAssistantMessageOptions::default()).into(),
-    ]);
+    let mut responses = vec![faux_assistant_message("initial reply", FauxAssistantMessageOptions::default()).into()];
+    responses.extend(steered_replies.into_iter().map(Into::into));
+    env.faux.set_responses(responses);
 
     env.session
         .prompt("hello", PromptOptions::default())
@@ -154,6 +161,26 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         .map(|candidate| candidate.status);
     // Frozen multi-agent-store.ts:366-368 removes the steering projection on delivery.
     assert_eq!(status, None);
+}
+
+/// A child can write its report, call a tool, and end the turn without more text.
+#[tokio::test(start_paused = true)]
+async fn steered_child_keeps_a_report_that_precedes_its_last_tool_call() {
+    let report = vec![
+        pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new("All tests pass.")),
+        pi_ai::providers::faux::faux_tool_call("close_notes", Default::default(), Some("call".into())),
+    ];
+    let replies = vec![
+        faux_assistant_message(report, FauxAssistantMessageOptions::default()),
+        faux_assistant_message("", FauxAssistantMessageOptions::default()),
+    ];
+    let (_env, store, _) = steer_agent_turn_with("worker", replies).await;
+    let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(
+        agent.result.and_then(|result| result.summary),
+        Some("All tests pass.".into())
+    );
 }
 
 #[tokio::test(start_paused = true)]

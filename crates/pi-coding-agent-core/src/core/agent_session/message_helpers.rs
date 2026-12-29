@@ -27,15 +27,15 @@ pub(super) fn runtime_mailbox_steering_lifecycle(assistant: Option<&AssistantMes
     }
 }
 
-/// `_runtimeMailboxSteeringDetail`: a completed steering turn's reply text, or a failed one's provider error.
-pub(super) fn runtime_mailbox_steering_detail(assistant: &AssistantMessage) -> Option<JsString> {
-    let text = if assistant.stop_reason == StopReason::Error {
-        assistant.error_message.clone()?
-    } else {
-        get_assistant_message_text(assistant)
-    };
-    let text = text.trim();
-    (!text.is_empty()).then_some(text)
+/// The latest reply text of the current turn. The turn can end with a tool call that has no text.
+pub(super) fn find_turn_report(messages: &[AgentMessage]) -> Option<JsString> {
+    messages
+        .iter()
+        .rev()
+        .take_while(|message| matches!(message, AgentMessage::Assistant(_) | AgentMessage::ToolResult(_)))
+        .filter_map(AgentMessage::as_assistant)
+        .map(get_assistant_message_text)
+        .find(|text| !text.trim().is_empty())
 }
 
 pub(super) fn user_message_text(content: &UserContent) -> JsString {
