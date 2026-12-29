@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tool_release.rs"]
+mod tool_release;
+
 #[tokio::test]
 async fn bound_runtime_actions_relocate_through_the_extension_context() {
     let Harness {
