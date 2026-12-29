@@ -65,7 +65,7 @@ class NewestCopyReportsTest(unittest.TestCase):
             with self.subTest(roots=roots):
                 sections = [section.splitlines() for section in self.report('polls', roots).strip().split('\n\n')]
                 self.assertEqual(
-                    [(lines[0], ' '.join(lines[-1].split())) for lines in sections],
+                    [(lines[0], ' '.join(lines[2].split())) for lines in sections],
                     [(f'{root}: 1 requests, 0.0M token equivalents',
                       f'nothing named 1 calls 0.0 h, median {medians[root]} s') for root in roots],
                 )

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """Show what sleeping and polling tool calls (pyrun_eval, bash) wait for and what they cost.
 
-Reads session transcripts only. Prints counts, hours and token sums, never command text.
+Also counts successful wait_agent results and their empty subset by batch size.
+Reads session transcripts only. Prints counts, hours and token sums, never transcript text.
 Cost is in input-token equivalents: input 1, cache write 1.25, cache read 0.1, output 5.
 """
 
 import argparse
 import collections
-import datetime
 import json
 import pathlib
 import re
 import statistics
 
-from session_paths import newest_session_pairs
+from session_paths import iso_time, newest_session_pairs
 
 POLL = re.compile(r"\bsleep\s*\(|\bsleep\s+[\d$]|['\"]sleep['\"]")
 TARGETS = [
@@ -27,10 +27,6 @@ TARGETS = [
     ("log file", r"\.log\b|\btail\b"),
     ("other file", r"exists\(|read_text|\bstat\b"),
 ]
-
-
-def parse_time(text):
-    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def target_of(code):
@@ -52,7 +48,7 @@ def is_poll(call):
     return bool(code and POLL.search(str(arguments.get(code, ""))))
 
 
-def messages(path, since):
+def messages(path, since, until):
     with path.open(errors="replace") as lines:
         for line in lines:
             if '"message"' not in line:
@@ -61,8 +57,11 @@ def messages(path, since):
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if entry.get("type") == "message" and parse_time(entry["timestamp"]) >= since:
-                yield entry
+            if entry.get("type") != "message":
+                continue
+            timestamp = iso_time(entry["timestamp"])
+            if timestamp >= since and (until is None or timestamp < until):
+                yield timestamp, entry
 
 
 class Totals:
@@ -72,21 +71,41 @@ class Totals:
         self.repeated, self.repeated_cost = 0, 0.0
         self.targets = collections.defaultdict(list)
         self.seen = set()
+        self.wait_results = collections.Counter()
+        self.empty_wait_results = collections.Counter()
 
-    def add_session(self, path, since):
-        started, previous_was_poll = {}, False
-        for entry in messages(path, since):
+    def add_session(self, path, since, until):
+        started, waits, previous_was_poll = {}, {}, False
+        for timestamp, entry in messages(path, since, until):
             message = entry["message"]
-            if message.get("role") == "assistant" and entry["id"] not in self.seen:
+            role = message.get("role")
+            if role == "assistant":
+                calls = tool_calls(message)
+                batch = "standalone" if len(calls) == 1 else "multi-call"
+                waits.update(
+                    (call["id"], batch) for call in calls if call.get("name") == "wait_agent" and call.get("id")
+                )
+                if entry["id"] in self.seen:
+                    continue
                 self.seen.add(entry["id"])
-                polls = [call for call in tool_calls(message) if is_poll(call)]
+                polls = [call for call in calls if is_poll(call)]
                 self.add_request(request_cost(message.get("usage") or {}), bool(polls), previous_was_poll)
                 previous_was_poll = bool(polls)
                 for call in polls:
-                    started[call["id"]] = (parse_time(entry["timestamp"]), target_of(json.dumps(call["arguments"])))
+                    started[call["id"]] = (timestamp, target_of(json.dumps(call["arguments"])))
             elif message.get("toolCallId") in started:
                 start, target = started.pop(message["toolCallId"])
-                self.targets[target].append((parse_time(entry["timestamp"]) - start).total_seconds())
+                self.targets[target].append((timestamp - start).total_seconds())
+            if role == "toolResult" and message.get("toolName") == "wait_agent":
+                self.add_wait_result(message, waits)
+
+    def add_wait_result(self, message, waits):
+        batch = waits.pop(message.get("toolCallId"), None)
+        if batch is None or message.get("isError") is not False:
+            return
+        self.wait_results[batch] += 1
+        if message.get("content") == [] and message.get("details", {}) == {}:
+            self.empty_wait_results[batch] += 1
 
     def add_request(self, cost, polls, previous_was_poll):
         self.requests += 1
@@ -105,23 +124,25 @@ class Totals:
               f"directly after another poll: {self.repeated}, {self.repeated_cost / 1e6:.1f}M")
         for target, times in sorted(self.targets.items(), key=lambda row: -sum(row[1])):
             print(f"  {target:22}{len(times):7} calls{sum(times) / 3600:8.1f} h, median {statistics.median(times):6.0f} s")
+        for batch in ("standalone", "multi-call"):
+            print(f"  wait_agent {batch}: {self.wait_results[batch]} successful, {self.empty_wait_results[batch]} empty")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", nargs="+", type=pathlib.Path, help="session folders to read, one result for each")
-    parser.add_argument("--since", required=True, help="first day, YYYY-MM-DD (UTC)")
+    parser.add_argument("--since", required=True, type=iso_time, help="include entries from this ISO time (default zone UTC)")
+    parser.add_argument("--until", type=iso_time, help="exclude entries at or after this ISO time (default zone UTC)")
     options = parser.parse_args()
-    since = parse_time(options.since + "T00:00:00+00:00")
     paths_by_root = {root: [] for root in options.roots}
     for root, path in newest_session_pairs(options.roots):
         paths_by_root[root].append(path)
     for root, paths in paths_by_root.items():
         totals = Totals()
         for path in paths:
-            if path.stat().st_mtime >= since.timestamp():
-                totals.add_session(path, since)
-        if totals.requests:
+            if path.stat().st_mtime >= options.since.timestamp():
+                totals.add_session(path, options.since, options.until)
+        if totals.requests or totals.wait_results:
             totals.print(root)
 
 
