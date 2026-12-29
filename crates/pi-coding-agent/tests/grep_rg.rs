@@ -464,7 +464,7 @@ fn grep_shows_late_literal_and_regex_matches_with_context() {
     );
     std::fs::write(
         temp.path().join("a.txt"),
-        format!("{early}{}terminate\r\n{late}\r\nthird terminate\n", "a".repeat(100)),
+        format!("{early} {}terminate\r\n{late}\r\nthird terminate\n", "a".repeat(100)),
     )
     .unwrap();
 
