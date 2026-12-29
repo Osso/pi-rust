@@ -384,7 +384,9 @@ pub(super) fn seed(root: &Path, messages: &[Value]) -> Value {
 
 pub(super) fn rpc_process(root: &Path, file: &str) -> ModeHarness {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pi"));
+    // Keep optional tools installed on the host out of the saved get_tools response.
     cmd.args(["--mode", "rpc", "--session", file])
+        .env("PATH", root)
         .env("PI_CODING_AGENT_DIR", root.join("agent"))
         .env("PI_CODING_AGENT_STATE_DIR", root.join("state"))
         .env("PI_OFFLINE", "1")
