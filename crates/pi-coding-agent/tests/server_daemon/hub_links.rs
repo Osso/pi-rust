@@ -549,6 +549,72 @@ async fn hub_reports_machine_home_and_routes_directory_listing_to_spoke() {
 }
 
 #[tokio::test]
+async fn hub_keeps_legacy_spoke_online_until_hello_replies_stop() {
+    use serde_json::json;
+    use tokio::time::{Instant, timeout, timeout_at};
+
+    const SPOKE_HOST: &str = "question-spoke";
+    const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+
+    let hub = RelayServerFixture::new();
+    let mut server = hub.start("legacy-spoke-hub", "legacy-spoke-hub", None).await;
+    let mut dashboard = subscribe_hub_dashboard(UnixStream::connect(hub.socket()).await.unwrap()).await;
+    let mut requester = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let linked_at = Instant::now();
+    let (mut spoke, _) = connect_question_spoke(&hub).await;
+
+    timeout(Duration::from_secs(35), async {
+        // Five probes at five-second intervals take the link past its idle timeout.
+        for _ in 0..5 {
+            let probe = daemon_event(&mut spoke, |frame| frame["type"] == "hello").await;
+            assert_eq!(probe["client"], "hub", "{probe}");
+            assert_eq!(probe["version"], 1, "{probe}");
+            send_question_test_frame(
+                &mut spoke,
+                &json!({"type":"response","id":probe["id"],"command":"hello","success":true,"data":{"version":1}}),
+            )
+            .await;
+        }
+    })
+    .await
+    .expect("hub sends periodic v1 hello probes to the legacy spoke");
+    assert!(linked_at.elapsed() > IDLE_TIMEOUT);
+
+    // Keep the socket open but send no more frames from the spoke.
+    let offline_deadline = Instant::now() + Duration::from_secs(25);
+    timeout_at(offline_deadline, async {
+        let machines = daemon_data(daemon_request(&mut requester, json!({"id":"online","type":"list_machines"})).await);
+        let machine = machines["machines"]
+            .as_array()
+            .and_then(|machines| machines.iter().find(|machine| machine["hostId"] == SPOKE_HOST))
+            .expect("hub still lists the spoke after the heartbeat replies");
+        assert_eq!(machine["status"], "online", "{machine}");
+
+        let request = json!({"id":"pending","type":"list_directory","hostId":SPOKE_HOST,"path":"/tmp"});
+        send_question_test_frame(&mut requester, &request).await;
+        daemon_event(&mut spoke, |frame| {
+            frame["type"] == "list_directory" && frame["path"] == request["path"]
+        })
+        .await;
+
+        let response = daemon_response(&mut requester, &request["id"]).await;
+        assert_eq!(response["command"], "list_directory", "{response}");
+        assert_eq!(response["success"], false, "{response}");
+        assert_eq!(response["error"]["code"], "machine_offline", "{response}");
+
+        daemon_event(&mut dashboard, |event| {
+            event["type"] == "machine_updated"
+                && event["machine"]["hostId"] == SPOKE_HOST
+                && event["machine"]["status"] == "offline"
+        })
+        .await;
+    })
+    .await
+    .expect("silence fails the pending request and notifies the existing subscriber");
+    stop_server(&mut server, &hub.socket()).await;
+}
+
+#[tokio::test]
 async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     use serde_json::json;
 
