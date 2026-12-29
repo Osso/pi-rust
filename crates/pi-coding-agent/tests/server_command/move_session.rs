@@ -394,3 +394,107 @@ async fn move_receive_discards_partial_files_on_incomplete_commit_and_abort() {
         assert!(session_dir_entries(root.path()).is_empty(), "{ending} leaves no files");
     }
 }
+
+fn frame_step(frame: &Value) -> &str {
+    frame["step"].as_str().unwrap()
+}
+
+/// A target that accepts every step and records the frames.
+fn recording_target(frames: Arc<Mutex<Vec<Value>>>) -> HubRequest {
+    HubRequest::new(move |frame| {
+        let frame = JsValue::Object(frame).to_serde().unwrap();
+        let data = match frame_step(&frame) {
+            "prepare_cwd" => json!({"message":"Uses the existing folder."}),
+            "probe" => json!({"cwdExists":true,"existingSession":null}),
+            "begin" => json!({"transferId":"transfer-1","paths":["/target/main.jsonl","/target/child.jsonl"]}),
+            "commit" => json!({"sessionPath":"/target/main.jsonl"}),
+            _ => json!({}),
+        };
+        frames.lock().unwrap().push(frame);
+        Box::pin(async move { parse_lossless(json!({"success":true,"data":data}).to_string()).unwrap() })
+    })
+}
+
+/// Sends the recorded transfer to this server, as a move back would.
+async fn replay_transfer(frames: &[Value]) {
+    let mut transfer = Value::Null;
+    for frame in frames {
+        let step = frame_step(frame);
+        if !["begin", "chunk", "commit"].contains(&step) {
+            continue;
+        }
+        let mut frame = frame.clone();
+        frame.as_object_mut().unwrap().remove("hostId");
+        frame["id"] = json!("move-back");
+        frame["type"] = json!("move_session_receive");
+        if step != "begin" {
+            frame["transferId"] = transfer.clone();
+        }
+        let response = native_hub_link_response(&frame).await;
+        assert_eq!(response["success"], true, "{response}");
+        if step == "begin" {
+            transfer = response["data"]["transferId"].clone();
+        }
+    }
+}
+
+#[tokio::test]
+async fn compacted_move_sends_sub_agents_and_its_return_keeps_the_full_archive() {
+    let root = tempfile::tempdir().unwrap();
+    let root_path = root.path().display().to_string();
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    let _environment = EnvironmentGuard::new(&[
+        (pi_coding_agent::config::env_state_dir(), root_path.clone()),
+        (pi_coding_agent::config::env_agent_dir(), root_path.clone()),
+        ("PI_SERVER_MOVE_FULL_COPY_MAX_BYTES".into(), "100".into()),
+    ]);
+    seed_ended_session(root.path(), "main");
+    seed_ended_session(root.path(), "child");
+    let main_path = root.path().join("sessions/main.jsonl");
+    let child_path = root.path().join("sessions/child.jsonl");
+    let entries = [
+        json!({"type":"session","version":3,"id":"main","cwd":root_path}),
+        json!({"type":"message","id":"e1","parentId":null,"message":{"role":"user","content":"old question"}}),
+        json!({"type":"message","id":"e2","parentId":"e1","message":{"role":"user","content":"kept question"}}),
+        json!({"type":"compaction","id":"e3","parentId":"e2","summary":"summary","firstKeptEntryId":"e2"}),
+    ];
+    let full = entries.map(|entry| format!("{entry}\n")).concat();
+    std::fs::write(&main_path, &full).unwrap();
+    let database = rusqlite::Connection::open(get_control_db_path(root_path.clone()).to_utf8_lossy()).unwrap();
+    database
+        .execute(
+            "UPDATE session_metadata SET parent_session_path = ?1, is_subagent = 1 WHERE session_path = ?2",
+            [main_path.to_str().unwrap(), child_path.to_str().unwrap()],
+        )
+        .unwrap();
+
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let moved = run_move_command(
+        json!({"id":"move-test","type":"move_session","sessionId":"main","toHostId":"move-target"}),
+        None,
+        recording_target(Arc::clone(&frames)),
+    )
+    .await;
+    assert_eq!(
+        moved.get("success"),
+        Some(&JsValue::Bool(true)),
+        "{}",
+        stringify_lossless(&moved)
+    );
+    let frames = frames.lock().unwrap().clone();
+    let begin = frames.iter().find(|frame| frame_step(frame) == "begin").unwrap();
+    let ids: Vec<_> = begin["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| &file["metadata"]["id"])
+        .collect();
+    assert_eq!(ids, ["main", "child"]);
+
+    replay_transfer(&frames).await;
+    let archive = std::fs::read(root.path().join("sessions/main.jsonl.zst")).expect("full archive stays");
+    assert_eq!(
+        String::from_utf8(zstd::decode_all(archive.as_slice()).unwrap()).unwrap(),
+        full
+    );
+}

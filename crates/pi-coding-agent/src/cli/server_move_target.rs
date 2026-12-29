@@ -185,12 +185,10 @@ fn archived_path_aliases(path: &JsString) -> [JsString; 2] {
     }
 }
 
-fn remove_archived_copies(files: &[ReceivingFile]) -> Result<(), JsString> {
+/// Removes the older archives of `replaced_ids`. A copy that links older history replaces none:
+/// an archive here can hold the only full transcript.
+fn remove_archived_copies(files: &[ReceivingFile], replaced_ids: &HashSet<JsString>) -> Result<(), JsString> {
     let db = control_db_path().map_err(|error| error.message().clone())?;
-    let arriving_ids = files
-        .iter()
-        .map(|file| file.moved.metadata.id.clone())
-        .collect::<HashSet<_>>();
     let arriving_paths = files
         .iter()
         .map(|file| file.target_path.clone())
@@ -198,7 +196,7 @@ fn remove_archived_copies(files: &[ReceivingFile]) -> Result<(), JsString> {
     let stale_paths = list_archived_session_metadata(db.clone())
         .map_err(|error| error.message().clone())?
         .into_iter()
-        .filter(|session| arriving_ids.contains(&session.id) && !arriving_paths.contains(&session.session_path))
+        .filter(|session| replaced_ids.contains(&session.id) && !arriving_paths.contains(&session.session_path))
         .map(|session| session.session_path)
         .collect::<Vec<_>>();
     for path in &stale_paths {
@@ -454,13 +452,14 @@ fn remap_parent_header(text: &str, files: &[ReceivingFile]) -> Result<Option<Str
     }))
 }
 
-fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<(), JsString> {
+/// Returns whether the transcript links older history.
+fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<bool, JsString> {
     let archived = file.moved.source_path.ends_with(ARCHIVED_SESSION_SUFFIX);
     let raw = read_received_transcript(file, archived)?;
-    match remap_parent_header(&String::from_utf8_lossy(&raw), files)? {
-        Some(rewritten) => write_received_transcript(file, archived, rewritten),
-        None => Ok(()),
+    if let Some(rewritten) = remap_parent_header(&String::from_utf8_lossy(&raw), files)? {
+        write_received_transcript(file, archived, rewritten)?;
     }
+    Ok(links_older_history(&raw))
 }
 
 fn commit(context: &CommandContext<'_>) -> ReceiveResult {
@@ -485,6 +484,16 @@ fn commit(context: &CommandContext<'_>) -> ReceiveResult {
     Ok(())
 }
 
+/// Whether the transcript is a shortened copy whose older entries stay in an archive.
+fn links_older_history(transcript: &[u8]) -> bool {
+    transcript.split(|byte| *byte == b'\n').nth(1).is_some_and(|root| {
+        parse_lossless(&*String::from_utf8_lossy(root))
+            .ok()
+            .and_then(|root| root.get("customType").and_then(JsValue::as_string).cloned())
+            .is_some_and(|custom_type| custom_type == "older_history")
+    })
+}
+
 fn persist_received_files(files: &[ReceivingFile]) -> Result<Option<JsString>, ReceiveError> {
     if let Some(incomplete) = files.iter().find(|file| file.written != file.moved.size) {
         return Err(protocol_error(
@@ -497,14 +506,17 @@ fn persist_received_files(files: &[ReceivingFile]) -> Result<Option<JsString>, R
             ),
         ));
     }
+    let mut replaced_ids = HashSet::new();
     for file in files {
-        map_parent_header(file, files)?;
+        if !map_parent_header(file, files)? {
+            replaced_ids.insert(file.moved.metadata.id.clone());
+        }
     }
     for file in files {
         fs::rename(encode_node_utf8(&file.temp_path), encode_node_utf8(&file.target_path))
             .map_err(|error| node_fs_dest_error(&error, "rename", &file.temp_path, &file.target_path))?;
     }
-    remove_archived_copies(files)?;
+    remove_archived_copies(files, &replaced_ids)?;
     for file in files {
         register_file(file, files)?;
     }

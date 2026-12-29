@@ -25,6 +25,8 @@
 
 ### Large sessions
 - [x] Above the full-copy byte limit, send a new transcript with an `older_history` root and the current branch from the latest compaction.
+- [x] Send the sub-agent transcripts unchanged with the new main transcript. (2026-12-29)
+- [x] Keep every archived copy on the receiving machine when the arriving transcript has an `older_history` root, because such an archive can be the only full transcript. (2026-12-29)
 - [x] Refuse a large session without a compaction with `no_compaction`.
 
 ### Folder and dry run
@@ -57,6 +59,7 @@
 - `crates/pi-coding-agent/tests/server_remote/move_eligibility.rs` — `a_running_turn_is_not_moved`, `a_compacting_session_is_not_moved` and `sub_agents_background_jobs_and_external_writers_block_a_move` exercise real hub and spoke daemons, verify `not_idle` reasons, and check the source transcript remains and the target has no session.
 - `crates/pi-coding-agent/tests/server_command/move_session.rs` — `move_streams_one_mebibyte_chunks_one_acknowledgement_at_a_time` records the source frames (chunks of 1 048 576, 1 048 576 and 12 346 bytes at contiguous offsets, never two target requests in flight); `move_receive_discards_partial_files_on_incomplete_commit_and_abort` asserts native protocol results and partial-file contents and cleanup.
 - `crates/pi-coding-agent/tests/server_command/move_session.rs` — `move_refuses_legacy_worktree_plan_without_creating_a_folder` checks the error and verifies that neither target folder exists.
+- `crates/pi-coding-agent/tests/server_command/move_session.rs` — `compacted_move_sends_sub_agents_and_its_return_keeps_the_full_archive` moves a compacted session with a sub-agent and sends the recorded transfer back.
 - `crates/pi-coding-agent/tests/server_move_folder.rs` — `clean_repository_is_cloned_but_linked_worktree_is_refused` checks the cloned branch and contents and the refusal to recreate a linked worktree.
 - `crates/pi-coding-agent/tests/server_move_tail.rs`
 

@@ -163,20 +163,20 @@ pub(super) async fn move_files(
     older_history: &OlderHistory,
 ) -> Result<JsString, MoveError> {
     let files = collect_files(&session.session_path)?;
+    let total_bytes = files.iter().map(|file| file.size).sum();
+    let mut transfer_files = files
+        .into_iter()
+        .map(|moved| TransferFile {
+            read_path: moved.source_path.clone(),
+            moved,
+        })
+        .collect::<Vec<_>>();
     if matches!(mode, MoveMode::Full) {
-        let transfer_files = files
-            .into_iter()
-            .map(|moved| TransferFile {
-                read_path: moved.source_path.clone(),
-                moved,
-            })
-            .collect::<Vec<_>>();
         return transfer(request, to_host_id, &transfer_files).await;
     }
-    let total_bytes = files.iter().map(|file| file.size).sum();
-    let main = files
-        .into_iter()
-        .next()
+    let main = transfer_files
+        .first()
+        .map(|file| file.moved.clone())
         .ok_or_else(|| error("not_found", "The session transcript is missing"))?;
     let tail = require_tail(&session.session_path, total_bytes).await?;
     let random_id =
@@ -187,8 +187,8 @@ pub(super) async fn move_files(
         .into_owned()
         .into();
     let result = async {
-        let file = write_tail_transfer_file(main, tail, older_history.clone(), temp_path.clone()).await?;
-        transfer(request, to_host_id, &[file]).await
+        transfer_files[0] = write_tail_transfer_file(main, tail, older_history.clone(), temp_path.clone()).await?;
+        transfer(request, to_host_id, &transfer_files).await
     }
     .await;
     let _ = tokio::fs::remove_file(encode_node_utf8(&temp_path)).await;
