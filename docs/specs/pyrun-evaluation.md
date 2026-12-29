@@ -31,6 +31,8 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 - [x] Return explicit `null` as a handled Pi result, omit `result` for an unhandled request, and return bridge errors as error replies.
 - [x] Every `pi_request` carries an `id`, and its reply echoes that `id`. Replies may arrive in any order. A runner `pi_request` without an `id` fails the evaluation. pyrun-jsonl lets several threads in one evaluation call `pi.*` at the same time and gives each thread its own reply (user decision 2026-12-15; `pyrun_extension::part_1::concurrent_pi_requests_are_answered_by_id_in_any_order`).
 
+`pi.compact(...)` returns `{"started": true}` to acknowledge the request, not to confirm completion. The foreground turn can report `Agent run aborted` even if compaction succeeds. Before retrying, check the saved session JSONL for a new `compaction` entry from that request.
+
 ### Detached evaluation
 
 - [x] In a persisted RPC session, `detach_running_tool` returns `detached: true` for a running model-issued `pyrun_eval` call, and the same background job completes (`main_process::rpc_detaches_model_pyrun_and_background_job_completes`).
