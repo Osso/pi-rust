@@ -29,7 +29,9 @@ impl fmt::Display for ServerWireError {
         let message = match self {
             #[cfg(windows)]
             Self::RuntimeDirectoryRequired => "LOCALAPPDATA is required for pi server",
-            #[cfg(unix)]
+            #[cfg(target_os = "macos")]
+            Self::RuntimeDirectoryRequired => "HOME or XDG_RUNTIME_DIR is required for pi server",
+            #[cfg(all(unix, not(target_os = "macos")))]
             Self::RuntimeDirectoryRequired => "XDG_RUNTIME_DIR is required for pi server",
             Self::OutputBufferTooLarge => "Output buffer exceeds 64 MiB",
             Self::FrameTooLarge => "Frame exceeds 64 MiB",
@@ -68,6 +70,28 @@ pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
     ]
 }
 
+/// macOS Terminal and launchd use the same private directory even without an XDG session.
+#[cfg(any(target_os = "macos", test))]
+fn macos_runtime_directory(configured: Option<JsString>, home: Option<JsString>) -> Option<JsString> {
+    configured.or_else(|| {
+        home.filter(|path| !path.is_empty())
+            .map(|path| crate::utils::paths::node_join(path, ".local/state/pi-runtime"))
+    })
+}
+
+#[test]
+fn macos_terminal_and_launchd_share_a_runtime_directory() {
+    let home = JsString::from("/Users/test");
+    let launchd = JsString::from("/Users/test/.local/state/pi-runtime");
+    assert_eq!(macos_runtime_directory(None, Some(home.clone())), Some(launchd.clone()));
+    assert_eq!(macos_runtime_directory(Some(launchd.clone()), None), Some(launchd));
+    assert_eq!(
+        macos_runtime_directory(Some("/private/run".into()), Some(home)),
+        Some("/private/run".into())
+    );
+    assert_eq!(macos_runtime_directory(None, Some("".into())), None);
+}
+
 /// Unix uses XDG_RUNTIME_DIR. Windows names the local pipe under LOCALAPPDATA.
 pub fn socket_path() -> Result<PathBuf, ServerWireError> {
     let key = if cfg!(windows) {
@@ -75,9 +99,10 @@ pub fn socket_path() -> Result<PathBuf, ServerWireError> {
     } else {
         "XDG_RUNTIME_DIR"
     };
-    let runtime_directory = pi_js_compat::process_env::get_native(key)
-        .filter(|directory| !directory.is_empty())
-        .ok_or(ServerWireError::RuntimeDirectoryRequired)?;
+    let configured = pi_js_compat::process_env::get_native(key).filter(|directory| !directory.is_empty());
+    #[cfg(target_os = "macos")]
+    let configured = macos_runtime_directory(configured, pi_js_compat::process_env::get_native("HOME"));
+    let runtime_directory = configured.ok_or(ServerWireError::RuntimeDirectoryRequired)?;
     // `path.join` normalizes the runtime directory (`..`, repeated separators).
     let socket = crate::utils::paths::node_join(crate::utils::paths::node_join(runtime_directory, "pi"), "server.sock");
     Ok(PathBuf::from(encode_node_utf8(&socket)))
