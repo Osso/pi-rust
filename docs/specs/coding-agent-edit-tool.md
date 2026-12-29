@@ -23,8 +23,12 @@ The [agent-core Edit record](edit.md) is a separate module.
   original name/code, empty messages/names and failing JSON code coercion.
   `custom_operation_errors::gap_e_edit_access_error_selection_at_execution_boundary`.
 - [x] When an old text is missing but occurs exactly once with other whitespace or commas, refuse the
-  edit and show the current lines in the error.
-  `edit_diff::missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas`.
+  edit and show the line range and the full matched span in the error. Show up to 160 UTF-16 code
+  units of surrounding text on each side, stopping at the line boundary. Mark omitted line text
+  with an ellipsis without splitting a surrogate pair. Do not show an excerpt for ambiguous matches.
+  `edit_diff::missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas`,
+  `edit_diff::missing_text_error_bounds_long_json_context_at_utf16_boundaries`, and
+  `edit_diff::missing_text_error_keeps_the_full_multiline_match_with_bounded_context`.
 - [x] Apply edits and return the diff, patch, and details. Preserve the BOM in the file and patch.
 - [x] Preserve Node byte decoding and filesystem effects across the full default filesystem
   corpus.

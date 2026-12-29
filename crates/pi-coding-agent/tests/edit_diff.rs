@@ -348,3 +348,49 @@ fn missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas()
         .expect_err("no exact match");
     assert!(!ambiguous.to_string().contains("other whitespace"), "{ambiguous}");
 }
+
+#[test]
+fn missing_text_error_bounds_long_json_context_at_utf16_boundaries() {
+    let actual = "Terminal wakes consume pending terminal notifications.\"";
+    let old_text = format!("{actual},");
+    // The 160-unit cutoff falls between the two units of each emoji.
+    let intact_context_units = 159;
+    let before = "l".repeat(intact_context_units);
+    let next_key = "],\"padding\":\"";
+    let after = format!("{next_key}{}", "r".repeat(intact_context_units - next_key.len()));
+    let content = format!(
+        "\n{{\"text\":[\"{}😀{before}{actual}{after}🦀{}\"]}}\n",
+        "x".repeat(8193),
+        "y".repeat(200),
+    );
+    let error = apply_edits_to_normalized_content(content, &edits(&[(&old_text, "x")]), "f.json")
+        .expect_err("a missing comma must not be ignored during editing");
+    let message = error
+        .message
+        .to_utf8()
+        .expect("the excerpt must not split surrogate pairs");
+    assert_eq!(
+        message,
+        format!(
+            "Could not find the exact text in f.json. The old text must match exactly including all whitespace and newlines.\n\nLines 2-2 have this text with other whitespace or commas:\n…{before}{actual}{after}…"
+        )
+    );
+}
+
+#[test]
+fn missing_text_error_keeps_the_full_multiline_match_with_bounded_context() {
+    let before = "l".repeat(160);
+    let after = "r".repeat(160);
+    let payload = "a".repeat(350);
+    let actual = format!("call(\"{payload}\",\n    last)");
+    let content = format!("start\nextra{before}{actual}{after}extra\nend\n");
+    let old_text = format!("call(\"{payload}\", last)");
+    let error = apply_edits_to_normalized_content(content, &edits(&[(&old_text, "x")]), "f.rs")
+        .expect_err("different whitespace must not be ignored during editing");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "Could not find the exact text in f.rs. The old text must match exactly including all whitespace and newlines.\n\nLines 2-3 have this text with other whitespace or commas:\n…{before}{actual}{after}…"
+        )
+    );
+}

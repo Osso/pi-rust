@@ -2,7 +2,7 @@
 
 use super::*;
 use pi_js_compat::string::is_js_whitespace_unit;
-use pi_js_compat::unicode::LINE_FEED;
+use pi_js_compat::unicode::{LINE_FEED, is_high_surrogate, is_low_surrogate};
 
 pub fn empty_old_text_error(path: impl Into<JsString>, edit_index: usize, total_edits: usize) -> EditError {
     let path = path.into();
@@ -45,7 +45,7 @@ fn units_kept_by_formatters(text: &JsString) -> (Vec<usize>, Vec<u16>) {
         .unzip()
 }
 
-/// Shows the current lines when the old text occurs once with other whitespace or commas.
+/// Shows the current text when the old text occurs once with other whitespace or commas.
 fn format_reformatted_match(content: &JsString, old_text: &JsString) -> JsString {
     let (offsets, content_units) = units_kept_by_formatters(content);
     let (_, old_units) = units_kept_by_formatters(old_text);
@@ -59,12 +59,41 @@ fn format_reformatted_match(content: &JsString, old_text: &JsString) -> JsString
     let (Some((first, _)), None) = (matches.next(), matches.next()) else {
         return JsString::default();
     };
-    let start_line = line_number_at_offset(content, offsets[first]);
-    let end_line = line_number_at_offset(content, offsets[first + old_units.len() - 1]);
-    let lines = content.split('\n').skip(start_line - 1).take(end_line - start_line + 1);
+    let start = offsets[first];
+    let last = offsets[first + old_units.len() - 1];
+    let start_line = line_number_at_offset(content, start);
+    let end_line = line_number_at_offset(content, last);
     JsString::from(format!(
         "\n\nLines {start_line}-{end_line} have this text with other whitespace or commas:\n"
-    )) + JsString::join(lines, "\n")
+    )) + format_reformatted_excerpt(content, start, last + 1)
+}
+
+fn format_reformatted_excerpt(content: &JsString, start: usize, end: usize) -> JsString {
+    let units = content.units();
+    let limit = DEFAULT_CONTEXT_LINE_MAX_LENGTH;
+    // Inspect one extra unit on each side to detect omitted text and split pairs.
+    let left = start.saturating_sub(limit + 1);
+    let right = (end + limit + 1).min(units.len());
+    let is_line_feed = |&unit: &u16| unit == LINE_FEED;
+    let leading = units[left..start].rsplit(is_line_feed).next().unwrap_or_default();
+    let trailing = units[end..right].split(is_line_feed).next().unwrap_or_default();
+    let omit_leading = leading.len() > limit;
+    let omit_trailing = trailing.len() > limit;
+    let mut excerpt_start = start - leading.len().min(limit);
+    let mut excerpt_end = end + trailing.len().min(limit);
+    if omit_leading && splits_surrogate_pair(units, excerpt_start) {
+        excerpt_start += 1;
+    }
+    if omit_trailing && splits_surrogate_pair(units, excerpt_end) {
+        excerpt_end -= 1;
+    }
+    let prefix = if omit_leading { "…" } else { "" };
+    let suffix = if omit_trailing { "…" } else { "" };
+    JsString::from(prefix) + content.slice(excerpt_start, excerpt_end) + suffix
+}
+
+fn splits_surrogate_pair(units: &[u16], boundary: usize) -> bool {
+    is_high_surrogate(units[boundary - 1]) && is_low_surrogate(units[boundary])
 }
 
 const DEFAULT_DUPLICATE_CONTEXT_MATCHES: usize = 5;
