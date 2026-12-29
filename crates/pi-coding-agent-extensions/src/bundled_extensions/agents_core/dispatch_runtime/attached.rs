@@ -15,7 +15,8 @@ pub fn dispatch_attached_session_agent(
     let dispatch_input = input.clone();
     let dispatch_runtime = Arc::clone(&reserved_runtime);
     let dispatched = start_tool_dispatch(&StartToolDispatchInput {
-        agent: target.clone(),
+        agent: target,
+        ownerships: Arc::clone(&input.ownerships),
         desktop_notifier: Arc::clone(&input.desktop_notifier),
         dispatch: Arc::new(move || {
             dispatch_reserved_attached_child_session(
@@ -30,7 +31,6 @@ pub fn dispatch_attached_session_agent(
         store: Arc::clone(&input.store),
         waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
     });
-    release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &target.id);
     Ok(Some(dispatched))
 }
 

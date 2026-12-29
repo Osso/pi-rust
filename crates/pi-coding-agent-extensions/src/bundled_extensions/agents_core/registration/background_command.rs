@@ -221,7 +221,6 @@ fn start_background_dispatch(
         ctx,
         created_session,
     );
-    dispatch_runtime::release_ownership_after_dispatch(&background.dispatches, &background.ownerships, &agent.id);
     notify_background_dispatch(promise, &background.handles, ctx);
     background.store.get_agent(&agent.id).unwrap_or(agent)
 }
@@ -282,6 +281,7 @@ fn track_background_agent_dispatch(
             store: Arc::clone(&background.store),
         }),
         dispatches: Arc::clone(&background.dispatches),
+        ownerships: Arc::clone(&background.ownerships),
         handles: Some(Arc::clone(&background.handles)),
         reserved_runtime: runtime,
         store: Arc::clone(&background.store),

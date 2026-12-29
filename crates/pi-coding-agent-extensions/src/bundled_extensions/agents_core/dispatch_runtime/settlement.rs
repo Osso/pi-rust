@@ -75,19 +75,3 @@ pub(super) async fn acknowledge_cancelled_runtime(
         }
     }
 }
-
-pub fn release_ownership_after_dispatch(
-    dispatches: &ActiveAgentDispatches,
-    ownerships: &Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
-    agent_id: &JsString,
-) {
-    let dispatch = dispatches.lock().expect("dispatches").get(agent_id).cloned();
-    if let Some(dispatch) = dispatch {
-        let ownerships = Arc::clone(ownerships);
-        let agent_id = agent_id.to_owned();
-        tokio::spawn(async move {
-            let _ = dispatch.await;
-            ownerships.lock().expect("ownerships").remove(&agent_id);
-        });
-    }
-}

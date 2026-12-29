@@ -184,11 +184,23 @@ async fn shut_down_agents_runtime(
     }
     registration.store.invalidate_in_flight_dispatches();
     abort_session_runtimes(registration, &sessions_to_leave_running(registration, event.reason));
+    if event.reason != SessionShutdownReason::Quit {
+        finish_child_dispatches(&registration.active_dispatches).await;
+    }
     close_all_waiting_desktop_notifications(registration);
     registration.background_sessions.lock().expect("sessions").clear();
     registration.active_dispatches.lock().expect("dispatches").clear();
     release_owners_on_shutdown(&registration.store)?;
     Ok(None)
+}
+
+/// Recovery reuses agent IDs and transcript paths. Finish the old writers first.
+async fn finish_child_dispatches(dispatches: &ActiveAgentDispatches) {
+    let pending: Vec<_> = dispatches.lock().expect("dispatches").values().cloned().collect();
+    for dispatch in pending {
+        // The dispatch task reports errors. Here we only need to wait for its cleanup.
+        drop(dispatch.await);
+    }
 }
 
 /// Sub-agents that wait for resumable tool calls when the process is about to exit. The runner of

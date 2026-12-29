@@ -69,6 +69,7 @@ pub struct AttachSessionDispatchInput {
 
 pub struct StartToolDispatchInput {
     pub agent: AgentSnapshot,
+    pub ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
     pub desktop_notifier: Arc<dyn DesktopNotifier>,
     pub dispatch:
         Arc<dyn Fn() -> BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>> + Send + Sync>,
@@ -81,6 +82,7 @@ pub struct StartToolDispatchInput {
 
 pub struct TrackAgentDispatchInput {
     pub agent: AgentSnapshot,
+    pub ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
     pub dispatch: BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>>,
     pub dispatches: ActiveAgentDispatches,
     pub handles: Option<BackgroundSessionHandles>,
@@ -117,6 +119,7 @@ fn track_tool_dispatch(input: &StartToolDispatchInput) -> Option<SharedDispatch>
     let _tracked = track_agent_dispatch(TrackAgentDispatchInput {
         agent: input.agent.clone(),
         dispatch: (input.dispatch)(),
+        ownerships: Arc::clone(&input.ownerships),
         dispatches: Arc::clone(&input.dispatches),
         handles: input.handles.clone(),
         reserved_runtime: Arc::clone(&input.reserved_runtime),
@@ -192,6 +195,7 @@ pub fn track_agent_dispatch(
         if let Some(handles) = handles.as_ref() {
             handles.lock().expect("handles").remove(&agent.id);
         }
+        input.ownerships.lock().expect("ownerships").remove(&agent.id);
         dispatches.lock().expect("dispatches").remove(&agent.id);
         result
     });
@@ -632,7 +636,6 @@ mod attached;
 mod settlement;
 mod waiting_notifications;
 pub use attached::dispatch_attached_session_agent;
-pub use settlement::release_ownership_after_dispatch;
 use settlement::{acknowledge_cancelled_runtime, finalize_reserved_runtime};
 pub use waiting_notifications::close_waiting_desktop_notification;
 use waiting_notifications::{

@@ -30,7 +30,7 @@ use super::attach_session_lookup::{AttachSessionInfo, find_attach_sessions_by_id
 use super::control_runtime::OwnedAgentRuntime;
 use super::dispatch_runtime::{
     ActiveAgentDispatches, BackgroundSessionHandles, StartToolDispatchInput, WaitingDesktopNotificationHandles,
-    dispatch_attached_session_agent, release_ownership_after_dispatch, run_agent_session, start_tool_dispatch,
+    dispatch_attached_session_agent, run_agent_session, start_tool_dispatch,
 };
 use super::lifecycle_runtime::{create_lifecycle_coordinator, publish_coordinator_snapshot, runtime_process_identity};
 use super::remote_child_session::{create_remote_attached_session_factory, create_remote_child_session_factory};
@@ -525,13 +525,13 @@ fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> (Ag
         agent: spawn.running_agent.clone(),
         desktop_notifier: Arc::clone(&input.desktop_notifier),
         dispatch: spawned_agent_dispatch(input, &spawn),
+        ownerships: Arc::clone(&input.ownerships),
         dispatches: Arc::clone(&input.dispatches),
         handles: input.handles.clone(),
         reserved_runtime: Arc::clone(&spawn.runtime),
         store: Arc::clone(&input.store),
         waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
     });
-    release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
     let dispatched_agent_id = agent.id.clone();
     let result = spawned_agent_result(input, &agent, spawn.spawn.prepared.context);
     (result, dispatched_agent_id)
