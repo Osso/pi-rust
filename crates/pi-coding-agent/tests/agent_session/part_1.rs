@@ -499,6 +499,42 @@ async fn wait_for_idle_spans_retry_backoff_and_queued_continuation() {
     fixture.session.dispose();
 }
 
+#[tokio::test(start_paused = true)]
+async fn aborting_a_retried_request_reports_the_retry_as_cancelled() {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": 1, "maxBackoffMs": 1},
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let retry_ends = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&retry_ends);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::AutoRetryEnd(event) = event {
+            sink.lock().unwrap().push((event.success, event.final_error.clone()));
+        }
+    }));
+    let overloaded = FauxAssistantMessageOptions {
+        stop_reason: Some(pi_ai::StopReason::Error),
+        error_message: Some("overloaded_error".into()),
+        ..Default::default()
+    };
+    fixture
+        .faux
+        .set_responses(vec![faux_assistant_message("", overloaded).into(), pending_response()]);
+    let session = fixture.session.clone();
+    let turn = tokio::spawn(async move { session.prompt("Work", Default::default()).await });
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    wait_for_faux_calls(&fixture, 2).await;
+    fixture.session.abort().await.unwrap();
+    turn.await.unwrap().unwrap();
+    assert_eq!(
+        *retry_ends.lock().unwrap(),
+        [(false, Some(JsString::from("Retry cancelled")))]
+    );
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn repin_short_length_stop_below_threshold_does_not_force_overflow_compaction() {
     let settings = serde_json::from_value(json!({"compaction": {"keepRecentMessages": 1}})).unwrap();

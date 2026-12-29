@@ -74,11 +74,12 @@ impl AgentSession {
         if attempt == 0 {
             return;
         }
+        let aborted = message.stop_reason == StopReason::Aborted;
         self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
             event_type: "auto_retry_end",
-            success: true,
+            success: !aborted,
             attempt,
-            final_error: None,
+            final_error: aborted.then(|| "Retry cancelled".into()),
         }));
         self.inner.retry_attempt.store(0, Ordering::SeqCst);
     }
