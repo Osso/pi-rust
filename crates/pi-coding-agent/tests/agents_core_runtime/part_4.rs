@@ -642,26 +642,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
     .await
     .expect("extension");
 
-    let registration_order: Vec<String> = extension.read().tools.keys().cloned().collect();
-    assert_eq!(
-        registration_order,
-        [
-            "spawn_agent",
-            "set_agent_model",
-            "list_agents",
-            "attach_session_agent",
-            "wait_agent",
-            "close_agent",
-            "steer_agent",
-            "rename_agent",
-            "agent_viewer",
-            "send_agent_message",
-            "contact_parent",
-            "ask_questions",
-            "manage_questions",
-            "answer_question",
-        ]
-    );
+    assert_registration_order(extension.read().tools.keys().map(String::as_str));
     let spawn = extension
         .read()
         .tools
@@ -736,4 +717,26 @@ async fn registration_exposes_the_source_tools_and_commands() {
     );
     assert_attach_tool_registration(&extension);
     assert_wait_and_background_command_registration(&extension);
+}
+
+fn assert_registration_order<'a>(names: impl Iterator<Item = &'a str>) {
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        [
+            "spawn_agent",
+            "set_agent_model",
+            "list_agents",
+            "attach_session_agent",
+            "wait_agent",
+            "close_agent",
+            "steer_agent",
+            "rename_agent",
+            "agent_viewer",
+            "send_agent_message",
+            "contact_parent",
+            "ask_questions",
+            "manage_questions",
+            "answer_question",
+        ]
+    );
 }
