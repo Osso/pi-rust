@@ -334,6 +334,8 @@ impl AgentSession {
         from_hook: Option<bool>,
         duration_ms: f64,
     ) -> Result<crate::core::compaction::CompactionResult, AgentSessionError> {
+        // Generate the summary with the old prompt, then read rules before committing the new context.
+        self.inner.resource_loader.refresh_rules().map_err(error)?;
         let source = compact_result.source.clone();
         let details = compact_result.details.clone();
         let compacted_result_tokens = compact_result.compacted_result_tokens;
