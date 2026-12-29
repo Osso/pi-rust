@@ -17,6 +17,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ### Rule files
 
 - [x] Load only regular `.md` files, follow symlinks to regular files, skip directories, dangling symlinks, and self-referential symlinks, sort names by UTF-16 code units, trim contents, and omit empty files.
+- [x] A rule-only refresh replaces both the loaded file list and the combined rule text. It drops deleted rules without reloading other resources. See [when compaction refreshes rules](coding-agent-system-prompt.md).
 
 ### Skills
 
@@ -64,7 +65,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners`
+- `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners` and `rules_refresh_from_disk_without_reloading_other_resources`.
 - `crates/pi-coding-agent/tests/skills.rs`
 - `crates/pi-coding-agent/tests/skill_metadata_memory.rs` — retained metadata and memory across repeated loads.
 - `crates/pi-coding-agent/tests/package_manager.rs`
