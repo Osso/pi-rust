@@ -7,8 +7,10 @@ use std::time::Duration;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+use crate::utils::child_process::keep_output_tail;
 
 const EXIT_WAIT: Duration = Duration::from_secs(5);
 const STDERR_TAIL_BYTES: usize = 2_000;
@@ -50,7 +52,7 @@ impl AcpClient {
         let stdout = child.stdout.take().ok_or("ACP stdout is missing")?;
         let stderr = child.stderr.take().ok_or("ACP stderr is missing")?;
         let stderr_tail = Arc::new(Mutex::new(Vec::new()));
-        tokio::spawn(keep_tail(stderr, Arc::clone(&stderr_tail)));
+        tokio::spawn(keep_output_tail(stderr, Arc::clone(&stderr_tail), STDERR_TAIL_BYTES));
         Ok(Self {
             child,
             stdin,
@@ -155,16 +157,6 @@ impl AcpClient {
 impl Drop for AcpClient {
     fn drop(&mut self) {
         self.kill_group();
-    }
-}
-
-async fn keep_tail(mut stderr: tokio::process::ChildStderr, tail: Arc<Mutex<Vec<u8>>>) {
-    let mut buffer = [0_u8; 1024];
-    while let Ok(read @ 1..) = stderr.read(&mut buffer).await {
-        let mut tail = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        tail.extend_from_slice(&buffer[..read]);
-        let excess = tail.len().saturating_sub(STDERR_TAIL_BYTES);
-        tail.drain(..excess);
     }
 }
 

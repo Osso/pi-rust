@@ -6,6 +6,14 @@ use pi_coding_agent::utils::child_process::{
 };
 
 #[tokio::test]
+async fn an_output_tail_keeps_only_the_last_bytes() {
+    let tail = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = "x".repeat(50_000) + "disk is full";
+    pi_coding_agent::utils::child_process::keep_output_tail(output.as_bytes(), tail.clone(), 14).await;
+    assert_eq!(*tail.lock().unwrap(), b"xxdisk is full");
+}
+
+#[tokio::test]
 async fn captures_output_and_exit_code() {
     let mut child = spawn_process(
         "sh",

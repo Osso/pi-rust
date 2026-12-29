@@ -16,7 +16,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::core::extensions::types::{BoxFuture, HandlerError};
-use crate::utils::child_process::{exit_signal_name, node_spawn_error_message};
+use crate::utils::child_process::{exit_signal_name, keep_output_tail, node_spawn_error_message};
 use crate::utils::secret_filter::SecretFilter;
 
 mod console_masking;
@@ -31,6 +31,8 @@ pub use wire::{
     CanonicalPyrunApprovalRequest, CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult,
     CanonicalPyrunProgressUpdate,
 };
+
+const STDERR_TAIL_BYTES: usize = 64 * 1024;
 
 /// `undefined` (no handler result) is `None`; a JSON `null` result is `Some(Value::Null)`.
 pub type PyrunPiRequestHandler =
@@ -303,7 +305,8 @@ impl PyrunRunner {
             result = read_runner_result(stdout, &stdin, &callbacks) => result,
             result = send_request => result,
             status = process.wait() => {
-                let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).trim();
+                let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                let stderr = JsString::from(String::from_utf8_lossy(&stderr).as_ref()).trim();
                 Err(runner_exit_error(&status, &stderr))
             }
         }
@@ -406,18 +409,10 @@ async fn read_runner_result(
     std::future::pending().await
 }
 
-fn spawn_runner_stderr_reader(stderr: ChildStderr) -> Arc<Mutex<JsString>> {
-    let buffer = Arc::new(Mutex::new(JsString::default()));
-    let output = Arc::clone(&buffer);
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let mut output = output.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            output.push_str(&line);
-            output.push_str("\n");
-        }
-    });
-    buffer
+fn spawn_runner_stderr_reader(stderr: ChildStderr) -> Arc<Mutex<Vec<u8>>> {
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    tokio::spawn(keep_output_tail(stderr, Arc::clone(&tail), STDERR_TAIL_BYTES));
+    tail
 }
 
 fn runner_exit_error(status: &std::io::Result<std::process::ExitStatus>, stderr: &JsString) -> PyrunRunnerError {

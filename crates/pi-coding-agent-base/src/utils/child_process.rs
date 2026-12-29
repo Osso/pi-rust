@@ -1,7 +1,7 @@
 use std::io;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -32,6 +32,17 @@ pub type ProcessDataCallback =
 pub type ProcessStreamDataCallback = std::sync::Arc<
     dyn Fn(ProcessStream, &[u8]) -> Result<(), pi_js_compat::callback_error::CallbackError> + Send + Sync,
 >;
+
+/// Reads a stream to its end and keeps only its last `limit` bytes in `tail`.
+pub async fn keep_output_tail(mut reader: impl AsyncRead + Unpin, tail: Arc<Mutex<Vec<u8>>>, limit: usize) {
+    let mut bytes = [0; READ_BUFFER_BYTES];
+    while let Ok(count @ 1..) = reader.read(&mut bytes).await {
+        let mut tail = tail.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        tail.extend_from_slice(&bytes[..count]);
+        let excess = tail.len().saturating_sub(limit);
+        tail.drain(..excess);
+    }
+}
 
 /// Read Node-style data chunks, repairing UTF-8 separately for each read.
 pub async fn read_utf8_chunks(mut reader: impl AsyncRead + Unpin) -> io::Result<String> {
