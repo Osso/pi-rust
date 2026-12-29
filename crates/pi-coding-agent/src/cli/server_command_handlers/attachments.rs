@@ -11,14 +11,28 @@ pub(super) async fn handle_attach_session(context: &CommandContext<'_>) -> Resul
     let Some(mode) = requested_attachment_mode(context) else {
         return Ok(());
     };
-    let (session_id, runtime_id) = worker_details(&worker);
+    let (session_id, _) = worker_details(&worker);
     if !register_client_attachment(context, &worker, &session_id, mode) {
         return Ok(());
     }
-    let (snapshot, watermark) = collect_attach_snapshot(&worker).await?;
+    let answered = answer_attach(context, &worker, mode).await;
+    if answered.is_err() {
+        remove_client_attachment(context.client, &session_id);
+        remove_client_from_worker(&worker, context.client);
+    }
+    answered
+}
+
+async fn answer_attach(
+    context: &CommandContext<'_>,
+    worker: &SharedWorker,
+    mode: AttachmentMode,
+) -> Result<(), JsString> {
+    let (session_id, runtime_id) = worker_details(worker);
+    let (snapshot, watermark) = collect_attach_snapshot(worker).await?;
+    let session = find_session_summary(context.state, &session_id)?;
     let first_sequence = watermark.saturating_add(1);
     flush_buffered_events(context.client, &session_id, &runtime_id, first_sequence);
-    let session = find_session_summary(context.state, &session_id)?;
     context.respond(attach_response(session, runtime_id, first_sequence, mode, snapshot));
     Ok(())
 }
@@ -301,6 +315,16 @@ pub(super) fn remove_client_from_worker(worker: &SharedWorker, client: &Arc<std:
         .retain(|attached| !Arc::ptr_eq(attached, client));
 }
 
+fn remove_client_attachment(client: &Arc<std::sync::Mutex<Client>>, session_id: &JsString) {
+    client
+        .lock()
+        .expect("client lock")
+        .attachments
+        .lock()
+        .expect("client attachments lock")
+        .shift_remove(session_id);
+}
+
 pub(super) fn clear_client_attachments(client: &Arc<std::sync::Mutex<Client>>) {
     client
         .lock()
@@ -333,6 +357,34 @@ mod tests {
     use super::*;
     use crate::cli::server_worker::{parse_worker_line, test_worker};
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn a_failed_attach_leaves_control_free() {
+        let state = crate::cli::server_daemon::test_mailbox_state();
+        // This worker has no input pipe, so it cannot answer the snapshot requests.
+        let worker = test_worker();
+        worker.lock().unwrap().session_id = "session".into();
+        state.workers.lock().unwrap().insert("session".into(), worker.clone());
+        let (send, mut frames) = tokio::sync::mpsc::unbounded_channel();
+        let client = Arc::new(Mutex::new(Client {
+            send: Arc::new(move |frame| send.send(frame).unwrap()),
+            attachments: Mutex::default(),
+            subscriptions: Mutex::default(),
+            hub_client: None,
+            via_hub_link: false,
+            peer: crate::cli::server_command::ClientPeer::User,
+            peer_details: Default::default(),
+        }));
+        let attach =
+            pi_js_compat::js_json!({"id":"attach","type":"attach_session","sessionId":"session","mode":"control"});
+        handle_command(attach.into_object().unwrap(), client.clone(), &state).await;
+        assert_eq!(
+            frames.try_recv().unwrap()["error"]["code"],
+            pi_js_compat::js_json!("server_error")
+        );
+        assert!(worker.lock().unwrap().clients.is_empty());
+        assert!(client.lock().unwrap().attachments.lock().unwrap().is_empty());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn live_and_buffered_clients_receive_the_same_ordered_events_after_the_watermark() {
