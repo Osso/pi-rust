@@ -1,15 +1,20 @@
 use super::*;
 
 const FOLLOW_UP: &str = "Check the domain transfer status";
+const APPROVED_REMINDER_PROMPT: &str =
+    "I approve a reminder to check the transfer later. Keep working in the meantime.";
+const REMINDER_IDLE_MS: u64 = 300_000;
+const REMINDER_LEAD: Duration = Duration::from_secs(3_600);
+const REMINDER_OBSERVATION: Duration = Duration::from_secs(2);
 
-async fn request_schedule(
+async fn begin_schedule_turn(
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     provider: &MockProvider,
-    at: jiff::Timestamp,
+    prompt: &str,
     goal: Option<&str>,
 ) -> tokio::net::TcpStream {
-    worker_rpc(client, session, json!({"type":"prompt","message":"Schedule the check"})).await;
+    worker_rpc(client, session, json!({"type":"prompt","message":prompt})).await;
     let (stream, context) = provider.request().await;
     assert!(
         context["tools"]
@@ -19,7 +24,7 @@ async fn request_schedule(
             .any(|tool| tool["function"]["name"] == "schedule_resume"),
         "missing schedule_resume"
     );
-    let stream = if let Some(objective) = goal {
+    if let Some(objective) = goal {
         reply_with_tool(
             stream,
             "goal",
@@ -33,7 +38,17 @@ async fn request_schedule(
         stream
     } else {
         stream
-    };
+    }
+}
+
+async fn request_schedule(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    provider: &MockProvider,
+    at: jiff::Timestamp,
+    goal: Option<&str>,
+) -> tokio::net::TcpStream {
+    let stream = begin_schedule_turn(client, session, provider, "Schedule the check", goal).await;
     reply_with_tool(
         stream,
         "schedule",
@@ -209,6 +224,166 @@ async fn an_interrupted_turn_that_cancelled_its_schedule_continues_after_a_resta
     reply_with_tool(stream, "end", "end_turn", json!({"reason":"done"}), Some("Done.")).await;
     drop(client);
     fixture.stop(&mut server).await;
+}
+
+async fn request_reminder(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    provider: &MockProvider,
+    at: jiff::Timestamp,
+    goal: Option<&str>,
+) -> tokio::net::TcpStream {
+    let stream = begin_schedule_turn(client, session, provider, APPROVED_REMINDER_PROMPT, goal).await;
+    reply_with_tool(
+        stream,
+        "reminder",
+        "schedule_resume",
+        json!({"at":at.to_string(),"prompt":FOLLOW_UP,"reminder":true}),
+        None,
+    )
+    .await;
+    let (stream, context) = provider.request().await;
+    assert_reminder_result(&context);
+    stream
+}
+
+fn assert_reminder_result(context: &serde_json::Value) {
+    let messages = context["messages"].as_array().unwrap();
+    assert!(
+        messages.iter().any(|message| {
+            let text = message["content"].as_str().unwrap_or_default();
+            message["role"] == "tool" && text.to_ascii_lowercase().starts_with("reminder scheduled.")
+        }),
+        "missing successful reminder tool result: {}",
+        context["messages"]
+    );
+}
+
+#[tokio::test]
+async fn an_approved_reminder_does_not_defer_an_active_goal() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap();
+    let at = jiff::Timestamp::now() + REMINDER_LEAD;
+    let stream = request_reminder(&mut client, &session, &provider, at, Some("Verify the transfer")).await;
+    let detach =
+        json!({"id":"detach","type":"detach_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, detach).await);
+    reply_with_tool(
+        stream,
+        "end",
+        "end_turn",
+        json!({"reason":"reminder scheduled"}),
+        Some("The reminder is scheduled."),
+    )
+    .await;
+
+    let (continuing, context) = provider.request().await;
+    assert_eq!(
+        count_user_text(&context, "Continue working toward the active goal."),
+        1,
+        "{}",
+        context["messages"]
+    );
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 0);
+    let summary = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(summary["owner"], "server");
+    assert_eq!(summary["runtimeInstanceId"], session["runtimeInstanceId"]);
+    let due: jiff::Timestamp = summary["scheduledResumeAt"].as_str().unwrap().parse().unwrap();
+    assert_eq!(due.as_millisecond(), at.as_millisecond());
+    drop(client);
+    fixture.stop(&mut server).await;
+    drop(continuing);
+}
+
+#[tokio::test]
+async fn an_approved_reminder_keeps_an_interrupted_turn_resumable_and_delivers_once() {
+    use pi_coding_agent::core::session_control_db::{list_scheduled_resumes, schedule_resume};
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap();
+    let at = jiff::Timestamp::now() + REMINDER_LEAD;
+    // Leave the tool's own turn interrupted, not a later goal-continuation turn.
+    let unanswered = request_reminder(&mut client, &session, &provider, at, None).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    drop(unanswered);
+
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
+    let (resumed, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, APPROVED_REMINDER_PROMPT), 1);
+    assert_reminder_result(&context);
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 0);
+    let restored = session_summary(&mut client, id).await.unwrap();
+    assert_ne!(restored["runtimeInstanceId"], session["runtimeInstanceId"]);
+    let [mut reminder]: [_; 1] = list_scheduled_resumes(&fixture.db())
+        .unwrap()
+        .try_into()
+        .expect("one reminder survived the restart");
+    assert!(reminder.reminder);
+    assert_eq!(reminder.session_id, id);
+    assert_eq!(reminder.due_ms, at.as_millisecond());
+    assert_eq!(reminder.prompt, FOLLOW_UP);
+
+    reply_with_tool(
+        resumed,
+        "end-resumed",
+        "end_turn",
+        json!({"reason":"done"}),
+        Some("Done."),
+    )
+    .await;
+    wait_for_reminder_turn_to_settle(&mut client, id).await;
+    // Allow scheduled unload ticks, but not the ordinary idle timeout.
+    assert!(
+        tokio::time::timeout(REMINDER_OBSERVATION, provider.request())
+            .await
+            .is_err()
+    );
+    let idle = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(idle["owner"], "server", "{idle}");
+    assert_eq!(idle["runtimeInstanceId"], restored["runtimeInstanceId"]);
+    assert!(idle["scheduledResumeAt"].is_string(), "{idle}");
+
+    // Make the existing row due only after recovery and the idle check. The daemon timer delivers it.
+    reminder.due_ms = jiff::Timestamp::now().as_millisecond();
+    schedule_resume(&fixture.db(), &reminder).unwrap();
+    let (stream, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    let summary = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(summary["runtimeInstanceId"], restored["runtimeInstanceId"]);
+    assert!(summary.get("scheduledResumeAt").is_none(), "{summary}");
+    reply_with_tool(
+        stream,
+        "end-reminder",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Verified."),
+    )
+    .await;
+    wait_for_reminder_turn_to_settle(&mut client, id).await;
+    let next = tokio::time::timeout(REMINDER_OBSERVATION, provider.request()).await;
+    assert!(
+        next.is_err(),
+        "unexpected request after delivery: {:?}",
+        next.map(|(_, context)| context)
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+async fn wait_for_reminder_turn_to_settle(client: &mut tokio::io::BufReader<UnixStream>, id: &str) {
+    daemon_event(client, |frame| {
+        frame["type"] == "session_updated"
+            && frame["session"]["sessionId"] == id
+            && frame["session"]["turn"]["outcome"] == "completed"
+    })
+    .await;
 }
 
 #[tokio::test]
