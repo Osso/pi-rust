@@ -472,7 +472,7 @@ fn send_main_runtime_session_message(
         callback(&message, &to_session_id)?;
     }
     Ok(tool_result(
-        session_message_sent_text(params, &to_session_id, remote),
+        session_message_sent_text(params.to_host.as_ref().filter(|_| remote)),
         json!({"agent": sender, "message": message}),
     ))
 }
@@ -508,15 +508,11 @@ fn record_outbound_session_message(
         .map_err(|error| HandlerError::new(error.message))
 }
 
-fn session_message_sent_text(params: &SendAgentMessageParams, to_session_id: &JsString, remote: bool) -> JsString {
-    if remote {
-        JsString::from("Queued message to session ")
-            + to_session_id
-            + " for relay to host "
-            + params.to_host.clone().unwrap_or_default()
-            + "."
+fn session_message_sent_text(relay: Option<&JsString>) -> JsString {
+    if let Some(host) = relay {
+        JsString::from("Queued message for relay to ") + host + "."
     } else {
-        JsString::from("Sent message to session ") + to_session_id + "."
+        JsString::from("Sent.")
     }
 }
 

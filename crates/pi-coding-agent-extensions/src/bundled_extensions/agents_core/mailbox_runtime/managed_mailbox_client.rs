@@ -55,7 +55,7 @@ pub(super) async fn deliver(
         ));
     }
     Ok(tool_result(
-        session_message_sent_text(params, recipient, params.to_host.is_some()),
+        session_message_sent_text(params.to_host.as_ref()),
         json!({"agent":sender,"message":record}),
     ))
 }
