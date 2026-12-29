@@ -1,6 +1,14 @@
 use super::*;
 use crate::core::reverse_lines::ReverseLines;
 
+#[path = "loading/entry_ids.rs"]
+mod entry_ids;
+pub(super) use entry_ids::{is_legacy_alias, normalize_entry_ids};
+
+#[cfg(test)]
+#[path = "loading/tests.rs"]
+mod tests;
+
 /// Default session directory for a cwd.
 pub fn get_default_session_dir_path(cwd: &JsString, agent_dir: &JsString) -> Result<JsString, SessionManagerError> {
     let resolved_cwd = resolve(cwd)?;
@@ -187,10 +195,11 @@ pub(super) fn decode_utf8_lossy(bytes: &[u8]) -> String {
 pub fn load_entries_from_file(file_path: &JsString) -> Result<Vec<FileEntry>, SessionManagerError> {
     let mut entries = Vec::new();
     for_each_entry_in_file(file_path, |entry| entries.push(entry))?;
+    normalize_entry_ids(&mut entries, false);
     Ok(entries)
 }
 
-/// Visit `load_entries_from_file` entries in order without holding the whole transcript in memory.
+/// Visit raw entries in file order without retaining the whole transcript.
 pub(super) fn for_each_entry_in_file(
     file_path: &JsString,
     mut visit: impl FnMut(FileEntry),
@@ -342,7 +351,7 @@ pub(super) fn read_indexed_session_cwd(
 
 pub(super) struct ReverseSessionScan {
     pub(super) has_inactive_entries: bool,
-    pub(super) active_path: Vec<SessionEntry>,
+    pub(super) active_path: Vec<FileEntry>,
     pub(super) is_reading_leaf: bool,
     pub(super) required_parent_id: Option<JsString>,
     pub(super) latest_compaction: Option<(JsString, JsString)>,
@@ -353,7 +362,7 @@ pub(super) struct ReverseSessionScan {
 }
 
 pub(super) struct LoadedSessionEntries {
-    pub(super) entries: Vec<SessionEntry>,
+    pub(super) entries: Vec<FileEntry>,
     pub(super) preceding_cwd: Option<JsString>,
     pub(super) has_active_slice: bool,
 }
@@ -382,6 +391,7 @@ impl ReverseSessionScan {
     fn loaded_active_slice(&mut self) -> LoadedSessionEntries {
         let mut entries = std::mem::take(&mut self.active_path);
         entries.reverse();
+        normalize_entry_ids(&mut entries, self.found_first_kept_entry);
         LoadedSessionEntries {
             entries,
             preceding_cwd: self.preceding_cwd.clone(),
@@ -427,7 +437,7 @@ pub(super) fn cwd_from_changed_entry(entry: &SessionEntry) -> Option<JsString> {
     object.get("details")?.get("cwd")?.as_string().cloned()
 }
 
-pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: &SessionEntry) -> bool {
+pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: SessionEntry) -> bool {
     let entry_id = entry.id().unwrap_or_else(|| empty_js_string()).to_owned();
     let parent_id = entry.parent_id().cloned();
 
@@ -438,26 +448,25 @@ pub(super) fn scan_session_entry_reverse(scan: &mut ReverseSessionScan, entry: &
     }
 
     scan.is_reading_leaf = false;
-    if !scan.found_first_kept_entry {
-        scan.active_path.push(entry.clone());
-    }
     scan.required_parent_id = parent_id;
+    if scan.found_first_kept_entry {
+        scan.preceding_cwd = cwd_from_changed_entry(&entry);
+        return scan.preceding_cwd.is_some();
+    }
+
+    // The compaction can reuse the ID of its first kept entry. Only earlier lines can match it.
+    scan.found_first_kept_entry = scan
+        .latest_compaction
+        .as_ref()
+        .is_some_and(|(_, first_kept)| first_kept == &entry_id);
     if scan.latest_compaction.is_none()
         && entry.entry_type() == "compaction"
         && let Some(first_kept) = entry.object().get("firstKeptEntryId").and_then(JsValue::as_string)
     {
-        scan.latest_compaction = Some((entry_id.clone(), first_kept.clone()));
+        scan.latest_compaction = Some((entry_id, first_kept.clone()));
     }
-    if !scan.found_first_kept_entry {
-        scan.found_first_kept_entry = scan
-            .latest_compaction
-            .as_ref()
-            .is_some_and(|(_, first_kept)| first_kept == &entry_id);
-        return scan.found_first_kept_entry && scan.has_authoritative_cwd;
-    }
-
-    scan.preceding_cwd = cwd_from_changed_entry(entry);
-    scan.preceding_cwd.is_some()
+    scan.active_path.push(FileEntry::Entry(entry));
+    scan.found_first_kept_entry && scan.has_authoritative_cwd
 }
 
 /// Past the first kept entry the scan only follows ancestors to a `cwd_changed` entry. Decide a
@@ -525,7 +534,7 @@ pub(super) fn read_current_version_session_entries(
     {
         if !skip_line_past_cutoff(&mut scan, &line)
             && let Some(entry) = parse_reverse_session_entry(&mut scan, &decode_utf8_lossy(&line), file_path)?
-            && scan_session_entry_reverse(&mut scan, &entry)
+            && scan_session_entry_reverse(&mut scan, entry)
         {
             return Ok(Some(scan.loaded_active_slice()));
         }
@@ -559,7 +568,7 @@ pub(super) fn load_current_version_entries_from_file(
             });
         };
         let mut file_entries = vec![FileEntry::Header(header)];
-        file_entries.extend(loaded.entries.into_iter().map(FileEntry::Entry));
+        file_entries.extend(loaded.entries);
         Ok(LoadedCurrentVersionSession {
             file_entries,
             preceding_cwd: loaded.preceding_cwd,
