@@ -1,6 +1,6 @@
 //! Summary requests, response handling and compaction summary generation.
 
-use super::utils::REFUSAL_SUMMARY_RULE;
+use super::utils::CONSTRAINT_SOURCE_RULE;
 use super::*;
 
 const SUMMARIZATION_PROMPT: &str = "The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
@@ -11,7 +11,7 @@ Use this EXACT format:
 [What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
 
 ## Constraints & Preferences
-- [Constraints, preferences, or requirements from the user or from persistent instructions such as AGENTS.md]
+- [What the user or an instruction file such as AGENTS.md requires, with its source: the user's words in quotes and the date if known, or the file]
 - [Or \"(none)\" if none were mentioned]
 
 ## Progress
@@ -39,7 +39,7 @@ Keep each section concise. Preserve exact file paths, function names, and error 
 const UPDATE_SUMMARIZATION_PROMPT: &str = "The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
 
 Update the existing structured summary with new information. RULES:
-- Retain still-current goals, constraints, decisions, and context from the previous summary
+- Retain still-current goals, sourced constraints, decisions, and context from the previous summary
 - Add new progress, decisions, and context from the new messages
 - Move completed work from \"In Progress\" to \"Done\"
 - Remove resolved blockers and superseded state unless needed to explain the current state
@@ -51,7 +51,7 @@ Use this EXACT format:
 [Retain current goals and add new ones if the task expanded]
 
 ## Constraints & Preferences
-- [Retain current constraints and add new ones from the user or persistent instructions]
+- [Current and new requirements of the user or an instruction file, each with its source: the user's words in quotes and the date if known, or the file]
 
 ## Progress
 ### Done
@@ -82,7 +82,7 @@ If the conversation starts with an earlier summary, update it: keep what is stil
 
 const COMPACTION_MATERIALIZATION_PROMPT: &str = "Write the complete plaintext continuation summary represented by the preceding compaction checkpoint.
 
-Return only the summary text. Preserve all context needed to continue the work, including goals, constraints, completed progress, in-progress work, decisions, next steps, and critical file or error details.
+Return only the summary text. Preserve all context needed to continue the work, including goals, constraints with their source (the words of the user or an instruction file), completed progress, in-progress work, decisions, next steps, and critical file or error details.
 
 Do not mention this request, encryption, or provider-native storage.";
 
@@ -321,7 +321,7 @@ const CONTINUATION_SUMMARIZATION_GUIDANCE: &str = "Continuation rules:
 
 fn build_compaction_instructions(base_prompt: &str, custom_instructions: Option<&JsString>) -> JsString {
     let mut instructions =
-        JsString::from(base_prompt) + "\n\n" + CONTINUATION_SUMMARIZATION_GUIDANCE + "\n- " + REFUSAL_SUMMARY_RULE;
+        JsString::from(base_prompt) + "\n\n" + CONTINUATION_SUMMARIZATION_GUIDANCE + "\n- " + CONSTRAINT_SOURCE_RULE;
     if let Some(focus) = custom_instructions
         .map(JsString::trim)
         .filter(|focus| !focus.is_empty())

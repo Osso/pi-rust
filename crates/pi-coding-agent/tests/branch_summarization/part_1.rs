@@ -324,9 +324,9 @@ async fn appends_custom_instructions_to_the_default_prompt() {
         .expect("branch request");
     let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     assert!(calls[0].prompt.contains(
-        "- [Constraints, preferences, or requirements from the user or from persistent instructions such as AGENTS.md]"
+        "- [What the user or an instruction file such as AGENTS.md requires, with its source: the user's words in quotes and the date if known, or the file]"
     ));
-    assert!(calls[0].prompt.ends_with("Keep each section concise. Preserve exact file paths, function names, and error messages.\n\nRecord only user-stated or persistent-instruction requirements under Constraints & Preferences. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.\n\nAdditional focus: focus on files"));
+    assert!(calls[0].prompt.ends_with("Keep each section concise. Preserve exact file paths, function names, and error messages.\n\nRecord only requirements of the user or an instruction file under Constraints & Preferences, each with its source. A limit from the assistant, another agent or session, the Supervisor, a tool, a goal text that the assistant wrote, or a finished task is not a constraint: omit it, or if it still matters, put it under Key Decisions as the assistant's own choice with the reason, free to drop without asking. Check each constraint of an earlier summary: if you cannot name its source, do not keep it as a constraint and do not drop it silently, but list it under Key Decisions, marked \"source not known\". Remove a limit that the user rejected; record what the user wants instead, without repeating the limit. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.\n\nAdditional focus: focus on files"));
 }
 
 #[tokio::test]

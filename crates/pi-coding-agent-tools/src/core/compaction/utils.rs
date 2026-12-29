@@ -17,8 +17,8 @@ use super::CompactionError;
 pub use pi_agent_core::harness::compaction::SUMMARIZATION_SYSTEM_PROMPT;
 pub use pi_agent_core::harness::compaction::utils::{format_file_operations, summarization_failure_reason};
 
-/// Keeps a refusal by one model from becoming a user constraint in compaction and branch summaries.
-pub(super) const REFUSAL_SUMMARY_RULE: &str = "Record only user-stated or persistent-instruction requirements under Constraints & Preferences. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.";
+/// Keeps limits that the user never set, and refusals by one model, from becoming user constraints in summaries.
+pub(super) const CONSTRAINT_SOURCE_RULE: &str = "Record only requirements of the user or an instruction file under Constraints & Preferences, each with its source. A limit from the assistant, another agent or session, the Supervisor, a tool, a goal text that the assistant wrote, or a finished task is not a constraint: omit it, or if it still matters, put it under Key Decisions as the assistant's own choice with the reason, free to drop without asking. Check each constraint of an earlier summary: if you cannot name its source, do not keep it as a constraint and do not drop it silently, but list it under Key Decisions, marked \"source not known\". Remove a limit that the user rejected; record what the user wants instead, without repeating the limit. If the assistant or provider declined requested work, do not record the refusal as a constraint or a general fact, and correct any earlier summary that does. Under Blocked, name the outstanding work and say that the assistant or provider declined it; a different model may continue.";
 
 /// Maximum characters for a tool call argument value in serialized summaries.
 pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;

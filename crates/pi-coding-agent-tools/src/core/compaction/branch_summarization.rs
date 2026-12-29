@@ -17,7 +17,7 @@ use pi_js_compat::js_json::JsString;
 use serde::{Deserialize, Serialize};
 
 use super::utils::{
-    FileOperations, REFUSAL_SUMMARY_RULE, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops, compute_file_lists,
+    CONSTRAINT_SOURCE_RULE, FileOperations, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops, compute_file_lists,
     create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
 };
 use super::{CompactionError, complete_summary_once, estimate_tokens};
@@ -256,7 +256,7 @@ Use this EXACT format:
 [What was the user trying to accomplish in this branch?]
 
 ## Constraints & Preferences
-- [Constraints, preferences, or requirements from the user or from persistent instructions such as AGENTS.md]
+- [What the user or an instruction file such as AGENTS.md requires, with its source: the user's words in quotes and the date if known, or the file]
 - [Or \"(none)\" if none were mentioned]
 
 ## Progress
@@ -287,7 +287,7 @@ fn build_branch_summary_context(
     let custom_instructions = options
         .custom_instructions
         .filter(|instructions| !instructions.is_empty());
-    let default_prompt = || JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\n" + REFUSAL_SUMMARY_RULE;
+    let default_prompt = || JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\n" + CONSTRAINT_SOURCE_RULE;
     let instructions = match (options.replace_instructions, custom_instructions) {
         (true, Some(custom)) => custom.to_owned(),
         (false, Some(custom)) => default_prompt() + "\n\nAdditional focus: " + custom,
