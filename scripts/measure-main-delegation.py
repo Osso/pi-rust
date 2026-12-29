@@ -7,6 +7,8 @@ import json
 import re
 from pathlib import Path
 
+from session_paths import iso_time
+
 SEARCH_TOOLS = {"read", "grep", "find", "ls", "symbol", "references", "outline"}
 COMMAND_TOOLS = {"bash", "pyrun_eval"}
 COMMAND_SEARCH = re.compile(
@@ -26,11 +28,15 @@ def count_main_session(path, since, groups):
             if number == 0 and entry.get("parentSession"):
                 return
             message = entry.get("message") or {}
-            if message.get("role") == "assistant" and entry.get("timestamp", "") >= since:
-                counts, days, sessions = groups[(path.parent.name[-40:], message.get("model"))]
-                count_calls(message, counts)
-                days[entry["timestamp"][:10]] += sum(is_spawn(part) for part in message.get("content") or [])
-                sessions.add(path.name)
+            if message.get("role") != "assistant":
+                continue
+            timestamp = entry.get("timestamp")
+            if not timestamp or iso_time(timestamp) < since:
+                continue
+            counts, days, sessions = groups[(path.parent.name[-40:], message.get("model"))]
+            count_calls(message, counts)
+            days[timestamp[:10]] += sum(is_spawn(part) for part in message.get("content") or [])
+            sessions.add(path.name)
 
 
 def is_spawn(part):
@@ -54,7 +60,10 @@ def count_calls(message, counts):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roots", nargs="+", type=Path, help="session folders")
-    parser.add_argument("--since", default="2026-12-22", help="first day (YYYY-MM-DD)")
+    parser.add_argument(
+        "--since", type=iso_time, default="2026-12-22",
+        help="first ISO date or time (default: %(default)s UTC)",
+    )
     options = parser.parse_args()
     groups = collections.defaultdict(lambda: (collections.Counter(), collections.Counter(), set()))
     for root in options.roots:

@@ -14,23 +14,21 @@ SCRIPT = Path(__file__).resolve().with_name('measure-tool-results.py')
 def write_transcript(path, messages, day=29, *, timestamps=None):
     with path.open('w') as log:
         for sec, message in enumerate(messages):
-            entry = {
-                'type': 'message',
-                'timestamp': timestamps[sec] if timestamps is not None else f'2026-12-{day}T00:00:{sec:02}Z',
-                'id': f'{path.stem}-{sec}',
-                'message': message,
-            }
+            entry = {'type': 'message', 'id': f'{path.stem}-{sec}', 'message': message}
+            timestamp = timestamps[sec] if timestamps is not None else f'2026-12-{day}T00:00:{sec:02}Z'
+            if timestamp is not None:
+                entry['timestamp'] = timestamp
             print(json.dumps(entry), file=log)
 
 
-def run_report(*args):
+def run_report(*args, script=SCRIPT):
     output = io.StringIO()
     with (
-        patch.object(sys, 'argv', [str(SCRIPT), *args]),
-        patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]),
+        patch.object(sys, 'argv', [str(script), *args]),
+        patch.object(sys, 'path', [str(script.parent), *sys.path]),
         redirect_stdout(output),
     ):
-        runpy.run_path(str(SCRIPT), run_name='__main__')
+        runpy.run_path(str(script), run_name='__main__')
     return output.getvalue()
 
 

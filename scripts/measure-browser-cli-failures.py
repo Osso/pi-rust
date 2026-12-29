@@ -6,6 +6,8 @@ Prints counts and masked error lines (paths, URLs, numbers and quoted text remov
 import argparse, collections, json, re
 from pathlib import Path
 
+from session_paths import iso_time
+
 FAILED = re.compile(r"browser-cli command (\d+) exited with code (\S+)")
 
 
@@ -39,7 +41,7 @@ def error_text(lines):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="folder with session .jsonl files")
-    parser.add_argument("--since", default="", help="ISO date; older entries are ignored")
+    parser.add_argument("--since", type=iso_time, help="include entries from this ISO time (default zone UTC)")
     options = parser.parse_args()
     total, groups, sessions, days = 0, collections.Counter(), collections.defaultdict(set), collections.defaultdict(set)
     for path in options.root.rglob("*.jsonl"):
@@ -52,7 +54,8 @@ def main():
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if entry.get("timestamp", "") < options.since:
+                timestamp = entry.get("timestamp")
+                if options.since is not None and (not timestamp or iso_time(timestamp) < options.since):
                     continue
                 message = entry.get("message") or {}
                 content = [part for part in message.get("content") or [] if isinstance(part, dict)]
