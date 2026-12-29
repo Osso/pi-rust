@@ -303,6 +303,7 @@ async fn scheduled_release_compacts_only_when_the_cache_expires_before_the_wake(
             session_path: session["sessionPath"].as_str().unwrap().to_owned().into(),
             due_ms,
             prompt: SCHEDULED_WAKE_PROMPT.to_owned().into(),
+            reminder: false,
         };
         pi_coding_agent::core::session_control_db::schedule_resume(&fixture.db(), &schedule).unwrap();
         wait_session_ended(&mut client, id).await;

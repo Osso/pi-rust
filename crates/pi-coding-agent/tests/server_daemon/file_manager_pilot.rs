@@ -1298,6 +1298,7 @@ async fn managed_main_reaches_an_unloaded_or_starting_host_main_once() {
                 session_path: path.to_str().unwrap().into(),
                 due_ms: pi_ai::request::now_millis(),
                 prompt: SCHEDULED_PROMPT.into(),
+                reminder: false,
             };
             schedule_resume(&fixture.db(), &wake).unwrap();
             let worker = pause_new_worker(&server, &running).await;
