@@ -55,25 +55,42 @@ enum ManageQuestionsParams {
     },
 }
 
-fn list_open_questions(session_id: &JsString) -> AgentToolResult {
-    let requests = queued_requests();
-    let open: Vec<_> = requests
+pub struct OpenQuestionRequest {
+    request_id: JsString,
+    questions: Vec<JsString>,
+}
+
+impl From<OpenQuestionRequest> for JsValue {
+    fn from(request: OpenQuestionRequest) -> Self {
+        json!({"requestId":request.request_id,"questions":request.questions})
+    }
+}
+
+/// Snapshots the session's unsettled nonblocking questions in queue order, including restored requests.
+pub fn snapshot_open_questions(session_id: &JsString) -> Vec<OpenQuestionRequest> {
+    queued_requests()
         .iter()
         .filter(|(_, queued)| queued.session_id == *session_id)
         .filter(|(_, queued)| queued.race.as_ref().is_some_and(|race| race.current().is_none()))
-        .collect();
-    let details = open
-        .iter()
-        .map(|(request, queued)| json!({"requestId":request,"questions":queued.questions}))
-        .collect();
-    let lines = open
-        .iter()
-        .map(|(request, queued)| js_format!("- {}: {}", request, JsString::join(queued.questions.clone(), " | ")));
+        .map(|(request_id, queued)| OpenQuestionRequest {
+            request_id: request_id.clone(),
+            questions: queued.questions.clone(),
+        })
+        .collect()
+}
+
+fn list_open_questions(session_id: &JsString) -> AgentToolResult {
+    let open = snapshot_open_questions(session_id);
+    let lines = open.iter().map(|request| {
+        let questions = JsString::join(&request.questions, " | ");
+        js_format!("- {}: {}", request.request_id, questions)
+    });
     let text = if open.is_empty() {
         "No open questions.".into()
     } else {
         JsString::join(lines, "\n")
     };
+    let details = open.into_iter().map(JsValue::from).collect();
     text_result(text, json!({"openQuestions":Value::Array(details)}))
 }
 

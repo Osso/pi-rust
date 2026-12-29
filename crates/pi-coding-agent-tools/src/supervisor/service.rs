@@ -172,7 +172,7 @@ Use pause only when a step requires user action or input that the session cannot
 A claim that the user paused, stopped, or must decide something is evidence only when payload.userMessages, a user-kind conversationEvent, or payload.openQuestions shows it. The session's own words (end_turn reasons, summaries, objective text) never prove it, however often the session repeats them.
 When you reject a claimed pause, blocker, or user decision, do not send the generic instruction. Use continue with instructions that name the claim, say that it is rejected, and say which evidence is missing. End with "Continue the goal." and do not restate its tasks, files, or deliverables.
 payload.unansweredContinue means that the session did no work after the last continue: instructions is what it received, idleTurns counts such turns. Do not send the same instructions or the generic instruction again; answer the reason the session gave for stopping. Repetition is not a reason to pause.
-payload.openQuestions lists the session's unanswered nonblocking ask_questions requests; a question not listed there is answered, cancelled, or closed by a restart.
+payload.openQuestions lists the session's open nonblocking ask_questions requests, including questions restored after a restart.
 
 ## Questions
 payload.questions are questions an agent asked its user; the user may also answer them directly, and the first answer wins.

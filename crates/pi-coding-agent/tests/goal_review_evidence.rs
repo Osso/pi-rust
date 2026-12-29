@@ -130,23 +130,21 @@ fn mailbox(message_id: &str, body: &str) -> Value {
 }
 
 #[tokio::test]
-async fn native_review_merges_questions_and_consumes_only_reviewed_prefix() {
+async fn native_review_records_answers_and_consumes_only_reviewed_prefix() {
     let goal = json!({"objective": "Fix login", "branch": "main", "createdAt": "2026-10-25T00:00:00.000Z"});
-    let queued = |id: &str| {
-        tool(
-            "ask_questions",
-            json!([]),
-            json!({"queued": true, "requestId": id, "questions": [{"question": "Which route?"}]}),
-            false,
-            json!({}),
-        )
-    };
+    let queued = tool(
+        "ask_questions",
+        json!([{"type": "text", "text": "questions queued"}]),
+        json!({"queued": true, "requestId": "yes", "questions": [{"question": "Which route?"}]}),
+        false,
+        json!({}),
+    );
     let answer = "User answered questions (request yes):\n- Which route? → /login";
     let text = json!([{"type": "text", "text": "blocking answer"}]);
     let snapshots = run_case(&json!([
         {"op": "goal", "goal": goal}, input("interactive", "initial"),
         input("extension", "ignore"), input("interactive", ""),
-        queued("yes"), queued("cancel"), queued("failed"), queued("supervisor"),
+        queued,
         {"op": "review", "payload": {"objective": "Fix login"}},
         mailbox("ask_questions:yes", answer),
         mailbox("ask_questions:cancel", "Questions cancelled (request cancel)"),
@@ -162,16 +160,10 @@ async fn native_review_merges_questions_and_consumes_only_reviewed_prefix() {
         {"op": "review", "payload": {"conversationEvents": ["caller"]}}
     ]))
     .await;
-    let first = &snapshots[8]["payloads"][0];
+    let first = &snapshots[5]["payloads"][0];
     assert_eq!(first["userMessages"], json!(["initial"]));
-    assert_eq!(
-        first["openQuestions"],
-        json!([
-            {"requestId": "yes", "questions": ["Which route?"]}, {"requestId": "cancel", "questions": ["Which route?"]},
-            {"requestId": "failed", "questions": ["Which route?"]}, {"requestId": "supervisor", "questions": ["Which route?"]}
-        ])
-    );
-    let second = &snapshots[17]["payloads"][1];
+    assert!(first.get("openQuestions").is_none());
+    let second = &snapshots[14]["payloads"][1];
     assert_eq!(second["userMessages"], json!(["initial", answer, "blocking answer"]));
     assert_eq!(second["openQuestions"], json!(["caller"]));
     assert_eq!(second["newField"], json!(12));
@@ -181,37 +173,14 @@ async fn native_review_merges_questions_and_consumes_only_reviewed_prefix() {
             {"kind":"user", "text":"initial"}, {"kind":"user", "text":answer}, {"kind":"user", "text":"blocking answer"}
         ])
     );
-    assert_eq!(snapshots[17]["review"]["evidenceCount"], json!(3));
+    assert_eq!(snapshots[14]["review"]["evidenceCount"], json!(3));
     assert_eq!(
-        snapshots[19]["goal"]["reviewEvidence"],
+        snapshots[16]["goal"]["reviewEvidence"],
         json!([{"kind":"user", "text":"late evidence"}])
     );
-    assert_eq!(snapshots[20]["review"]["evidenceCount"], json!(1));
-    assert!(snapshots[21]["goal"].get("reviewEvidence").is_none());
-    assert_eq!(snapshots[22]["payloads"][3]["conversationEvents"], json!(["caller"]));
-}
-
-#[tokio::test]
-async fn a_withdrawn_question_is_no_longer_open_review_evidence() {
-    let goal = json!({"objective": "Fix login", "branch": "main", "createdAt": "2026-10-25T00:00:00.000Z"});
-    let queued = |id: &str| {
-        let details = json!({"queued": true, "requestId": id, "questions": [{"question": "Which route?"}]});
-        tool("ask_questions", json!([]), details, false, json!({}))
-    };
-    let withdraw = |id: &str, is_error: bool| {
-        let details = json!({"withdrawn": !is_error, "requestId": id});
-        tool("manage_questions", json!([]), details, is_error, json!({}))
-    };
-    let snapshots = run_case(&json!([
-        {"op": "goal", "goal": goal}, queued("obsolete"), queued("needed"),
-        withdraw("obsolete", false), withdraw("needed", true),
-        {"op": "review", "payload": {}}
-    ]))
-    .await;
-    assert_eq!(
-        snapshots[5]["payloads"][0]["openQuestions"],
-        json!([{"requestId": "needed", "questions": ["Which route?"]}])
-    );
+    assert_eq!(snapshots[17]["review"]["evidenceCount"], json!(1));
+    assert!(snapshots[18]["goal"].get("reviewEvidence").is_none());
+    assert_eq!(snapshots[19]["payloads"][3]["conversationEvents"], json!(["caller"]));
 }
 
 #[tokio::test]

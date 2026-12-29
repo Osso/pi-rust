@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use crate::core::extensions::types::{
     BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
 };
-use crate::core::tools::ask_questions::{
-    MANAGE_QUESTIONS_NAME, read_queued_question_answers, read_queued_question_request_id, read_withdrawn_request_id,
-};
+use crate::core::tools::ask_questions::{OpenQuestionRequest, read_queued_question_answers, snapshot_open_questions};
 
 use super::goal_scheduling::ActiveAgentEvidence;
 use super::goal_state::{load_or_migrate_active_goal, save_goal};
@@ -31,7 +29,6 @@ const MAX_USER_MESSAGES: usize = 20;
 #[derive(Clone, Default)]
 struct UserReviewContext {
     messages: Vec<JsString>,
-    open_questions: Vec<OpenQuestionRequest>,
     last_continue: Option<SentContinue>,
 }
 
@@ -50,12 +47,6 @@ impl SentContinue {
     fn is_unanswered(&self, goal: &Goal) -> bool {
         !self.worked && self.goal_created_at == goal.created_at
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct OpenQuestionRequest {
-    request_id: JsString,
-    questions: Vec<JsString>,
 }
 
 type SharedUserEvidence = Arc<Mutex<HashMap<JsString, UserReviewContext>>>;
@@ -166,50 +157,6 @@ fn consume_evidence(ctx: &ExtensionContext, reviewed_goal: &Goal, evidence_count
     )
 }
 
-fn queued_question_request(event: &ToolResultEvent) -> Option<OpenQuestionRequest> {
-    if event.tool_name.as_str() != "ask_questions" || event.is_error {
-        return None;
-    }
-    let details = event.details.as_ref()?;
-    if !details.get("queued").is_some_and(pi_js_compat::js_json::is_truthy) {
-        return None;
-    }
-    let request_id = details.get("requestId")?.as_string()?.clone();
-    if request_id.is_empty() {
-        return None;
-    }
-    let questions = details
-        .get("questions")?
-        .as_array()?
-        .iter()
-        .filter_map(|entry| entry.get("question")?.as_string().cloned())
-        .collect();
-    Some(OpenQuestionRequest { request_id, questions })
-}
-
-fn withdrawn_question_request(event: &ToolResultEvent) -> Option<&JsString> {
-    if event.tool_name.as_str() != MANAGE_QUESTIONS_NAME || event.is_error {
-        return None;
-    }
-    read_withdrawn_request_id(event.details.as_ref()?)
-}
-
-fn open_questions_value(requests: Vec<OpenQuestionRequest>) -> JsValue {
-    let questions = requests
-        .into_iter()
-        .map(|request| {
-            let mut question = JsObject::new();
-            question.insert("requestId".into(), JsValue::String(request.request_id));
-            question.insert(
-                "questions".into(),
-                JsValue::Array(request.questions.into_iter().map(JsValue::String).collect()),
-            );
-            JsValue::Object(question)
-        })
-        .collect();
-    JsValue::Array(questions)
-}
-
 fn active_agents_value(agents: Vec<ActiveAgentEvidence>) -> JsValue {
     JsValue::Array(
         agents
@@ -242,6 +189,7 @@ fn unanswered_continue_correction(idle_turns: usize) -> JsString {
 fn assemble_review_payload(
     mut payload: JsObject,
     user: UserReviewContext,
+    open_questions: Vec<OpenQuestionRequest>,
     agents: Result<Vec<ActiveAgentEvidence>, HandlerError>,
     events: &[GoalReviewEvidenceEvent],
 ) -> Result<JsObject, HandlerError> {
@@ -251,8 +199,9 @@ fn assemble_review_payload(
             JsValue::Array(user.messages.into_iter().map(JsValue::String).collect()),
         );
     }
-    if !user.open_questions.is_empty() {
-        payload.insert("openQuestions".into(), open_questions_value(user.open_questions));
+    if !open_questions.is_empty() {
+        let questions = open_questions.into_iter().map(JsValue::from).collect();
+        payload.insert("openQuestions".into(), JsValue::Array(questions));
     }
     match agents {
         Ok(agents) if !agents.is_empty() => {
@@ -284,14 +233,16 @@ fn create_evidence_review(
         Box::pin(async move {
             let cwd = input.ctx.cwd()?;
             let session = input.ctx.session_manager()?;
+            let session_id = session.get_session_id();
             let user = sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&session.get_session_id())
+                .get(&session_id)
                 .cloned()
                 .unwrap_or_default();
-            // Await agent evidence before loading persisted conversation evidence.
+            // Await agent evidence before reading open questions and persisted conversation evidence.
             let agents = list_active_agents().await;
+            let open_questions = snapshot_open_questions(&session_id);
             let goal = load_or_migrate_active_goal(&cwd, &session)?;
             let mut payload = input.payload;
             if let (Some(sent), Some(goal)) = (&user.last_continue, &goal)
@@ -300,7 +251,7 @@ fn create_evidence_review(
                 payload.insert("unansweredContinue".into(), unanswered_continue_value(sent));
             }
             let conversation_events = goal.and_then(|goal| goal.review_evidence).unwrap_or_default();
-            let payload = assemble_review_payload(payload, user, agents, &conversation_events)?;
+            let payload = assemble_review_payload(payload, user, open_questions, agents, &conversation_events)?;
             let decision = review_goal(GoalReviewInput {
                 kind: input.kind,
                 payload,
@@ -342,18 +293,6 @@ impl GoalReviewEvidenceController {
         if event.tool_name.as_str() != "end_turn" {
             self.record_work(&session_id);
         }
-        if let Some(request) = queued_question_request(event) {
-            self.sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(session_id.clone())
-                .or_default()
-                .open_questions
-                .push(request);
-        }
-        if let Some(request_id) = withdrawn_question_request(event) {
-            self.close_question(&session_id, request_id);
-        }
         let Some(answers) = answered_questions_text(event) else {
             return Ok(());
         };
@@ -367,9 +306,6 @@ impl GoalReviewEvidenceController {
         ctx: &ExtensionContext,
     ) -> Result<(), HandlerError> {
         let session_id = ctx.session_manager()?.get_session_id();
-        if let Some(request_id) = read_queued_question_request_id(&event.message, &session_id) {
-            self.close_question(&session_id, &request_id);
-        }
         let Some(answers) = read_queued_question_answers(&event.message, &session_id) else {
             return Ok(());
         };
@@ -385,15 +321,6 @@ impl GoalReviewEvidenceController {
         messages.push(message);
         let excess = messages.len().saturating_sub(MAX_USER_MESSAGES);
         messages.drain(..excess);
-    }
-
-    fn close_question(&self, session_id: &JsString, request_id: &JsString) {
-        let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(session) = sessions.get_mut(session_id) {
-            session
-                .open_questions
-                .retain(|request| request.request_id != *request_id);
-        }
     }
 
     fn record_work(&self, session_id: &JsString) {
