@@ -362,9 +362,9 @@ fn import_local_mailbox(
         None
     };
     let parent_request = link == MailboxLinkKind::Host && control::is_relay_parent_request(&inbound.data);
-    // A project main routes its children's parent requests in its own process; the drain this
-    // probe starts finds the row on the wake after the commit.
-    let project_parent_request = parent_request && wake_main(&inbound.recipient.session_id);
+    // Only the project main knows its children, so the request waits for it while it restarts or is unloaded.
+    let is_managed = |id: &JsString| sessions.map_or(Ok(false), |server| server.is_managed(id));
+    let project_parent_request = parent_request && is_managed(&inbound.recipient.session_id)?;
     if parent_request
         && !project_parent_request
         && let Err(reason) =
