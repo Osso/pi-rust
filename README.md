@@ -92,6 +92,8 @@ of `run-tests.sh`. Ordinary `cargo run` is deliberately unchanged: only uplifted
 binaries in a profile directory or its `examples/` run directly. Every other
 binary is sandboxed, so a Cargo build-dir layout change cannot bypass isolation.
 
+To rerun one test without rebuilding, use `scripts/cargo-runner.sh /absolute/path/to/test-binary --exact module::test_name`. Running the binary directly skips isolation and can make daemon fixtures fail with `Pi server control is off for this process`.
+
 Real-runner Pyrun coverage requires installed `pyrun-jsonl`;
 fd-backed autocomplete coverage requires `fd`. Missing tools, failed probes, and
 broken interpreters fail tests rather than silently skipping coverage. Standard
