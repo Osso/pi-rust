@@ -202,17 +202,38 @@ fn rpc_name_reminder_persists_once_per_unnamed_prompt() {
         assert_eq!(response["data"]["messageCount"], [4, 8, 11][index]);
     }
     let requests = wait_for_context_requests(&session.context_log, 3, "naming fixture");
-    let counts: Vec<_> = requests
+    for (request, (reminder_count, has_current_reminder)) in requests.iter().zip([(1, true), (2, true), (2, false)]) {
+        assert_session_naming_context(&request["context"], reminder_count, has_current_reminder);
+    }
+    let (events, code, stderr) = session.rust.finish();
+    let reminders: Vec<_> = events
         .iter()
-        .map(|request| {
-            request["context"]["messages"]
-                .to_string()
-                .matches("This session has no name yet.")
-                .count()
-        })
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|event| event["type"] == "message_start" && event["message"]["customType"] == "session-name-reminder")
         .collect();
-    assert_eq!(counts, [1, 2, 2]);
-    session.finish("rpc_name_reminder_persists_once_per_unnamed_prompt");
+    assert_eq!(reminders.len(), 2);
+    assert!(reminders.iter().all(|event| event["message"]["display"] == false));
+    assert_eq!(code, 0, "harness stderr: {stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
+    std::fs::remove_dir_all(session.package_dir).unwrap();
+}
+
+fn assert_session_naming_context(context: &Value, reminder_count: usize, has_current_reminder: bool) {
+    const REMINDER_START: &str = "This session has no name yet.";
+    let system_prompt = context["systemPrompt"].as_str().unwrap();
+    assert!(system_prompt.contains("only when a session-name reminder follows the current user prompt"));
+    assert!(system_prompt.contains("Ignore reminders from earlier prompts"));
+    assert!(
+        system_prompt.contains("An explicit user instruction to name the session or leave it unnamed takes precedence")
+    );
+
+    let messages = &context["messages"];
+    assert_eq!(messages.to_string().matches(REMINDER_START).count(), reminder_count);
+    let latest_message = messages.as_array().unwrap().last().unwrap().to_string();
+    assert_eq!(latest_message.contains(REMINDER_START), has_current_reminder);
+    if has_current_reminder {
+        assert!(latest_message.contains("Follow any explicit user naming instruction"));
+    }
 }
 
 #[test]

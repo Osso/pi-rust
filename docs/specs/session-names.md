@@ -8,8 +8,9 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - [x] Make metadata authoritative: NULL means never named, empty means explicitly cleared, and generic metadata updates preserve both dedicated names and explicit clears.
 - [x] Ignore historical JSONL names; reset/rehydrate names on switching and do not inherit names into forks or copied imports.
 - [x] Persist CLI/RPC name changes without appending JSONL session-info entries.
-- [x] Register the `set_session_name` tool for persisted main sessions, with exact metadata, refusal ordering and returned content/details.
+- [x] Register the `set_session_name` tool for persisted main sessions, with the documented refusal ordering and returned content/details.
 - [x] On each prompt, add one hidden `session-name-reminder` only for a persisted main session with no stored name state and an active `set_session_name` tool (2026-12-12). Keep earlier reminders in history. An explicit clear counts as stored state. [Supervisor](supervisor-session.md) chat and `supervisor_request` turns do not expose the tool, so neither gets a reminder.
+- [x] Tell the model to name the session automatically only when the current user prompt has a fresh `session-name-reminder`. Tell it to ignore earlier reminders and follow explicit user instructions to name the session or leave it unnamed instead.
 - [x] Collapse whitespace and cap generated names at 80 Unicode code points without removing formatting or splitting valid surrogate pairs; preserve manual names and explicit clears, and propagate write failures without claiming success.
 - [x] Let persisted name writes take an optional expected revision. An omitted revision writes unconditionally; `null` writes only when no name is stored; a number writes only when it matches the current revision. Return `{name, hasStoredValue, written, revision}`. Metadata snapshots with no name preserve the stored name and revision.
 - [x] Emit `session_info_changed` only after a write succeeds. A stale write adopts the current stored name and emits no event.

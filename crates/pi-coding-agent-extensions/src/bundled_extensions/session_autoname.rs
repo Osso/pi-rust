@@ -15,7 +15,7 @@ use crate::core::extensions::types::{
 
 const MAX_NAME_CHARS: usize = 80;
 const NAME_REMINDER_TYPE: &str = "session-name-reminder";
-const NAME_REMINDER: &str = "This session has no name yet. Call set_session_name now with a concise 2-4 word title for the user's request, then continue with the task.";
+const NAME_REMINDER: &str = "This session has no name yet. Follow any explicit user naming instruction. Otherwise, call set_session_name with a concise 2-4 word title for the user's request. Then continue with the task.";
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_tool(set_session_name_tool(pi.clone()))?;
@@ -57,7 +57,7 @@ fn set_session_name_tool(extension: ExtensionApi) -> ToolDefinition {
         description: "Set a short display name for an eligible persisted main session. Skip named, explicitly cleared, ephemeral, and child sessions. If naming is refused, continue the user's task; naming is not a prerequisite for task work.".into(),
         prompt_snippet: None,
         prompt_guidelines: Some(vec![
-            "Call set_session_name once, early, with a concise 2-4 word title describing the user's request only in an eligible persisted main session. Skip named, explicitly cleared, ephemeral, and child sessions.".into(),
+            "Name the session automatically only when a session-name reminder follows the current user prompt. Ignore reminders from earlier prompts. An explicit user instruction to name the session or leave it unnamed takes precedence.".into(),
             "If set_session_name refuses the request, continue the user's task. Do not stop or end the turn because naming failed; naming is not a prerequisite for task work.".into(),
         ]),
         approval_required: Some(false),
