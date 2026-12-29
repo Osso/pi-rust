@@ -91,6 +91,37 @@ async fn assert_restarted(client: &mut Client, original_runtime: &Value) {
 }
 
 #[tokio::test]
+async fn restored_project_queries_pending_deferral_during_bind() {
+    use pi_coding_agent::core::session_control_db::{ScheduledResume, schedule_resume};
+
+    let fixture = RealDaemonFixture::new();
+    let deadline: jiff::Timestamp = "2099-03-05T15:03:10Z".parse().unwrap();
+    let deferral = ScheduledResume {
+        session_id: ID.into(),
+        session_path: format!("{ROOT}/.pi/{ID}.jsonl").into(),
+        due_ms: deadline.as_millisecond(),
+        prompt: PROMPT.into(),
+        reminder: false,
+    };
+    schedule_resume(&fixture.db(), &deferral).unwrap();
+    std::fs::write(fixture.path("bind-resume-probe"), "").unwrap();
+
+    let (mut server, mut client) = restore_busy_project_with_idle_timeout(&fixture, "300000").await;
+    let reply = std::fs::read_to_string(fixture.path("bind-resume-response")).unwrap();
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    let project = project_row(&mut client).await;
+    std::fs::write(fixture.path("settle"), "").unwrap();
+    fixture.stop(&mut server).await;
+
+    assert_eq!(reply["type"], "worker_response", "{reply}");
+    assert_eq!(reply["id"], "bind-resume", "{reply}");
+    assert_eq!(reply["success"], true, "{reply}");
+    assert_eq!(reply["data"], true, "{reply}");
+    assert_eq!(project["owner"], "server", "{project}");
+    assert!(project["runtimeInstanceId"].is_string(), "{project}");
+}
+
+#[tokio::test]
 async fn managed_scheduled_resume_rejects_target_and_invalid_replacements() {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();

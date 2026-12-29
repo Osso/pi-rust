@@ -99,9 +99,18 @@ if sys.argv[4] == 'busy-restore':
 name_file = settle.with_name('private-name')
 if '--name' in sys.argv:
     name_file.write_text(sys.argv[sys.argv.index('--name')+1])
+
+def request_daemon(request_id, **probe):
+    print(json.dumps(dict(type='worker_request',id=request_id,**probe)),flush=True)
+    return json.loads(next(sys.stdin))
+
 finished = False
 for line in sys.stdin:
     req = json.loads(line)
+    if req['type'] == 'bind_worker_pipe' and (root / 'bind-resume-probe').exists():
+        # Wait for the daemon's reply before acknowledging the bind.
+        reply = request_daemon('bind-resume', method='has_scheduled_resume', payload={})
+        (root / 'bind-resume-response').write_text(json.dumps(reply))
     if req['type'] == 'get_state':
         gate = pathlib.Path(__file__).with_name('pause-readiness')
         if gate.exists():
@@ -133,8 +142,7 @@ for line in sys.stdin:
     if req['type'] == 'describe_session':
         data = 'Session pilot\ncwd: /live/src\ngoal: live goal'
     if 'probe' in req:
-        print(json.dumps(dict(type='worker_request',id='worker-id',**req['probe'])),flush=True)
-        data = json.loads(next(sys.stdin))
+        data = request_daemon('worker-id', **req['probe'])
     if managed and req['type'] != 'get_loop_active':
         data.update(model={'provider':'proxy','id':'fixture'})
         active = {'id':'managed-active','parentId':'root','displayName':'active helper','agentType':'explore',
