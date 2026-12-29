@@ -427,7 +427,7 @@ fn record_detached_pyrun_cancel(
 /// They descend from the recorded Pyrun process; once it exits they are orphaned and cannot be
 /// found, so they are stopped first.
 #[cfg(unix)]
-fn stop_evaluation_commands(artifacts_directory: &JsString) {
+pub(super) fn stop_evaluation_commands(artifacts_directory: &JsString) {
     use crate::core::runtime_process::{
         PAYLOAD_IDENTITY_FILE, PayloadProcessIdentity, stop_payload_detached_descendants,
     };
@@ -448,7 +448,7 @@ fn stop_evaluation_commands(artifacts_directory: &JsString) {
 
 /// Windows never runs a detached Pyrun runner: [`run_detached_pyrun_runner`] refuses to start.
 #[cfg(windows)]
-fn stop_evaluation_commands(_artifacts_directory: &JsString) {
+pub(super) fn stop_evaluation_commands(_artifacts_directory: &JsString) {
     eprintln!(
         "Could not stop the commands of the cancelled Pyrun evaluation: {}",
         crate::core::detached_job_bootstrap::DetachedPayloadError::UnsupportedPlatform

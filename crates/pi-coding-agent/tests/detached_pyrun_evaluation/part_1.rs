@@ -639,8 +639,20 @@ async fn resuming_an_already_detached_live_runner_reports_its_background_job() {
 async fn aborts_a_foreground_runner_when_the_signal_aborted() {
     let fixture = fixture("abort-live").await;
     let artifact = write_artifact(&fixture, "pyrun_1", Some("abort-call"), "original code", "");
-    let mut runner = spawn_live_runner(&artifact, "import time\ntime.sleep(30)\n");
+    let mut runner = spawn_live_runner(
+        &artifact,
+        "import os, subprocess, time\nchild = subprocess.Popen(['sleep', '300'], start_new_session=True)\nwith open('OUTPUT_PATH.tmp', 'w') as file: file.write(str(child.pid))\nos.rename('OUTPUT_PATH.tmp', 'OUTPUT_PATH.command')\ntime.sleep(30)\n",
+    );
     set_runner_process_identity(&artifact, read_process_identity(runner.id()).expect("runner identity"));
+    let command_file = PathBuf::from(format!("{}.command", artifact.output_path.display()));
+    wait_for(|| command_file.exists(), "command of the evaluation").await;
+    let command = std::fs::read_to_string(&command_file).unwrap();
+    let payload = pi_coding_agent::core::runtime_process::read_payload_process_identity(runner.id()).unwrap();
+    std::fs::write(
+        artifact.directory.join("payload.json"),
+        serde_json::to_string(&payload).unwrap(),
+    )
+    .unwrap();
     let controller_signal = pi_js_compat::abort::AbortController::new();
     let signal = controller_signal.signal();
     let registry = Arc::new(ToolDetachRegistry::new());
@@ -657,6 +669,9 @@ async fn aborts_a_foreground_runner_when_the_signal_aborted() {
         "Foreground Pyrun runner exited without producing a result"
     );
     runner.wait().expect("reap runner");
+    let stopped =
+        || std::fs::read_to_string(format!("/proc/{command}/stat")).map_or(true, |stat| stat.contains(") Z "));
+    wait_for(stopped, "the end of the command that the evaluation started").await;
 }
 
 #[tokio::test]

@@ -40,7 +40,8 @@ use crate::utils::child_process::ChildSignal;
 use super::detached_runner::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, claim_foreground_bridge_request,
     launch_detached_pyrun_runner, read_detached_pyrun_activation, read_detached_pyrun_launch_manifest,
-    remove_bridge_files, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest, write_private,
+    remove_bridge_files, stop_evaluation_commands, write_detached_pyrun_activation,
+    write_detached_pyrun_launch_manifest, write_private,
 };
 use super::eval_tool::{
     PyrunEvalParams, PyrunPiRequestDispatcher, PyrunProgressReporter, PyrunProgressUpdateCallback,
@@ -260,6 +261,7 @@ struct DetachState {
     runner_pid: u32,
     script_path: JsString,
     activation_path: JsString,
+    artifacts_directory: JsString,
     tool_call_id: Option<JsString>,
     controller: DetachedJobLifecycleController,
     ownership: Mutex<Option<DetachedJobOwnership>>,
@@ -341,6 +343,7 @@ fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
     if ownership_slot.is_some() {
         return Ok(());
     }
+    stop_evaluation_commands(&state.artifacts_directory);
     terminate_foreground_runner(state.runner_pid, ChildSignal::TERM).map_err(HandlerError::new)
 }
 
@@ -497,6 +500,7 @@ fn register_detachable_pyrun_runner(
         runner_pid: runner.runner_pid,
         script_path: runner.script_path.clone(),
         activation_path: runner.activation_path.clone(),
+        artifacts_directory: runner.artifacts.directory.clone(),
         tool_call_id: input.tool_call_id.clone(),
         controller: controller.clone(),
         ownership: Mutex::new(None),
