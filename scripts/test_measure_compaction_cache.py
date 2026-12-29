@@ -10,7 +10,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("measure-compaction-cache.py")
 DAY = "2026-12-29"
-SINCE = f"{DAY}T00:00:00Z"
 SESSION = "12345678-1234-4234-8234-123456789abc"
 
 
@@ -56,7 +55,7 @@ class CompactionCacheReportTest(unittest.TestCase):
                 ("15:34:20", request(read=41000, written=1000)),
             ], modified="15:36:00")
             output = subprocess.check_output(
-                [sys.executable, "-B", str(SCRIPT), str(moved), str(live), "--since", SINCE],
+                [sys.executable, "-B", str(SCRIPT), str(moved), str(live), "--since", DAY],
                 text=True,
             )
 

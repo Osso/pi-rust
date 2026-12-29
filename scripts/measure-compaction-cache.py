@@ -14,16 +14,12 @@ If you copy this script to another host, copy session_paths.py alongside it.
 
 import argparse
 import json
-from datetime import datetime
+from datetime import timezone
 from pathlib import Path
 
-from session_paths import newest_session_paths
+from session_paths import iso_time, newest_session_paths
 
 CACHE_MINUTES = 55
-
-
-def parse_time(text):
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def read_entries(path):
@@ -49,7 +45,7 @@ def first_requests_after_compaction(path):
         read, written = usage.get("cacheRead") or 0, usage.get("cacheWrite") or 0
         if message.get("role") != "assistant" or max(input_tokens, read, written) <= 0:
             continue
-        time = parse_time(entry["timestamp"])
+        time = iso_time(entry["timestamp"]).astimezone(timezone.utc)
         if compacted and previous:
             gap = (time - previous).total_seconds() / 60
             yield time, path.stem[-36:], message.get("model"), gap, read, written, input_tokens
@@ -59,7 +55,7 @@ def first_requests_after_compaction(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sessions", type=Path, nargs="+", help="session directories, searched recursively")
-    parser.add_argument("--since", type=parse_time, required=True, help="ISO time with timezone")
+    parser.add_argument("--since", type=iso_time, required=True, help="inclusive ISO date or time (default zone UTC)")
     options = parser.parse_args()
     paths = newest_session_paths(options.sessions)
     recent = [path for path in paths if path.stat().st_mtime >= options.since.timestamp()]
