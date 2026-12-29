@@ -16,6 +16,21 @@ it into place. It does not install `pi`, change `PATH`, or start services.
 Run `python3 -B scripts/test_deploy.py` to exercise installation and replacement
 in a temporary prefix without changing the installed CLI.
 
+## Resume a broker deployment wait
+
+If a `pi-server` restart interrupts the wait, rerun the command printed by the
+original submission. Replace `REV` below with the full 40-character revision
+printed by that submission, not the current `HEAD`.
+
+| Command | Receipt |
+| --- | --- |
+| `./deploy.sh --broker --wait REV` | `$HOME/.deploy/result.json` |
+| `./deploy.sh --broker-aso --wait REV` | `$HOME/.deploy-aso/result.json` |
+
+These commands do not rebuild or resubmit. A missing receipt is normal while
+the deployment is pending: the command polls for it and exits successfully only
+if the receipt reports `deployed` for the exact requested revision.
+
 ## Install the Rust CLI in the existing macOS layout
 
 Run `./deploy.sh /absolute/install/prefix` to build the locked release binary
