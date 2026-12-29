@@ -44,7 +44,7 @@ async fn agent_populates_provider_context_with_sequential_tool_metadata() {
 
 #[tokio::test]
 async fn does_not_resume_tools_from_failed_restored_assistants() {
-    for reason in [StopReason::Error, StopReason::Aborted] {
+    for reason in [StopReason::Error, StopReason::Aborted, StopReason::Length] {
         let mut restored = tool_use(vec![AssistantContent::ToolCall(tool_call(
             "pending",
             "lookup",
@@ -227,7 +227,9 @@ async fn resolves_naturally_exhausted_stream() {
     let (_, result) = collect_events(stream).await;
     let messages = result.unwrap();
     assert_eq!(messages.len(), 2);
-    assert_eq!(messages[1], AgentMessage::Assistant(Box::new(response)));
+    let mut reply = messages[1].as_assistant().expect("assistant reply").clone();
+    reply.request_prefix_hash = None;
+    assert_eq!(reply, response);
 }
 
 #[tokio::test]

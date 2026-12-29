@@ -352,9 +352,7 @@ fn restored_tool_batch(messages: &[AgentMessage]) -> Option<(&AssistantMessage, 
             AgentMessage::ToolResult(result) => {
                 completed.insert(result.tool_call_id.as_str());
             }
-            AgentMessage::Assistant(assistant)
-                if !matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error) =>
-            {
+            AgentMessage::Assistant(assistant) if !is_terminal_stop(assistant) => {
                 return Some((assistant, completed));
             }
             _ => return None,
