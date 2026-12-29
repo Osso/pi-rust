@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Count failed, cut and slow tool calls in saved Pi transcripts.
+"""Count failed, truncated and slow tool calls in saved Pi transcripts.
 
-First table, one line per tool: calls, failed calls, results cut to their last part, hours, thousand
-characters of output. Second table: failure texts that occur at least --min times, with quoted text, paths
-and numbers replaced, the count, the number of sessions and the newest entry ID. Third table: the Python names,
+First table, one line per tool: calls, failed calls, cut, hours, thousand characters of output, cap.
+cut counts results with a "[Showing last " marker near the end. cap counts calls with
+details.truncation.truncated set to true, not matchLimitReached or linesTruncated alone.
+A call can count in both columns.
+
+Second table: failure texts that occur at least --min times, with quoted text, paths and numbers
+replaced, the count, the number of sessions and the newest entry ID. Third table: the Python names,
 modules and programs that a failed call did not find.
 """
 
@@ -40,6 +44,14 @@ def result_text(message):
     return "".join(block.get("text", "") for block in message["content"] if block["type"] == "text")
 
 
+def result_capped(message):
+    details = message.get("details")
+    if not isinstance(details, dict):
+        return False
+    truncation = details.get("truncation")
+    return isinstance(truncation, dict) and truncation.get("truncated") is True
+
+
 def failure_class(text):
     """The last line that says something, without the parts that differ between calls."""
     lines = [line.strip() for line in text.splitlines() if re.search("[A-Za-z]{3}", line)]
@@ -67,6 +79,7 @@ def measure(path, since, tools, failures, missing):
         counts["calls"] += 1
         counts["failed"] += bool(message.get("isError"))
         counts["cut"] += "[Showing last " in text[-400:]
+        counts["cap"] += result_capped(message)
         finished = seconds(entry["timestamp"])
         counts["seconds"] += finished - started[message["toolCallId"]]
         counts["characters"] += len(text)
@@ -89,10 +102,13 @@ def main():
         for path in root.rglob("*.jsonl"):
             measure(path, options.since, tools, failures, missing)
 
-    print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}")
+    print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}{'cap':>6}")
     for name, counts in sorted(tools.items(), key=lambda item: -item[1]["calls"]):
         hours, kchars = counts["seconds"] / 3600, counts["characters"] // 1000
-        print(f"{name:34}{counts['calls']:7}{counts['failed']:7}{counts['cut']:6}{hours:8.2f}{kchars:8}")
+        print(
+            f"{name:34}{counts['calls']:7}{counts['failed']:7}{counts['cut']:6}"
+            f"{hours:8.2f}{kchars:8}{counts['cap']:6}"
+        )
     print("\ncount sessions newest entry, tool: failure text")
     for (name, text), places in sorted(failures.items(), key=lambda item: -len(item[1])):
         if len(places) >= options.min:
