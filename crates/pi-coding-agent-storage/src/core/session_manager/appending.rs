@@ -107,12 +107,8 @@ impl SessionManager {
         if entry.entry_type() != "compaction" {
             return Err(not_compaction_error(entry_id));
         }
-        replace_compaction_summary(entry.object_mut(), trimmed);
-        let updated_entry = self.file_entries[position]
-            .entry()
-            .cloned()
-            .ok_or_else(|| not_compaction_error(entry_id))?;
-        if let Err(rewrite_error) = self.rewrite_updated_compaction_entry(&updated_entry) {
+        replace_compaction_summary(entry.object_mut(), trimmed.clone());
+        if let Err(rewrite_error) = self.rewrite_updated_compaction_entry(entry_id, trimmed) {
             self.file_entries[position] = previous;
             return Err(rewrite_error);
         }
@@ -183,7 +179,7 @@ fn not_compaction_error(entry_id: &JsString) -> SessionManagerError {
 }
 
 /// Sets the summary; a provider-native summary also drops its native details.
-fn replace_compaction_summary(object: &mut JsObject, summary: JsString) {
+pub(super) fn replace_compaction_summary(object: &mut JsObject, summary: JsString) {
     object.insert("summary".into(), JsValue::String(summary));
     if object
         .get("providerNative")

@@ -178,7 +178,8 @@ impl SessionManager {
 
     pub(super) fn rewrite_updated_compaction_entry(
         &self,
-        updated_entry: &SessionEntry,
+        entry_id: &JsString,
+        summary: JsString,
     ) -> Result<(), SessionManagerError> {
         if !self.persist || !self.flushed {
             return self.rewrite_file();
@@ -186,15 +187,16 @@ impl SessionManager {
         let Some(session_file) = self.session_file.as_ref() else {
             return self.rewrite_file();
         };
-        let mut entries = load_entries_from_file(session_file)?;
-        for persisted_entry in &mut entries {
-            if persisted_entry
-                .entry()
-                .is_some_and(|entry| entry.id() == updated_entry.id())
-            {
-                *persisted_entry = FileEntry::Entry(updated_entry.clone());
+        let mut entries = read_history_for_rewrite(session_file)?;
+        // Only the full record has resolved links into the omitted prefix.
+        let record = entries.iter_mut().find_map(|record| match record {
+            FileEntry::Entry(entry) if entry.id() == Some(entry_id) && entry.entry_type() == "compaction" => {
+                Some(entry)
             }
-        }
+            _ => None,
+        });
+        let record = record.ok_or_else(|| error(JsString::from("Missing persisted compaction ") + entry_id))?;
+        appending::replace_compaction_summary(record.object_mut(), summary);
         self.rewrite_file_with_entries(&entries)
     }
 }
