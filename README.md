@@ -16,6 +16,16 @@ it into place. It does not install `pi`, change `PATH`, or start services.
 Run `python3 -B scripts/test_deploy.py` to exercise installation and replacement
 in a temporary prefix without changing the installed CLI.
 
+## Install the Rust CLI in the existing macOS layout
+
+Run `./deploy.sh /absolute/install/prefix` to build the locked release binary
+for an existing Mac Terminal and launchd setup. The script stages the binary
+in `<prefix>/share/pi` and atomically renames it to `<prefix>/share/pi/pi`.
+It leaves the existing `<prefix>/bin/pi` symlink unchanged, does not create it
+if it is missing, and does not modify or restart services.
+
+Native macOS verification is pending.
+
 ## Commands
 
 ```text
