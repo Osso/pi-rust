@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pi_coding_agent::bundled_extensions::pyrun::detached_bridge::{
-    EnqueueDetachedPyrunBridgeResponseInput, enqueue_detached_pyrun_bridge_response,
-    parse_detached_pyrun_bridge_request, validate_detached_pyrun_bridge_request,
+    DetachedPyrunBridgeRequest, EnqueueDetachedPyrunBridgeResponseInput, ValidateDetachedPyrunBridgeRequestInput,
+    enqueue_detached_pyrun_bridge_response, parse_detached_pyrun_bridge_request,
+    validate_detached_pyrun_bridge_request,
 };
 use pi_coding_agent::bundled_extensions::pyrun::detached_runner::{
     DETACHED_PYRUN_RUNNER_MODE, DetachedPyrunLaunchManifestData, run_detached_pyrun_runner,
@@ -31,9 +32,10 @@ use pi_coding_agent::core::lifecycle_coordinator::{LifecycleCoordinator, Lifecyc
 use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, MultiAgentStore, MultiAgentStoreOptions};
 use pi_coding_agent::core::runtime_process::{ProcessIdentity, read_process_identity};
 use pi_coding_agent::core::session_control_db::{
-    EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
-    enqueue_runtime_mailbox_message, list_runtime_mailbox_messages, read_multi_agent_agent,
-    register_runtime_mailbox_listener, upsert_multi_agent_mailbox_message,
+    EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
+    RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_runtime_mailbox_message,
+    list_runtime_mailbox_messages, read_multi_agent_agent, register_runtime_mailbox_listener,
+    upsert_multi_agent_mailbox_message,
 };
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::encode_node_utf8;
@@ -241,63 +243,7 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": res
         &runner_command,
     );
     let (_, runner) = launch_registered_runner(&fixture, &job_id, &mut data);
-
-    let supervisor_address = RuntimeMailboxAddress {
-        agent_id: None,
-        session_id: "main".into(),
-    };
-    let mut request = None;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while request.is_none() {
-        let messages = list_runtime_mailbox_messages(&fixture.control_db_path).expect("messages");
-        request = messages
-            .iter()
-            .find(|message| {
-                message.recipient == supervisor_address
-                    && message.status == pi_coding_agent::core::session_control_db::RuntimeMailboxMessageStatus::Pending
-            })
-            .map(|message| {
-                let request = parse_detached_pyrun_bridge_request(message).expect("bridge request");
-                assert!(
-                    validate_detached_pyrun_bridge_request(
-                        pi_coding_agent::bundled_extensions::pyrun::detached_bridge::ValidateDetachedPyrunBridgeRequestInput {
-                            control_db_path: &JsString::from(&fixture.control_db_path),
-                            message,
-                            request: &request,
-                            session_path: &JsString::from(&fixture.session_path),
-                            supervisor_session_id: &JsString::from("main"),
-                        }
-                    )
-                    .expect("validate")
-                );
-                let mut stale = request.clone();
-                stale.identity.process_identity = test_process_identity("stale-runner");
-                assert!(
-                    !validate_detached_pyrun_bridge_request(
-                        pi_coding_agent::bundled_extensions::pyrun::detached_bridge::ValidateDetachedPyrunBridgeRequestInput {
-                            control_db_path: &JsString::from(&fixture.control_db_path),
-                            message,
-                            request: &stale,
-                            session_path: &JsString::from(&fixture.session_path),
-                            supervisor_session_id: &JsString::from("main"),
-                        }
-                    )
-                    .expect("validate")
-                );
-                request
-            });
-        assert!(Instant::now() < deadline, "timed out waiting for the bridge request");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    enqueue_detached_pyrun_bridge_response(EnqueueDetachedPyrunBridgeResponseInput {
-        control_db_path: fixture.control_db_path.clone().into(),
-        error: None,
-        request: request.expect("request"),
-        result: Some(json!([{"id": "model-1"}])),
-        session_path: fixture.session_path.clone().into(),
-        supervisor_address: supervisor_address.clone(),
-    })
-    .expect("bridge response");
+    answer_evaluation_bridge_request(&fixture).await;
 
     let revision = runner.await.expect("join").expect("run");
     assert_eq!(revision, Some(2));
@@ -319,6 +265,60 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": res
         summary.starts_with("Pyrun evaluation completed.\nLast output:\n") && summary.contains("model-1"),
         "{summary}"
     );
+}
+
+async fn answer_evaluation_bridge_request(fixture: &Fixture) {
+    let supervisor_address = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: "main".into(),
+    };
+    let mut request = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while request.is_none() {
+        let messages = list_runtime_mailbox_messages(&fixture.control_db_path).expect("messages");
+        request = messages
+            .iter()
+            .find(|message| {
+                message.recipient == supervisor_address && message.status == RuntimeMailboxMessageStatus::Pending
+            })
+            .map(|message| {
+                let request = parse_detached_pyrun_bridge_request(message).expect("bridge request");
+                assert_bridge_request_identity(fixture, message, &request);
+                request
+            });
+        assert!(Instant::now() < deadline, "timed out waiting for the bridge request");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    enqueue_detached_pyrun_bridge_response(EnqueueDetachedPyrunBridgeResponseInput {
+        control_db_path: fixture.control_db_path.clone().into(),
+        error: None,
+        request: request.expect("request"),
+        result: Some(json!([{"id": "model-1"}])),
+        session_path: fixture.session_path.clone().into(),
+        supervisor_address,
+    })
+    .expect("bridge response");
+}
+
+fn assert_bridge_request_identity(
+    fixture: &Fixture,
+    message: &RuntimeMailboxMessage,
+    request: &DetachedPyrunBridgeRequest,
+) {
+    let validate = |request: &DetachedPyrunBridgeRequest| {
+        validate_detached_pyrun_bridge_request(ValidateDetachedPyrunBridgeRequestInput {
+            control_db_path: &JsString::from(&fixture.control_db_path),
+            message,
+            request,
+            session_path: &JsString::from(&fixture.session_path),
+            supervisor_session_id: &JsString::from("main"),
+        })
+        .expect("validate")
+    };
+    assert!(validate(request));
+    let mut stale = request.clone();
+    stale.identity.process_identity = test_process_identity("stale-runner");
+    assert!(!validate(&stale));
 }
 
 #[cfg(target_os = "linux")]

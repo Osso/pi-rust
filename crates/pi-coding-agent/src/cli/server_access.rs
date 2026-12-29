@@ -628,8 +628,10 @@ mod tests {
             })
         }));
         assert!(remote_root_has_server_control(&state, "origin-host", "origin-root").await);
-        let frames = seen.lock().unwrap();
-        let frame: serde_json::Value = serde_json::from_str(&frames[0]).unwrap();
+        let frame: serde_json::Value = {
+            let frames = seen.lock().unwrap();
+            serde_json::from_str(&frames[0]).unwrap()
+        };
         assert_eq!(frame["type"], "check_remote_computer_use");
         assert_eq!(frame["hostId"], "origin-host");
         assert_eq!(frame["sessionId"], "origin-root");

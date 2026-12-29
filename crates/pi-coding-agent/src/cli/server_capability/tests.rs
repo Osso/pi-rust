@@ -217,35 +217,58 @@ pub(in crate::cli) fn run_with_project_mapping() -> bool {
     true
 }
 
-#[tokio::test]
-async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identity() {
-    if !run_with_project_mapping() {
-        return;
-    }
-    let uid = rustix::process::getuid().as_raw();
-    let mapping = std::env::var_os("PI_PROJECTS_MAPPING").unwrap();
-    let op = json!({"action":"app.activate","hostId":"sakuin","appId":"sakuin.org",
-        "releaseDigest":format!("sha256:{ARGUMENT_SHA256}")});
-    let host = fixture(true);
-    assert_eq!(sign(&host, "deploy", op.clone()).await["code"], "not_allowed");
-    let peer = fixture_for(true, true);
+async fn assert_deploy_rejects_invalid_peers(
+    peer: &Fixture,
+    mapping: &std::path::Path,
+    uid: u32,
+    op: &Value,
+    registered: &str,
+) {
     for rows in [
         format!("beta {uid} /beta\n"),
         format!("alpha {uid} /alpha\nbeta {uid} /beta\n"),
     ] {
-        std::fs::write(&mapping, rows).unwrap();
-        let denied = sign(&peer, "deploy", op.clone()).await;
+        std::fs::write(mapping, rows).unwrap();
+        let denied = sign(peer, "deploy", op.clone()).await;
         assert_eq!(denied["code"], "unknown_session");
         assert!(denied.get("token").is_none());
     }
-    let registered = format!("alpha {uid} /unrelated\n");
-    std::fs::write(&mapping, &registered).unwrap();
+    std::fs::write(mapping, registered).unwrap();
     let frame = json!({"type":"sign","verifier":"deploy","op":op,"projectId":"beta"});
     let denied = super::super::server_capability_cli::call(&peer.name, &frame)
         .await
         .unwrap();
     assert_eq!(denied["code"], "invalid_request");
     assert!(denied.get("token").is_none());
+}
+
+fn assert_activation_claims(payload: &Value, op: &Value) {
+    assert_eq!(payload["projectId"], "alpha");
+    assert_eq!(payload["sessionId"], "root");
+    assert_eq!(payload["rootRef"], "test-host/root");
+    assert_eq!(payload["verifier"], "deploy");
+    assert_eq!(payload["capability"], "deploy");
+    assert_eq!(&payload["op"], op);
+    assert_eq!(
+        payload["expiresAtMs"].as_u64().unwrap(),
+        payload["issuedAtMs"].as_u64().unwrap() + 60_000
+    );
+}
+
+#[tokio::test]
+async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identity() {
+    if !run_with_project_mapping() {
+        return;
+    }
+    let uid = rustix::process::getuid().as_raw();
+    let mapping = std::path::PathBuf::from(std::env::var_os("PI_PROJECTS_MAPPING").unwrap());
+    let op = json!({"action":"app.activate","hostId":"sakuin","appId":"sakuin.org",
+        "releaseDigest":format!("sha256:{ARGUMENT_SHA256}")});
+    let host = fixture(true);
+    assert_eq!(sign(&host, "deploy", op.clone()).await["code"], "not_allowed");
+    let peer = fixture_for(true, true);
+    let registered = format!("alpha {uid} /unrelated\n");
+    assert_deploy_rejects_invalid_peers(&peer, &mapping, uid, &op, &registered).await;
     let root: JsString = "root".into();
     let root_worker = peer.state.workers.lock().unwrap()[&root].clone();
     let root_path = root_worker.lock().unwrap().session_path.clone().unwrap();
@@ -284,16 +307,7 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     let reply = request_deploy().await;
     assert_eq!(reply["status"], "ok", "{reply}");
     let payload = verified_payload(reply["token"].as_str().unwrap(), public);
-    assert_eq!(payload["projectId"], "alpha");
-    assert_eq!(payload["sessionId"], "root");
-    assert_eq!(payload["rootRef"], "test-host/root");
-    assert_eq!(payload["verifier"], "deploy");
-    assert_eq!(payload["capability"], "deploy");
-    assert_eq!(payload["op"], op);
-    assert_eq!(
-        payload["expiresAtMs"].as_u64().unwrap(),
-        payload["issuedAtMs"].as_u64().unwrap() + 60_000
-    );
+    assert_activation_claims(&payload, &op);
 
     let logs = json!({"action":"app.logs", "hostId":"sakuin", "appId":"sakuin.org"});
     let request_logs = || sign(&peer, "deploy", logs.clone());
