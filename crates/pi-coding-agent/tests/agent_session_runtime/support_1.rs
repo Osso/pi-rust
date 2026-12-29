@@ -154,7 +154,7 @@ pub(super) async fn build_harness_with_runtime_observer(
 pub(super) fn create_runtime_harness_provider() -> (Arc<pi_ai::providers::faux::FauxProviderHandle>, ModelRegistry) {
     let faux = Arc::new(faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
-        api: Some("faux".to_owned()),
+        // The SDK dispatches by API in a shared registry. Let each fixture allocate a unique API.
         models: Some(vec![FauxModelDefinition {
             id: "faux-1".to_owned(),
             name: Some("Faux Model".into()),
