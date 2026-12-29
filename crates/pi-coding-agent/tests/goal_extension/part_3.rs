@@ -20,20 +20,21 @@ async fn a_failed_completion_review_is_not_shown_as_a_rejected_report() {
         text_of(&result),
         "Goal review failed: Supervisor startup failed: no supervisor configured"
     );
-    let records = harness.records.lock().unwrap();
-    let (_, status) = records
-        .entries
-        .iter()
-        .rev()
-        .find(|(kind, _)| kind == "supervisor-status")
-        .expect("completion review status");
-    assert_eq!(
-        status.as_ref().unwrap()["message"],
-        json!(
-            "Goal review failed: Supervisor startup failed: no supervisor configured\n\nSubmitted report:\nParser shipped and tested."
-        )
-    );
-    drop(records);
+    {
+        let records = harness.records.lock().unwrap();
+        let (_, status) = records
+            .entries
+            .iter()
+            .rev()
+            .find(|(kind, _)| kind == "supervisor-status")
+            .expect("completion review status");
+        assert_eq!(
+            status.as_ref().unwrap()["message"],
+            json!(
+                "Goal review failed: Supervisor startup failed: no supervisor configured\n\nSubmitted report:\nParser shipped and tested."
+            )
+        );
+    }
 
     harness.idle.store(true, Ordering::SeqCst);
     tokio::task::yield_now().await;
