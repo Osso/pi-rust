@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Show how many tokens the first request after each compaction read from the cache.
+"""Report token usage for the first qualifying request after each compaction.
 
-Prints times, session IDs, models and token counts only, never message text.
-Cases with a gap above 55 minutes are marked "expired": the cache lives 1 hour.
+A request qualifies if it has input tokens, cache reads, or cache writes. The
+report requires a qualifying request before the compaction to calculate the gap.
+The read and written columns show cache token counts. The input column shows
+input tokens as recorded separately from cache reads and writes. The report
+never includes message text. A gap above 55 minutes is marked "expired".
+
+Across all session directories, the report uses the newest copy by file
+modification time for each session UUID (or filename stem if there is no UUID).
+If you copy this script to another host, copy session_paths.py alongside it.
 """
 
 import argparse
