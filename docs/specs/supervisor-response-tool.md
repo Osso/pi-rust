@@ -1,6 +1,6 @@
 # Supervisor response tool
 
-This contract covers the structured `supervisor_response` tool from the pinned `response-tool.ts`. See [response-tool traceability](../porting/traceability/supervisor-response-tool.md).
+The structured `supervisor_response` tool returns a Supervisor decision or answer and ends the request turn.
 
 ## What it must do
 
@@ -9,6 +9,7 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 - [ ] During goal review, the gate must reject invalid `supervisor_response` arguments and request correction in the same turn. It must not accept the invalid response as a decision or use a fallback. A valid decision remains final.
 - [x] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
 - [x] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.
+- [x] A completed `supervisor_response` does not start another model request on server restore. See the [server restore rules](server.md#protocol-and-sessions) for batches that have missing or failed results or contain other tools.
 
 ### Rendering
 - [x] Show the decision kind and configured text fields in the tool call.
@@ -16,7 +17,7 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 - [x] Render no second result line after the decision call.
 
 ## How it works
-- [Supervisor request routing](../wiki/systems/supervisor.md)
+- [Response-tool traceability](../porting/traceability/supervisor-response-tool.md)
 
 ## Implementation inventory
 - `crates/pi-coding-agent-tools/src/supervisor/response_tool.rs` — shared schema, execution, and rendering.
@@ -24,6 +25,8 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/supervisor_response.rs`
+- `crates/pi-coding-agent/tests/session_continuation.rs::a_completed_supervisor_response_batch_does_not_continue`
+- `crates/pi-coding-agent/tests/server_daemon/owned_restore.rs::daemon_restart_sends_no_request_after_a_completed_supervisor_response`
 
 ## Known gaps (current cycle)
 None.
