@@ -225,13 +225,9 @@ fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: &Handler
 
 fn completion_wait_callback(runtime_scheduler: &CompletionWaitScheduler) -> OnCompletionWait {
     let scheduler = runtime_scheduler.clone();
-    Arc::new(move |goal, wait_ctx, completion_report, status_reason, display_id| {
+    Arc::new(move |goal, wait_ctx, completion_report, status| {
         let scheduler = scheduler.clone();
-        Box::pin(async move {
-            scheduler
-                .wait(goal, wait_ctx, &completion_report, &status_reason, display_id.as_ref())
-                .await
-        })
+        Box::pin(async move { scheduler.wait(goal, wait_ctx, &completion_report, &status).await })
     })
 }
 

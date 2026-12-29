@@ -43,6 +43,32 @@ pub struct CompletionSchedulingOptions {
     pub on_error: Arc<dyn Fn(HandlerError, ExtensionContext) + Send + Sync>,
 }
 
+/// What the user sees while a submitted report waits, and when it is reviewed again.
+pub struct CompletionWaitStatus {
+    pub message: JsString,
+    pub review_delay: Duration,
+    pub display_id: Option<JsString>,
+}
+
+impl CompletionWaitStatus {
+    /// The wait after a review that did not decide; `None` for a decision.
+    pub fn after_review(decision: &GoalSupervisorResponse) -> Option<Self> {
+        let (message, review_delay) = match decision {
+            GoalSupervisorResponse::Wait { reason, .. } => (JsString::from("Waiting: ") + reason, WAIT_REVIEW_DELAY),
+            GoalSupervisorResponse::Error { reason, .. } => (
+                JsString::from("Goal review failed: ") + reason,
+                failed_review_delay(reason),
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            message,
+            review_delay,
+            display_id: decision.display_id().cloned(),
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct CompletionWaitScheduler {
     options: Arc<CompletionSchedulingOptions>,
@@ -75,8 +101,7 @@ impl CompletionWaitScheduler {
         goal: Goal,
         ctx: ExtensionContext,
         completion_report: &JsString,
-        status_reason: &JsString,
-        display_id: Option<&JsString>,
+        status: &CompletionWaitStatus,
     ) -> Result<(), HandlerError> {
         let waiting = CompletionWait {
             goal,
@@ -85,9 +110,9 @@ impl CompletionWaitScheduler {
         let callbacks = completion_wait_callbacks(
             &self.options,
             &ctx,
-            completion_wait_message(status_reason, &waiting.completion_report),
-            WAIT_REVIEW_DELAY,
-            display_id,
+            with_submitted_report(&status.message, &waiting.completion_report),
+            status.review_delay,
+            status.display_id.as_ref(),
         );
         self.scheduler
             .wait_for_agents_or_schedule_review(ctx, waiting, Vec::new(), callbacks)
@@ -95,8 +120,8 @@ impl CompletionWaitScheduler {
     }
 }
 
-fn completion_wait_message(reason: &JsString, completion_report: &JsString) -> JsString {
-    JsString::from("Waiting: ") + reason + "\n\nSubmitted report:\n" + completion_report
+fn with_submitted_report(message: &JsString, completion_report: &JsString) -> JsString {
+    message.clone() + "\n\nSubmitted report:\n" + completion_report
 }
 
 fn completion_wait_callbacks(
@@ -137,7 +162,7 @@ async fn apply_completion_decision(
         GoalSupervisorResponse::Complete { .. } => (options.on_complete)(waiting.clone(), ctx.clone())?,
         GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(&ctx, instructions, display_id)?,
         GoalSupervisorResponse::Wait { reason, .. } => {
-            let message = completion_wait_message(reason, &waiting.completion_report);
+            let message = with_submitted_report(&(JsString::from("Waiting: ") + reason), &waiting.completion_report);
             let callbacks = completion_wait_callbacks(options, &ctx, message, WAIT_REVIEW_DELAY, display_id);
             scheduler
                 .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)

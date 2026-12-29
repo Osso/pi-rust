@@ -1,5 +1,6 @@
 //! `manage_goal` tool actions: set, pause, resume, complete, clear and status.
 
+use super::super::completion_scheduling::CompletionWaitStatus;
 use super::*;
 use crate::bundled_extensions::agents_core::session_factories::{
     MAX_GOAL_OBJECTIVE_UTF16_UNITS, objective_too_long_message,
@@ -177,7 +178,7 @@ fn run_resume_goal_action(
 }
 
 pub(super) type OnCompletionWait = Arc<
-    dyn Fn(Goal, ExtensionContext, JsString, JsString, Option<JsString>) -> BoxFuture<'static, Result<(), HandlerError>>
+    dyn Fn(Goal, ExtensionContext, JsString, CompletionWaitStatus) -> BoxFuture<'static, Result<(), HandlerError>>
         + Send
         + Sync,
 >;
@@ -203,16 +204,10 @@ async fn apply_completion_decision(
         details.insert("completionPaused".into(), Value::Bool(true));
         return Ok(goal_remains_active(&reason, Value::Object(details)));
     }
+    if let Some(status) = CompletionWaitStatus::after_review(&decision) {
+        (options.on_wait)(active_goal, ctx.clone(), completion_report.to_owned(), status).await?;
+    }
     if matches!(decision, GoalSupervisorResponse::Wait { .. }) {
-        let display_id = decision.display_id().cloned();
-        (options.on_wait)(
-            active_goal,
-            ctx.clone(),
-            completion_report.to_owned(),
-            reason.clone(),
-            display_id,
-        )
-        .await?;
         return Ok(goal_remains_active(&reason, empty_details()));
     }
     Ok(text_result(

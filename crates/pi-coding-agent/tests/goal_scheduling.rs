@@ -324,7 +324,9 @@ async fn goal_scheduling_agent_wake_defers_review_until_turn_is_idle() {
 
 #[tokio::test(start_paused = true)]
 async fn goal_completion_scheduling_decision_matrix() {
-    use pi_coding_agent::bundled_extensions::goal::completion_scheduling::create_completion_wait_scheduler;
+    use pi_coding_agent::bundled_extensions::goal::completion_scheduling::{
+        CompletionWaitStatus, create_completion_wait_scheduler,
+    };
     let decisions = json!([
         {"kind":"complete","reason":"ok","displayId":"group"},
         {"kind":"continue","reason":"more","instructions":"check logs","displayId":"group"},
@@ -364,8 +366,11 @@ async fn goal_completion_scheduling_decision_matrix() {
                 goal,
                 ctx,
                 &"tests pass".into(),
-                &"first wait".into(),
-                Some(&"initial".into()),
+                &CompletionWaitStatus {
+                    message: "Waiting: first wait".into(),
+                    review_delay: std::time::Duration::from_secs(3300),
+                    display_id: Some("initial".into()),
+                },
             )
             .await
             .unwrap();

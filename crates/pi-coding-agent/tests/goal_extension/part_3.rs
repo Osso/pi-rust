@@ -1,6 +1,6 @@
 use super::*;
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_completion_review_is_not_shown_as_a_rejected_report() {
     let harness = harness(
         "completion-review-error",
@@ -33,6 +33,17 @@ async fn a_failed_completion_review_is_not_shown_as_a_rejected_report() {
             "Goal review failed: Supervisor startup failed: no supervisor configured\n\nSubmitted report:\nParser shipped and tested."
         )
     );
+    drop(records);
+
+    harness.idle.store(true, Ordering::SeqCst);
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(5 * 60)).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    let reviews = harness.review_payloads.lock().unwrap();
+    assert_eq!(reviews.len(), 2, "the failed review is tried again");
+    assert_eq!(reviews[1].1["completionReport"], json!("Parser shipped and tested."));
 }
 
 /// Completes the goal and runs `during_review` while its completion review is in progress.
