@@ -182,7 +182,7 @@ Escalate when any question involves new scope, cost, safety risk, an irreversibl
 ## Advisory questions
 An advisory answer is advice only; it cannot direct or control the caller."#;
 
-fn response_shape_for_request(kind: SupervisorRequestKind) -> &'static str {
+pub fn response_shape_for_request(kind: SupervisorRequestKind) -> &'static str {
     match kind {
         SupervisorRequestKind::ApprovalReview => "kind approve or reject and a non-empty reason.",
         SupervisorRequestKind::Question => {

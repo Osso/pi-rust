@@ -42,7 +42,7 @@ fn register_tool_gate(pi: &ExtensionApi, server: Arc<server::SupervisorSessionSe
         move |event, context| -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
             let result = server::is_supervisor_session(&context).map(|is_supervisor| {
                 is_supervisor
-                    .then(|| server::supervisor_tool_gate_result(&event, server.is_serving_request()))
+                    .then(|| server::supervisor_tool_gate_result(&event, server.request_kind()))
                     .flatten()
             });
             Box::pin(async move { result })

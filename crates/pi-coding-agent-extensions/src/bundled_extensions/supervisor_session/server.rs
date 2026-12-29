@@ -24,7 +24,9 @@ use pi_coding_agent_core::supervisor::request_evaluation::{
 };
 use pi_coding_agent_core::supervisor::request_wake::{SupervisorRequestWakeServer, notify_supervisor_request};
 use pi_coding_agent_core::supervisor::response_tool::{SUPERVISOR_RESPONSE_TOOL_NAME, create_supervisor_response_tool};
-use pi_coding_agent_core::supervisor::service::{SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator};
+use pi_coding_agent_core::supervisor::service::{
+    SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator, parse_supervisor_response, response_shape_for_request,
+};
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
@@ -68,7 +70,7 @@ pub struct SupervisorSessionServer {
     state: Mutex<ServerState>,
     turn_end_waiters: Mutex<Vec<oneshot::Sender<()>>>,
     chat_interrupted: AtomicBool,
-    serving_request: AtomicBool,
+    serving_request: Mutex<Option<SupervisorRequestKind>>,
     review_instructions: Mutex<Option<SupervisorInstructionReviewer>>,
     open_escalations: Mutex<HashMap<i64, AbortController>>,
 }
@@ -87,7 +89,7 @@ impl SupervisorSessionServer {
             }),
             turn_end_waiters: Mutex::new(Vec::new()),
             chat_interrupted: AtomicBool::new(false),
-            serving_request: AtomicBool::new(false),
+            serving_request: Mutex::new(None),
             review_instructions: Mutex::new(None),
             open_escalations: Mutex::new(HashMap::new()),
         }))
@@ -97,8 +99,8 @@ impl SupervisorSessionServer {
         lock(&self.state).abort_controller.is_some()
     }
 
-    pub fn is_serving_request(&self) -> bool {
-        self.serving_request.load(Ordering::Acquire)
+    pub fn request_kind(&self) -> Option<SupervisorRequestKind> {
+        *lock(&self.serving_request)
     }
 
     pub async fn start(self: &Arc<Self>, context: ExtensionContext) -> Result<(), HandlerError> {
@@ -350,7 +352,7 @@ impl SupervisorSessionServer {
         prompt: JsString,
         signal: AbortSignal,
     ) -> Result<JsValue, JsString> {
-        let response = self.run_request_turn(&context, request.id, prompt, &signal).await?;
+        let response = self.run_request_turn(&context, &request, prompt, &signal).await?;
         let send_feedback: SupervisorFeedbackSender = {
             let pi = self.pi.clone();
             Arc::new(move |message| {
@@ -368,7 +370,7 @@ impl SupervisorSessionServer {
     async fn run_request_turn(
         &self,
         context: &ExtensionContext,
-        request_id: i64,
+        request: &SupervisorRequest,
         prompt: JsString,
         signal: &AbortSignal,
     ) -> Result<JsValue, JsString> {
@@ -378,9 +380,9 @@ impl SupervisorSessionServer {
         let previous_leaf_id = context.session_manager().map_err(|error| error.message)?.get_leaf_id();
         let (sender, receiver) = oneshot::channel();
         lock(&self.turn_end_waiters).push(sender);
-        self.serving_request.store(true, Ordering::Release);
+        *lock(&self.serving_request) = Some(request.kind);
         let result = async {
-            let message = custom_text_message(SUPERVISOR_REQUEST_MESSAGE_TYPE, prompt, Some(request_id));
+            let message = custom_text_message(SUPERVISOR_REQUEST_MESSAGE_TYPE, prompt, Some(request.id));
             let options = SendMessageOptions {
                 trigger_turn: Some(true),
                 ..Default::default()
@@ -399,7 +401,7 @@ impl SupervisorSessionServer {
         if result.is_err() {
             self.release_turn_waiters();
         }
-        self.serving_request.store(false, Ordering::Release);
+        *lock(&self.serving_request) = None;
         result
     }
 
@@ -517,12 +519,25 @@ fn supervisor_settings(context: &ExtensionContext) -> Result<Option<JsObject>, H
     Ok(merged.get("supervisor").and_then(JsValue::as_object).cloned())
 }
 
-pub fn supervisor_tool_gate_result(event: &ToolCallEvent, serving_request: bool) -> Option<ToolCallEventResult> {
+pub fn supervisor_tool_gate_result(
+    event: &ToolCallEvent,
+    request: Option<SupervisorRequestKind>,
+) -> Option<ToolCallEventResult> {
     let tool_name = event.tool_name.as_str();
-    if tool_name == SUPERVISOR_RESPONSE_TOOL_NAME && !serving_request {
+    if tool_name == SUPERVISOR_RESPONSE_TOOL_NAME {
+        let reason = match request {
+            None => CHAT_RESPONSE_BLOCK.into(),
+            Some(kind @ (SupervisorRequestKind::GoalIdleReview | SupervisorRequestKind::GoalCompletionReview)) => {
+                if parse_supervisor_response(kind, &JsValue::Object(event.input.clone())).is_some() {
+                    return None;
+                }
+                js_format!("Retry supervisor_response with {}", response_shape_for_request(kind))
+            }
+            Some(_) => return None,
+        };
         return Some(ToolCallEventResult {
             block: Some(true),
-            reason: Some(CHAT_RESPONSE_BLOCK.into()),
+            reason: Some(reason),
             ..Default::default()
         });
     }
