@@ -4,6 +4,8 @@
 //! command or output from `messages`. The runtime reads the job artifacts
 //! named by the snapshot's `result.fileRefs` and sends them inline.
 
+use std::io::{Read, Seek, SeekFrom};
+
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};
 
 use crate::core::multi_agent_store::{AgentFileReference, AgentSnapshot};
@@ -12,6 +14,8 @@ use crate::core::multi_agent_store::{AgentFileReference, AgentSnapshot};
 /// prefix as the TUI live-agent log preview (`MAX_AGENT_LOG_VIEW_BYTES`).
 /// That constant is private to the interactive crate, so it is restated here.
 const MAX_BACKGROUND_JOB_OUTPUT_BYTES: usize = 64 * 1024;
+/// A Pyrun output file has JSON records, which need more space than the text that they contain.
+const MAX_PYRUN_RECORD_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) fn background_job_value(agent: &AgentSnapshot) -> Option<JsValue> {
     let refs = agent.result.as_ref()?.file_refs.as_deref()?;
@@ -29,14 +33,16 @@ fn find_ref<'a>(refs: &'a [AgentFileReference], label: &str) -> Option<&'a Agent
 
 fn pyrun_job(refs: &[AgentFileReference], output_ref: &AgentFileReference) -> JsValue {
     let command = find_ref(refs, "Pyrun script").and_then(|script| read_text_file(&script.path));
-    let output =
-        read_text_file(&output_ref.path).map_or_else(String::new, |text| cap_output(&decode_pyrun_output(&text)));
+    let output = read_tail(&output_ref.path, MAX_PYRUN_RECORD_BYTES).map_or_else(String::new, |tail| {
+        cap_output(&decode_pyrun_output(&tail.text), tail.is_partial)
+    });
     job_value("pyrun_eval", command, output)
 }
 
 fn bash_job(output_ref: &AgentFileReference) -> JsValue {
     let command = bash_command(&output_ref.path);
-    let output = read_text_file(&output_ref.path).map_or_else(String::new, |text| cap_output(&text));
+    let output = read_tail(&output_ref.path, MAX_BACKGROUND_JOB_OUTPUT_BYTES)
+        .map_or_else(String::new, |tail| cap_output(&tail.text, tail.is_partial));
     job_value("bash", command, output)
 }
 
@@ -110,11 +116,32 @@ fn read_text_file(path: &JsString) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn cap_output(text: &str) -> String {
-    if text.len() <= MAX_BACKGROUND_JOB_OUTPUT_BYTES {
+struct FileTail {
+    text: String,
+    is_partial: bool,
+}
+
+/// Reads only the end of a file: a job log can have several GiB.
+fn read_tail(path: &JsString, limit: usize) -> Option<FileTail> {
+    let mut file = std::fs::File::open(encode_node_utf8(path)).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(limit as u64);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(limit as u64).read_to_end(&mut bytes).ok()?;
+    let is_partial = start > 0;
+    let is_continuation = |byte: &u8| is_partial && byte & 0b1100_0000 == 0b1000_0000;
+    let cut_character = bytes.iter().take(3).take_while(|byte| is_continuation(byte)).count();
+    Some(FileTail {
+        text: String::from_utf8_lossy(&bytes[cut_character..]).into_owned(),
+        is_partial,
+    })
+}
+
+fn cap_output(text: &str, is_partial: bool) -> String {
+    if !is_partial && text.len() <= MAX_BACKGROUND_JOB_OUTPUT_BYTES {
         return text.to_owned();
     }
-    let mut start = text.len() - MAX_BACKGROUND_JOB_OUTPUT_BYTES;
+    let mut start = text.len().saturating_sub(MAX_BACKGROUND_JOB_OUTPUT_BYTES);
     while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
@@ -292,6 +319,24 @@ mod tests {
                 "output": format!("[Showing last 65536 bytes]\n{}", "€".repeat(21_845))
             })
         );
+    }
+
+    #[tokio::test]
+    async fn pyrun_background_job_shows_the_end_of_a_large_record_file() {
+        let root = tempfile::tempdir().expect("temporary root");
+        let output = root.path().join("output.log");
+        let record =
+            |text: &str| format!(r#"{{"kind":"progress","update":{{"type":"console","text":"{text}"}}}}"#) + "\n";
+        let filler = record(&"x".repeat(1_000));
+        std::fs::write(&output, filler.repeat(5_000) + &record("the end")).expect("output log");
+
+        let (store, id) = store_with_refs(Some(vec![file_ref(&output, "Pyrun output")]));
+        let response = get_messages(store, &id).await;
+        let shown = response["data"]["backgroundJob"]["output"]
+            .as_string()
+            .expect("output")
+            .to_utf8_lossy();
+        assert!(shown.starts_with("[Showing last 65536 bytes]\nxxx") && shown.ends_with("xthe end"));
     }
 
     #[tokio::test]
