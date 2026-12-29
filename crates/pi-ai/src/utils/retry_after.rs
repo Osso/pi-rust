@@ -74,6 +74,17 @@ pub fn get_retry_after_ms_from_text(text: Option<&JsString>) -> Option<f64> {
     delay.is_finite().then_some(delay.max(0.0).round())
 }
 
+/// Split the aggregate cooldown scope into the model and any reported provider clause.
+pub(crate) fn split_model_cooldown_scope(scope: &str) -> Option<(&str, &str)> {
+    let scope = scope.strip_prefix("All credentials for model ")?;
+    let (model, provider_clause) = scope.split_once(" are cooling down")?;
+    if provider_clause.is_empty() || provider_clause.starts_with(" via provider ") {
+        Some((model, provider_clause))
+    } else {
+        None
+    }
+}
+
 /// Absolute deadline emitted by the Anthropic provider for an above-cap, model-wide credential cooldown.
 /// Read the persisted deadline, not a fresh relative delay on each session wake or restart.
 pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage) -> Option<f64> {
@@ -85,9 +96,9 @@ pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage)
     }
     let text = message.error_message.as_ref()?.to_utf8().ok()?;
     let text = text.strip_prefix("Server requested ")?;
-    let (_, detail) = text.split_once("s). 429 rate_limit_error: All credentials for model ")?;
-    let (_, detail) = detail.split_once(" are cooling down via provider ")?;
-    let (_, detail) = detail.split_once("; reset at ")?;
+    let (_, detail) = text.split_once("s). 429 rate_limit_error: ")?;
+    let (scope, detail) = detail.split_once("; reset at ")?;
+    split_model_cooldown_scope(scope)?;
     let (reset, _) = detail.split_once(" (reset after ")?;
     let deadline = date_parse(reset);
     deadline.is_finite().then_some(deadline)

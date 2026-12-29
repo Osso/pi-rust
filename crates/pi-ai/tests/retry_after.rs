@@ -1,8 +1,10 @@
 use std::time::{Duration, SystemTime};
 
+use pi_ai::types::{AssistantMessage, StopReason};
 use pi_ai::utils::provider_retry::ProviderErrorHeaders;
 use pi_ai::utils::retry_after::{
     DEFAULT_MAX_RETRY_DELAY_MS, get_error_retry_after_ms, get_retry_after_ms, get_retry_after_ms_from_text,
+    model_credential_cooldown_until,
 };
 use pi_js_compat::js_json::JsString;
 
@@ -98,6 +100,26 @@ fn sdk_error_retry_delay_prefers_headers_then_uses_error_text() {
         get_error_retry_after_ms(None, Some(&JsString::from("plain error"))),
         None
     );
+}
+
+#[test]
+fn persisted_proxy_cooldown_deadline_accepts_optional_provider() {
+    for provider_clause in ["", " via provider claude"] {
+        let error = format!(
+            "Server requested 1824s retry delay (max: 60s). 429 rate_limit_error: All credentials for model opus are cooling down{provider_clause}; reset at 2026-01-01T00:00:00.000Z (reset after 30m24s)."
+        );
+        let message = AssistantMessage {
+            stop_reason: StopReason::Error,
+            retry_after_ms: Some(1_824_000.0),
+            error_message: Some(error.into()),
+            ..AssistantMessage::empty("anthropic-messages", "proxy", "opus", 1.0)
+        };
+        assert_eq!(
+            model_credential_cooldown_until(&message),
+            Some(1_767_225_600_000.0),
+            "provider clause: {provider_clause:?}"
+        );
+    }
 }
 
 #[test]

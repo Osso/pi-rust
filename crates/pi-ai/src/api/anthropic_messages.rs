@@ -43,7 +43,9 @@ use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{
     ProviderError, ProviderRequestError, ProviderRetryOptions, RetryDelayLimitError, retry_provider_request,
 };
-use crate::utils::retry_after::{get_retry_after_ms, get_retry_after_ms_from_text, provider_request_retry_after_ms};
+use crate::utils::retry_after::{
+    get_retry_after_ms, get_retry_after_ms_from_text, provider_request_retry_after_ms, split_model_cooldown_scope,
+};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use pi_js_compat::number::js_number_value;
 
@@ -368,7 +370,7 @@ fn enforce_proxy_cooldown_cap(
 }
 
 fn proxy_cooldown_limit(error: &ProviderError, max_ms: f64, now_ms: i64) -> Option<RetryDelayLimitError> {
-    let (model, provider, duration) = proxy_cooldown_summary(error)?;
+    let (model, provider_clause, duration) = proxy_cooldown_summary(error)?;
     let (delay_ms, relative) = if let Some(delay_ms) = get_retry_after_ms(Some(&error.headers)) {
         (delay_ms, format!("{}s", delay_ms / 1000.0))
     } else {
@@ -388,7 +390,7 @@ fn proxy_cooldown_limit(error: &ProviderError, max_ms: f64, now_ms: i64) -> Opti
         delay_ms,
         max_ms,
         provider_message: format!(
-            "429 rate_limit_error: All credentials for model {model} are cooling down via provider {provider}; {reset}."
+            "429 rate_limit_error: All credentials for model {model} are cooling down{provider_clause}; {reset}."
         )
         .into(),
     })
@@ -407,13 +409,16 @@ fn proxy_cooldown_summary(error: &ProviderError) -> Option<(String, String, Opti
     let summary = message
         .split_once(" [credential errors:")
         .map_or(message.as_str(), |(summary, _)| summary);
-    let summary = summary.strip_prefix("All credentials for model ")?;
-    let (model, rest) = summary.split_once(" are cooling down via provider ")?;
-    let (provider, tail) = rest.split_once(" (last error: ")?;
+    let (scope, tail) = summary.split_once(" (last error: ")?;
+    let (model, provider_clause) = split_model_cooldown_scope(scope)?;
     let duration = tail
         .rsplit_once(") (reset after ")
         .and_then(|(_, reset)| reset.strip_suffix(')'));
-    Some((model.to_owned(), provider.to_owned(), duration.map(str::to_owned)))
+    Some((
+        model.to_owned(),
+        provider_clause.to_owned(),
+        duration.map(str::to_owned),
+    ))
 }
 
 struct PreparedRequest {

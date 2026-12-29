@@ -82,14 +82,37 @@ async fn retries_retryable_statuses_and_reports_final_http_error() {
 
 #[tokio::test(start_paused = true)]
 async fn proxy_cooldown_above_configured_cap_stops_before_retry() {
+    let body = proxy_cooldown_body(" (reset after 1h22m45s)");
+    assert_proxy_cooldown_stops_before_retry(
+        &body,
+        "All credentials for model claude-opus-5-5 are cooling down via provider claude",
+        "1h22m45s",
+        4_965_000.0,
+    )
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn proxy_cooldown_without_provider_stops_before_retry() {
+    let body = r#"{"type":"error","error":{"type":"rate_limit_error","message":"All credentials for model opus are cooling down (last error: rate_limit_error: This request would exceed your account's rate limit. Please try again later.) (reset after 30m24s) [credential errors: account-a: rate_limit_error: (cooling down, 3h20m48s left); account-b: rate_limit_error: (cooling down, 30m23s left)]"}}"#;
+    assert_proxy_cooldown_stops_before_retry(
+        body,
+        "All credentials for model opus are cooling down",
+        "30m24s",
+        1_824_000.0,
+    )
+    .await;
+}
+
+async fn assert_proxy_cooldown_stops_before_retry(body: &str, expected_scope: &str, relative: &str, delay_ms: f64) {
     let before = pi_ai::request::now_millis();
     let started = tokio::time::Instant::now();
     let (events, result, requests) = run_stream(
-        model("proxy", "claude-opus-5-5", None),
+        model("proxy", "test-model", None),
         context(json!([user(json!("hi"))]), None, None),
         json!({"apiKey":"test-key","maxRetries":2,"maxRetryDelayMs":60000}),
         vec![
-            status_response(429, &[], &proxy_cooldown_body(" (reset after 1h22m45s)")),
+            status_response(429, &[], body),
             sse_response(sse(&minimal_events(None))),
         ],
         None,
@@ -99,25 +122,21 @@ async fn proxy_cooldown_above_configured_cap_stops_before_retry() {
     assert_eq!(requests.len(), 1, "must not retry the model during cooldown");
     assert_eq!(started.elapsed(), Duration::ZERO, "must not sleep");
     assert_eq!(result["stopReason"], "error");
-    assert_eq!(result["retryAfterMs"], 4_965_000.0);
+    assert_eq!(result["retryAfterMs"], delay_ms);
     let error = result["errorMessage"].as_str().unwrap();
-    assert!(error.contains("claude-opus-5-5"), "{error}");
-    assert!(error.contains("1h22m45s"), "{error}");
-    assert!(
-        !error.contains("credential errors") && !error.contains("account-a"),
-        "{error}"
+    let prefix = format!(
+        "Server requested {}s retry delay (max: 60s). 429 rate_limit_error: {expected_scope}; reset at ",
+        delay_ms / 1000.0
     );
+    let suffix = format!(" (reset after {relative}).");
     let reset = error
-        .split_once("reset at ")
-        .unwrap()
-        .1
-        .split_whitespace()
-        .next()
-        .unwrap();
+        .strip_prefix(&prefix)
+        .and_then(|detail| detail.strip_suffix(&suffix))
+        .unwrap_or_else(|| panic!("unexpected cooldown error: {error}"));
     assert!(reset.ends_with('Z'), "{reset}");
     let reset_ms = pi_js_compat::date::date_parse(reset);
     assert!(
-        (before as f64 + 4_965_000.0..=after as f64 + 4_965_000.0).contains(&reset_ms),
+        (before as f64 + delay_ms..=after as f64 + delay_ms).contains(&reset_ms),
         "{reset}"
     );
     let message = serde_json::from_value(result.clone()).unwrap();

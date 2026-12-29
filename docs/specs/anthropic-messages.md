@@ -22,7 +22,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - [x] If reading an HTTP error body fails, discard partial bytes and use the read failure as error text. Preserve raw string rejections and serialize object rejections as JSON before applying Anthropic's status error formatting.
 - [x] Report the provider error text for the `sensitive` stop reason.
 - [x] Expose retry delay from a `Retry-After` response header in milliseconds, and parse a supported retry-delay phrase from the error text when the header is absent.
-- [x] For a structured Anthropic proxy HTTP 429 `rate_limit_error` that reports a model-wide credential cooldown with a retry delay above the configured positive cap, stop the request without retrying, sleeping for that delay, or falling back. Prefer retry headers to the aggregate reset duration. Retain the full delay in `AssistantMessage.retry_after_ms`, keep rate-limit classification, and display the model and UTC reset time without the per-credential list. Leave the default cap and all other retry paths unchanged.
+- [x] For a structured Anthropic proxy HTTP 429 `rate_limit_error` that reports a model-wide credential cooldown with a retry delay above the configured positive cap, stop the request without retrying, sleeping for that delay, or falling back. Prefer retry headers to the aggregate reset duration. Retain the full delay in `AssistantMessage.retry_after_ms`, keep rate-limit classification, and display the model and UTC reset time without the per-credential list. Accept the aggregate summary with or without `via provider <name>` before `(last error: ...)`. Display that provider clause only when the proxy supplies it. Read the saved UTC reset time from either output form. Leave the default cap and all other retry paths unchanged.
 
 ## How it works
 - [Anthropic Messages traceability](../porting/traceability/anthropic-messages.md)
@@ -44,6 +44,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks the relocation and grouped wire content.
 - `crates/pi-ai/tests/anthropic_messages.rs::empty_sse_data_dispatches_and_clears_raw_error_context` — checks raw diagnostic context after both empty-frame variants.
 - `crates/pi-ai/tests/anthropic_messages.rs::http_error_body_strips_only_initial_bom` — checks both JSON and plain text error messages.
+- `crates/pi-ai/tests/anthropic_messages/transport_errors.rs` and `crates/pi-ai/tests/retry_after.rs` — check above-cap cooldown responses and saved reset times with and without a provider clause.
 
 ## Known gaps (current cycle)
 - SDK injection and runtime-specific cancellation/body boundaries remain recorded in [traceability](../porting/traceability/anthropic-messages.md).
