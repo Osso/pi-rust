@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn project_supervisor_refuses_unregistered_senders_without_a_model_catalog() {
@@ -45,26 +45,65 @@ async fn project_mailbox_rejects_an_unregistered_sender() {
 }
 
 #[tokio::test]
-async fn project_preferences_supply_host_agent_profiles_without_private_settings() {
+async fn project_preferences_follow_host_profile_updates_without_a_model_catalog() {
     let fixture = RealDaemonFixture::new();
-    fixture.set_server_settings(json!({"fileManagerPilot":true,"federation":{"allow":[]}}));
+    std::fs::remove_file(fixture.path("agent/models.json")).unwrap();
     let path = fixture.path("agent/settings.json");
-    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    settings["agents"] = json!({"explore":{"model":"proxy/muse-ember-1.1","thinkingLevel":"high","apiKey":"private"}});
-    settings["defaultProvider"] = json!("proxy");
-    settings["secret"] = json!("private");
-    std::fs::write(path, settings.to_string()).unwrap();
+    let mut settings = json!({
+        "server": {"fileManagerPilot": true},
+        "defaultProvider": "proxy",
+        "agents": {"explore": {"model": "proxy/ember", "thinkingLevel": "high", "apiKey": "private-start"}},
+        "approvalPreset": "auto-approve",
+        "secret": "private-host-setting",
+    });
+    std::fs::write(&path, settings.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
     daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
-    let file = fixture.path("runtime/pi/project-models/preferences.json");
-    let prefs: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(
-        prefs["agents"],
-        json!({"explore":{"model":"proxy/muse-ember-1.1","thinkingLevel":"high"}})
-    );
-    assert_eq!(prefs["defaultProvider"], "proxy");
-    assert!(prefs.get("server").is_none() && prefs.get("secret").is_none() && prefs.get("approvalPreset").is_none());
+    let preferences = fixture.path("runtime/pi/project-models/preferences.json");
+    let initial = json!({
+        "defaultProvider": "proxy",
+        "agents": {"explore": {"model": "proxy/ember", "thinkingLevel": "high"}},
+    });
+    assert_eq!(read_preferences(&preferences), initial);
+
+    settings["agents"]["explore"] = json!({"model": "proxy/astra", "apiKey": "private-replacement"});
+    let replacement = path.with_extension("tmp");
+    std::fs::write(&replacement, settings.to_string()).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    let replaced = json!({"defaultProvider": "proxy", "agents": {"explore": {"model": "proxy/astra"}}});
+    wait_for_preferences(&preferences, &initial, &replaced).await;
+
+    settings["agents"]["explore"]["thinkingLevel"] = json!("low");
+    std::fs::write(&path, settings.to_string()).unwrap();
+    let updated = json!({
+        "defaultProvider": "proxy",
+        "agents": {"explore": {"model": "proxy/astra", "thinkingLevel": "low"}},
+    });
+    wait_for_preferences(&preferences, &replaced, &updated).await;
+
+    std::fs::remove_file(path).unwrap();
+    wait_for_preferences(&preferences, &updated, &json!({})).await;
     fixture.stop(&mut server).await;
+}
+
+fn read_preferences(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+async fn wait_for_preferences(path: &Path, previous: &Value, expected: &Value) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let actual = read_preferences(path);
+        if &actual == expected {
+            return;
+        }
+        assert_eq!(&actual, previous, "Unexpected projection while waiting for {expected}");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Preferences stayed at {actual}; expected {expected}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 async fn post(fixture: &RealDaemonFixture, path: &str) -> String {

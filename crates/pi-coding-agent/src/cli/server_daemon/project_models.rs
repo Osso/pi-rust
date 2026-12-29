@@ -1,5 +1,6 @@
 //! Project workers share inference through the host login, not the host's auth files.
 use crate::core::auth_storage::{AuthStorage, GetApiKeyOptions};
+use crate::utils::fs_watch::watch_with_error_handler;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -7,16 +8,18 @@ use hyper::{
     service::service_fn,
 };
 use hyper_util::rt::TokioIo;
+use notify::RecommendedWatcher;
 use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::net::{TcpStream, UnixListener, UnixStream};
 
 const LOCAL: &str = "http://pi-project.invalid";
+const SETTINGS_FILE: &str = "settings.json";
 const INFERENCE_PATHS: [&str; 4] = [
     "/v1/chat/completions",
     "/v1/responses",
@@ -43,7 +46,6 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
         return Ok(None);
     }
     let dir = path.with_file_name("project-models");
-    publish_preferences(path)?;
     let config = agent_dir()?.join("models.json");
     if !config.try_exists()? {
         return Ok(None);
@@ -60,9 +62,37 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     .map(Some)
 }
 
+pub(super) fn watch_preferences(path: &Path, enabled: bool) -> io::Result<Option<RecommendedWatcher>> {
+    if !enabled {
+        return Ok(None);
+    }
+    let dir = std::path::absolute(agent_dir()?)?;
+    let settings = dir.join(SETTINGS_FILE);
+    let server_socket = path.to_owned();
+    let watcher = watch_with_error_handler(
+        &dir,
+        move |_, changed| {
+            if changed.as_deref() == Some(settings.as_path())
+                && let Err(error) = publish_preferences(&server_socket)
+            {
+                eprintln!("pi project preferences publish: {error}");
+            }
+        },
+        || eprintln!("pi project preferences: could not watch agent directory"),
+    )
+    .ok_or_else(|| io::Error::other(format!("Could not watch {}", dir.display())))?;
+    publish_preferences(path)?;
+    Ok(Some(watcher))
+}
+
 /// Gives managed projects the host's current defaults for their next sessions.
 pub(in crate::cli) fn publish_preferences(server_socket: &Path) -> io::Result<()> {
-    let preferences = project_preferences(&agent_dir()?.join("settings.json"))?;
+    static PUBLISH_LOCK: Mutex<()> = Mutex::new(());
+    // The watcher and set_default_model must each hold the lock from read through rename.
+    let _guard = PUBLISH_LOCK
+        .lock()
+        .map_err(|_| io::Error::other("Project preferences publish lock poisoned"))?;
+    let preferences = read_project_preferences(&agent_dir()?.join(SETTINGS_FILE))?;
     publish(
         &server_socket.with_file_name("project-models"),
         "preferences",
@@ -93,13 +123,15 @@ pub(in crate::cli) fn bind_relay(
     Ok(Relay { task, socket })
 }
 
-fn project_preferences(path: &Path) -> io::Result<Value> {
+fn read_project_preferences(path: &Path) -> io::Result<Value> {
     use crate::core::settings_manager::AgentProfileSettings;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(error) => return Err(error),
+    };
+    let settings: Value = serde_json::from_slice(&bytes)?;
     let mut prefs = json!({});
-    if !path.try_exists()? {
-        return Ok(prefs);
-    }
-    let settings: Value = serde_json::from_slice(&fs::read(path)?)?;
     copy_preferences(&settings, &mut prefs);
     for key in ["enabledModels", "disabledExtensions"] {
         if let Some(values) = settings.get(key) {

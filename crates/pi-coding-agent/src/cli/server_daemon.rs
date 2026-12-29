@@ -216,6 +216,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     };
     let state = Arc::clone(&daemon.state);
     #[cfg(target_os = "linux")]
+    let _project_preferences_watch = project_models::watch_preferences(&path, state.file_manager_pilot)
+        .map_err(|e| JsString::from(format!("Project preferences: {e}")))?;
+    #[cfg(target_os = "linux")]
     let _project_relays = start_project_relays(&path, &state)?;
     #[cfg(target_os = "linux")]
     let _capability = super::server_capability::launch(&path, &state, &daemon.host_id);
