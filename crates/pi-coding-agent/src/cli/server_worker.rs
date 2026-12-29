@@ -22,10 +22,11 @@ use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
     ControlDbError, ResumeSessionMetadataOptions, SessionCapability, SessionMetadata, get_control_db_path,
     list_active_main_session_ids, list_active_session_metadata_by_id, list_idle_unloaded_session_paths,
-    list_resume_session_metadata, list_session_capability,
+    list_resume_session_metadata, list_session_capability, read_session_goal,
 };
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
+use crate::core::session_manager::is_running_goal;
 use crate::utils::iso_time::format_iso_millis;
 
 mod process;
@@ -44,6 +45,7 @@ const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
 const MESSAGE_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 
 struct OwnedWorker {
+    session_path: Option<JsString>,
     runtime_instance_id: JsString,
     turn: SessionTurn,
 }
@@ -194,7 +196,9 @@ fn summarize_entries(
     let summaries = entries
         .into_iter()
         .map(|entry| {
-            let mut summary = make_session_summary(entry, owned, resumable, supervisor_id);
+            let worker = owned.get(&entry.session_id);
+            let mut summary = make_session_summary(entry, worker, resumable, supervisor_id);
+            insert_goal_from_metadata(&mut summary, control_db_path, entry.status, worker)?;
             for (field, paths) in &flags {
                 if paths.contains(&entry.session_path) {
                     summary.insert((*field).into(), JsValue::Bool(true));
@@ -209,7 +213,7 @@ fn summarize_entries(
                 summary.insert("supervisor".into(), JsValue::Bool(true));
             }
             if entry.status == SessionLiveStatus::Ended
-                && !owned.contains_key(&entry.session_id)
+                && worker.is_none()
                 && idle_unloaded.contains(&entry.session_path)
             {
                 summary.insert("unloaded".into(), JsValue::Bool(true));
@@ -217,9 +221,9 @@ fn summarize_entries(
             if let Some(at) = schedules.get(&entry.session_path) {
                 summary.insert("scheduledResumeAt".into(), JsValue::String(at.clone()));
             }
-            summary
+            Ok(summary)
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, ControlDbError>>()?;
     #[cfg(target_os = "linux")]
     let summaries = {
         let mut summaries = summaries;
@@ -227,6 +231,21 @@ fn summarize_entries(
         summaries
     };
     Ok(summaries)
+}
+
+fn insert_goal_from_metadata(
+    summary: &mut JsObject,
+    control_db_path: &JsString,
+    status: SessionLiveStatus,
+    worker: Option<&OwnedWorker>,
+) -> Result<(), ControlDbError> {
+    if status != SessionLiveStatus::Ended
+        && let Some(path) = worker.and_then(|worker| worker.session_path.as_ref())
+    {
+        let goal = read_session_goal(control_db_path, path)?;
+        summary.insert("goalActive".into(), JsValue::Bool(is_running_goal(goal.as_ref())));
+    }
+    Ok(())
 }
 
 /// The RFC3339 due time of each waiting `schedule_resume`, by session path.
@@ -275,6 +294,7 @@ fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap
         .map(|worker| {
             let worker = worker.lock().expect("worker state lock");
             let owned = OwnedWorker {
+                session_path: worker.session_path.clone(),
                 runtime_instance_id: worker.runtime_instance_id.clone(),
                 turn: worker.turn.clone(),
             };
@@ -300,11 +320,10 @@ fn should_summarize(
 
 fn make_session_summary(
     entry: &SessionDirectoryEntry,
-    owned: &IndexMap<JsString, OwnedWorker>,
+    worker: Option<&OwnedWorker>,
     resumable: &IndexMap<JsString, SessionMetadata>,
     supervisor_id: Option<&JsString>,
 ) -> JsObject {
-    let worker = owned.get(&entry.session_id);
     let mut summary = JsObject::new();
     insert_summary_identity(&mut summary, entry, resumable, supervisor_id);
     insert_summary_status(&mut summary, entry);

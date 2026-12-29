@@ -123,6 +123,11 @@ for line in sys.stdin:
     goal = settle.with_name('goal-active')
     if req['type'] == 'get_state' and goal.exists():
         data['extensionStatuses'] = {'goal':'goal: finish work'}
+    if req['type'] == 'prompt':
+        status = {'/goal set Review evidence':'goal: Review evidence', '/goal pause':'goal paused: waiting'}
+        if req.get('message') in status:
+            print(json.dumps(dict(type='extension_ui_request', id='goal-status', method='setStatus',
+                statusKey='goal', statusText=status[req['message']])), flush=True)
     if req['type'] == 'get_loop_active':
         data = pathlib.Path(__file__).with_name('loop-active').exists()
     if req['type'] == 'describe_session':

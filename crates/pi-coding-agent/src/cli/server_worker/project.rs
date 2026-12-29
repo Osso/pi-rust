@@ -89,6 +89,7 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
             JsValue::String(worker.runtime_instance_id.clone()),
         ),
         ("turn".into(), turn_summary(&worker.turn)),
+        ("goalActive".into(), JsValue::Bool(worker.project_goal_active)),
         ("checkStatus".into(), JsValue::String("ok".into())),
         ("eligibleToReceive".into(), JsValue::Bool(true)),
     ]);

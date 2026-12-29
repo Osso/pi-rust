@@ -15,6 +15,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 - [x] A test-only environment variable `PI_SERVER_IDLE_UNLOAD_MS` overrides the idle timeout in milliseconds; the default is 300000.
 
 ### Manual unload and explicit stop
+- `list_sessions` and `session_updated` summaries include a top-level boolean `goalActive` for loaded server-owned ordinary and managed sessions. It is true exactly when the goal would block manual unload with `active_goal`; false does not rule out other blockers. Omit it for unloaded, ended, external and still-loading sessions. Publish goal changes at the normal session update rate.
 - [x] `unload_session {sessionId, runtimeInstanceId}` unloads a server-owned main session without waiting for the idle timer. Apply the automatic idle blockers, including deliverable mail, except that attached clients and Keep open do not block a manual request. Do not change the saved Keep open setting.
 - [x] On success, return `{session}` with `status: "ended"` and `unloaded: true`, and publish the updated summary. The session has the same wake behavior as an automatically unloaded session. If another unload attempt for that worker is already running, wait for it: return its success, or run the checks again if it did not unload. Return `busy` if an idle blocker remains and `stale_runtime` if the runtime ID does not match or the runtime changes before unload.
 - [x] `stop_session {sessionId}` explicitly stops an unloaded session. Clear `unloaded` and return the ended summary without starting a worker; messages no longer wake it. Stopping a running session still requires its matching `runtimeInstanceId`.
@@ -48,6 +49,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 ## Tests
 - `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, Supervisor default keep-open, `unloaded` marker and its clear paths, no wake for an explicitly ended session, pending Supervisor request wake, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
 - `idle_unload::repeated_manual_unload_joins_the_attempt_that_is_writing_a_summary`: both requests succeed with one summary request.
+- `idle_unload::manual_unload_tracks_ordinary_goal_changes` and `idle_unload::manual_unload_tracks_managed_goal_changes`: lists and updates report goal changes, manual unload returns `active_goal` while the goal runs, and the unloaded summary omits `goalActive`.
 - `idle_unload::active_loop_prevents_idle_unload`: an active loop prevents idle unload.
 - `file_manager_pilot::idle_project_private_transcript_respects_worker_loop`: the daemon respects the worker's loop state without host access to the project transcript.
 - `file_manager_pilot::idle_project_session_unloads_without_host_metadata_and_wakes`: a restored busy project settles, unloads despite unrelated host mail, stays unloaded and wakes on a prompt.

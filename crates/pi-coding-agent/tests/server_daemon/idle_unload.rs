@@ -834,6 +834,111 @@ async fn repeated_manual_unload_joins_the_attempt_that_is_writing_a_summary() {
     provider_task.abort();
 }
 
+async fn watch_goal_updates(fixture: &RealDaemonFixture, id: &str) -> tokio::io::BufReader<UnixStream> {
+    let stream = UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+        .await
+        .unwrap();
+    let mut subscriber = tokio::io::BufReader::new(stream);
+    assert_eq!(session_summary(&mut subscriber, id).await.unwrap()["goalActive"], false);
+    subscriber
+}
+
+async fn wait_for_goal_update(client: &mut tokio::io::BufReader<UnixStream>, id: &str, active: bool) {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(client, |event| {
+            event["type"] == "session_updated"
+                && event["session"]["sessionId"] == id
+                && event["session"]["goalActive"] == active
+        }),
+    )
+    .await
+    .expect("goal change reaches session subscriber");
+}
+
+#[tokio::test]
+async fn manual_unload_tracks_ordinary_goal_changes() {
+    use pi_coding_agent::core::session_control_db::write_session_goal;
+
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let id = "ordinary-manual-goal";
+    start_resumed(&fixture, &mut client, id).await;
+    let session = session_summary(&mut client, id).await.unwrap();
+    let path = session["sessionPath"].as_str().unwrap();
+    let mut subscriber = watch_goal_updates(&fixture, id).await;
+    let unload = json!({"id":"unload","type":"unload_session","sessionId":id,
+        "runtimeInstanceId":session["runtimeInstanceId"]});
+
+    let running = r#"{"objective":"Review evidence"}"#.into();
+    write_session_goal(fixture.db(), path, Some(&running)).unwrap();
+    assert_eq!(session_summary(&mut client, id).await.unwrap()["goalActive"], true);
+    wait_for_goal_update(&mut subscriber, id, true).await;
+    let blocked = daemon_request(&mut client, unload.clone()).await;
+    assert_eq!(blocked["error"], json!({"code":"busy","message":"active_goal"}));
+
+    let paused = json!({"objective":"Review evidence", "pausedAt":"2026-12-29T00:00:00Z"})
+        .to_string()
+        .into();
+    write_session_goal(fixture.db(), path, Some(&paused)).unwrap();
+    assert_eq!(session_summary(&mut client, id).await.unwrap()["goalActive"], false);
+    wait_for_goal_update(&mut subscriber, id, false).await;
+    let unloaded = daemon_data(daemon_request(&mut client, unload).await);
+    assert_eq!(unloaded["session"]["unloaded"], true);
+    assert!(
+        session_summary(&mut client, id)
+            .await
+            .unwrap()
+            .get("goalActive")
+            .is_none()
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn manual_unload_tracks_managed_goal_changes() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let (mut server, mut client) = super::file_manager_pilot::launch(&fixture, &mut fixture.server_command()).await;
+    let started = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"new","type":"start_session","projectId":"demo"}),
+        )
+        .await,
+    );
+    let session = &started["session"];
+    let id = session["sessionId"].as_str().unwrap();
+    attach_control(&mut client, session).await;
+    let mut subscriber = watch_goal_updates(&fixture, id).await;
+    let unload = json!({"id":"unload","type":"unload_session","sessionId":id,
+        "runtimeInstanceId":session["runtimeInstanceId"]});
+
+    for (message, active) in [("/goal set Review evidence", true), ("/goal pause", false)] {
+        let rpc = json!({"id":"goal","type":"session_rpc","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"],
+            "command":{"type":"prompt","message":message}});
+        let reply = daemon_data(daemon_request(&mut client, rpc).await);
+        assert_eq!(reply["response"]["success"], true);
+        assert_eq!(session_summary(&mut client, id).await.unwrap()["goalActive"], active);
+        wait_for_goal_update(&mut subscriber, id, active).await;
+        if active {
+            let blocked = daemon_request(&mut client, unload.clone()).await;
+            assert_eq!(blocked["error"], json!({"code":"busy","message":"active_goal"}));
+        }
+    }
+    let unloaded = daemon_data(daemon_request(&mut client, unload).await);
+    assert_eq!(unloaded["session"]["unloaded"], true);
+    assert!(
+        session_summary(&mut client, id)
+            .await
+            .unwrap()
+            .get("goalActive")
+            .is_none()
+    );
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
     let fixture = RealDaemonFixture::new();

@@ -502,6 +502,7 @@ fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObjec
     };
     last.shift_remove("runtimeInstanceId");
     last.shift_remove("turn");
+    last.shift_remove("goalActive");
     last.insert("status".into(), JsValue::String("ended".into()));
     last.insert("owner".into(), JsValue::String("external".into()));
     last.insert("attachment".into(), JsValue::String("none".into()));
