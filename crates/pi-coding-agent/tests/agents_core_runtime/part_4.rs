@@ -675,7 +675,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
         "Spawn a child agent locally or on a Pi server host. A local foreman owns the goal in its prompt until its parent calls close_agent."
     );
     assert_eq!(
-        spawn.prompt_guidelines.unwrap(),
+        spawn.prompt_guidelines.as_ref().unwrap().as_slice(),
         [
             JsString::from(
                 "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\"."
@@ -694,6 +694,23 @@ async fn registration_exposes_the_source_tools_and_commands() {
             ),
         ]
     );
+    for child_agent in [false, true] {
+        use pi_coding_agent::core::system_prompt::{BuildSystemPromptOptions, build_system_prompt};
+
+        let prompt = build_system_prompt(&BuildSystemPromptOptions {
+            cwd: test.cwd.clone().into(),
+            selected_tools: Some(vec!["spawn_agent".to_owned()]),
+            prompt_guidelines: spawn.prompt_guidelines.clone(),
+            child_agent,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            prompt.contains("prefer spawn_agent with agentType \"explore\""),
+            !child_agent
+        );
+        assert!(prompt.contains("child agents can only request one read-only \"explore\" consultation"));
+    }
     assert_eq!(
         Value::from(spawn.parameters),
         json!({

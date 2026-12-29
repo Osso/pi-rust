@@ -15,6 +15,7 @@ use crate::core::extensions::types::{
     ExtensionApi, ExtensionCommandContext, HandlerError, SessionShutdownEvent, SessionShutdownReason, ToolDefinition,
 };
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
+use crate::core::system_prompt::MAIN_SESSION_EXPLORE_PREFERENCE;
 
 use super::control_runtime::{
     CLOSE_ALL_AGENTS_EVENT, CancelAgentParams, CloseAllAgentsRequest, SteerAgentParams, cancel_agent, close_all_agents,
@@ -404,7 +405,7 @@ fn register_spawn_agent_tool(
         "Spawn Agent",
         "Spawn a child agent locally or on a Pi server host. A local foreman owns the goal in its prompt until its parent calls close_agent.",
         Some(vec![
-            "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".".into(),
+            MAIN_SESSION_EXPLORE_PREFERENCE.into(),
             "Except for foremen, child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
             "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context. Set host to run the child on another pi server machine.".into(),
             "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),

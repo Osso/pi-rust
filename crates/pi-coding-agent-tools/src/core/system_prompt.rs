@@ -10,6 +10,9 @@ use crate::core::tools::DEFAULT_ACTIVE_TOOL_NAMES;
 
 const MILLISECONDS_PER_MINUTE: u64 = 60_000;
 
+pub const MAIN_SESSION_EXPLORE_PREFERENCE: &str =
+    "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".";
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ContextFile {
     pub path: JsString,
@@ -37,7 +40,7 @@ pub struct BuildSystemPromptOptions {
     pub rules_content: Option<JsString>,
     /// Pre-loaded skills.
     pub skills: Option<Vec<Skill>>,
-    /// Only explore consultations can be delegated by child runtimes.
+    /// Omit main-session delegation guidance for child runtimes.
     pub child_agent: bool,
     /// `Current date` line value (`YYYY-MM-DD`). Default: today in the local time zone.
     pub date: Option<JsString>,
@@ -124,7 +127,8 @@ fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
             .iter()
             .chain(options.prompt_guidelines.as_deref().unwrap_or(&[]))
             .map(|guideline| guideline.trim())
-            .filter(|guideline| !guideline.is_empty()),
+            .filter(|guideline| !guideline.is_empty())
+            .filter(|guideline| !options.child_agent || guideline != MAIN_SESSION_EXPLORE_PREFERENCE),
     );
     candidates.push("Be concise in your responses".into());
     candidates.push("Show file paths clearly when working with files".into());
@@ -134,23 +138,19 @@ fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
     JsString::join(guidelines.iter().map(|guideline| js_format!("- {}", guideline)), "\n")
 }
 
-/// spawn_agent delegation rules; implement/verify/review delegation applies to main sessions only.
 fn delegation_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> Vec<JsString> {
-    let mut guidelines = Vec::new();
-    let has_spawn_agent = tools.contains(&"spawn_agent");
-    if has_spawn_agent {
-        guidelines.push("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
+    if options.child_agent || !tools.contains(&"spawn_agent") {
+        return Vec::new();
     }
-    if has_spawn_agent && !options.child_agent {
-        guidelines.push("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
-        guidelines.push("For a larger assignment, use spawn_agent with agentType \"foreman\". State the goal, scope, completion criteria, and verification in the prompt. Review its report and use close_agent to finish the assignment.".into());
-        guidelines.push("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
-        guidelines.push("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
-        guidelines.push("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
-        guidelines.push("For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into());
-    }
-
-    guidelines
+    vec![
+        "For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into(),
+        "For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into(),
+        "For a larger assignment, use spawn_agent with agentType \"foreman\". State the goal, scope, completion criteria, and verification in the prompt. Review its report and use close_agent to finish the assignment.".into(),
+        "Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into(),
+        "For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into(),
+        "Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into(),
+        "For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into(),
+    ]
 }
 
 fn command_tool_guidelines(tools: &[&str]) -> Vec<JsString> {

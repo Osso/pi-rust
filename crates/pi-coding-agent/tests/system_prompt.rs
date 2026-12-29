@@ -110,7 +110,7 @@ fn custom_prompt_appends_context_rules_and_skills() {
 }
 
 #[test]
-fn child_system_prompt_delegation_keeps_only_explore() {
+fn system_prompt_limits_delegation_instructions_to_main_sessions() {
     for child_agent in [false, true] {
         let options: BuildSystemPromptOptions = serde_json::from_value(serde_json::json!({
             "cwd": "/repo/project",
@@ -119,8 +119,15 @@ fn child_system_prompt_delegation_keeps_only_explore() {
         }))
         .unwrap();
         let prompt = build_system_prompt(&options).unwrap();
-        assert!(prompt.contains("agentType \"explore\""));
-        for agent_type in ["implement", "foreman", "verifier", "documentation-update", "reviewer"] {
+        assert_eq!(prompt.contains("before direct file search"), !child_agent);
+        for agent_type in [
+            "explore",
+            "implement",
+            "foreman",
+            "verifier",
+            "documentation-update",
+            "reviewer",
+        ] {
             assert_eq!(prompt.contains(format!("agentType \"{agent_type}\"")), !child_agent);
         }
         assert_eq!(prompt.contains("still use a verifier"), !child_agent);
