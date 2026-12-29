@@ -1,5 +1,14 @@
 use super::*;
 
+fn serialize_entries(entries: &[FileEntry]) -> Result<Vec<u8>, SessionManagerError> {
+    let mut content = Vec::new();
+    for entry in entries {
+        let line = serialize_session_entry_for_persistence(entry)?;
+        writeln!(content, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
+    }
+    Ok(content)
+}
+
 impl SessionManager {
     pub(super) fn set_label(&mut self, target_id: &JsString, label: &JsString, timestamp: &JsString) {
         if let Some(existing) = self.labels_by_id.iter_mut().find(|(id, _)| id == target_id) {
@@ -38,11 +47,7 @@ impl SessionManager {
         let Some(session_file) = self.session_file.as_ref() else {
             return Ok(());
         };
-        let mut content = Vec::new();
-        for entry in entries {
-            let line = serialize_session_entry_for_persistence(entry)?;
-            writeln!(content, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
-        }
+        let content = serialize_entries(entries)?;
         // A full disk or a kill during the write must not cost the saved history.
         let path = encode_node_utf8(session_file);
         crate::utils::atomic_file::replace_file_atomically(std::path::Path::new(&path), &content, None)
@@ -55,11 +60,8 @@ impl SessionManager {
             .create_new(true)
             .open(encode_node_utf8(file_path))
             .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
-        for entry in entries {
-            let line = serialize_session_entry_for_persistence(entry)?;
-            writeln!(file, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
-        }
-        Ok(())
+        file.write_all(&serialize_entries(entries)?)
+            .map_err(|cause| filesystem_error(&cause, "write", file_path))
     }
 
     pub(super) fn has_conversation(&self) -> bool {
