@@ -1,27 +1,20 @@
 #!/bin/sh
 set -eu
 
-usage='usage: ./deploy.sh /absolute/install/prefix | --broker | --broker-aso'
+usage='usage: ./deploy.sh /absolute/install/prefix | --broker [--wait REV] | --broker-aso [--wait REV]'
 if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
-    echo "$usage"
+    printf '%s\n' "$usage" '  --wait REV  Read the broker result for the full revision printed at submission. Do not submit a deploy.'
     exit 0
 fi
-windows=false
-platform=$(uname -s)
-case "$platform" in
-    MINGW*|MSYS*) windows=true ;;
-esac
-if [ "$#" -eq 1 ] && [ "$windows" = true ]; then
-    case "$1" in
-        [A-Za-z]:/*) set -- "$(cygpath -u "$1")" ;;
-    esac
-fi
-# Inside the managed pi-rust project the host install is owned by the osso deploy broker:
-# stage the binary, write the request last, then read the broker's result.
-if [ "$#" -eq 0 ] && [ -e /opt/pi-project/pi-rust ]; then
-    set -- --broker
-fi
-if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
+
+usage_error() {
+    echo "$usage" >&2
+    exit 2
+}
+
+submit_broker_deploy() {
+    mode=$1
+    deploy=$2
     cd "$(dirname "$0")"
     # Test environments set CARGO_BUILD_JOBS=1; a serial release build takes over 20 minutes.
     load() { cut -d' ' -f1-3 /proc/loadavg; }
@@ -32,7 +25,6 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     env -u CARGO_BUILD_JOBS CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
         cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
     echo "Load after the build: $(load); build $(($(date +%s) - build_start)) s"
-    deploy=$HOME/.deploy${1#--broker}
     mkdir -p "$deploy"
     install -m 755 target/release/pi "$deploy/.pi.tmp"
     mv -fT "$deploy/.pi.tmp" "$deploy/pi"
@@ -40,9 +32,17 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     sha=$(sha256sum "$deploy/pi" | cut -d' ' -f1)
     rm -f "$deploy/result.json"
     printf '{"rev":"%s","sha256":"%s"}\n' "$rev" "$sha" >"$deploy/.request.tmp"
-    mv -fT "$deploy/.request.tmp" "$deploy/request.json"
     requested=$(date +%s)
+    printf 'To resume after a pi-server restart: ./deploy.sh %s --wait %s\n' "$mode" "$rev"
+    mv -fT "$deploy/.request.tmp" "$deploy/request.json"
     echo "Requested deploy of $rev ($sha). The pi-server restart may end this process; the outcome is in $deploy/result.json."
+    wait_for_broker_result "$deploy" "$rev" "$requested"
+}
+
+wait_for_broker_result() {
+    deploy=$1
+    rev=$2
+    requested=${3-}
     waited=0
     while [ ! -e "$deploy/result.json" ]; do
         if [ -e "$deploy/request.json" ] && [ "$waited" -ge 120 ]; then
@@ -57,18 +57,51 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
         sleep 2
         waited=$((waited + 2))
     done
-    cat "$deploy/result.json"
-    started=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("startedAt") or "")' "$deploy/result.json")
-    if [ -n "$started" ]; then
-        echo "Request to broker start: $(($(date -d "$started" +%s) - requested)) s"
+    result=$(cat "$deploy/result.json")
+    printf '%s\n' "$result"
+    if [ -n "$requested" ]; then
+        started=$(printf '%s\n' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("startedAt") or "")')
+        if [ -n "$started" ]; then
+            echo "Request to broker start: $(($(date -d "$started" +%s) - requested)) s"
+        fi
     fi
-    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("status")=="deployed" and r.get("rev")==sys.argv[2] else 1)' \
-        "$deploy/result.json" "$rev"
-    exit
+    printf '%s\n' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); sys.exit(0 if r.get("status")=="deployed" and r.get("rev")==sys.argv[1] else 1)' "$rev"
+}
+
+# Inside the managed pi-rust project the host install is owned by the osso deploy broker.
+if [ "$#" -eq 0 ] && [ -e /opt/pi-project/pi-rust ]; then
+    set -- --broker
+fi
+case "${1-}" in
+    --broker|--broker-aso)
+        if [ "$#" -ne 1 ]; then
+            [ "$#" -eq 3 ] && [ "$2" = --wait ] || usage_error
+            case "$3" in
+                *[!0123456789abcdef]*) usage_error ;;
+            esac
+            [ "${#3}" -eq 40 ] || usage_error
+        fi
+        deploy=$HOME/.deploy${1#--broker}
+        if [ "$#" -eq 1 ]; then
+            submit_broker_deploy "$1" "$deploy"
+        else
+            wait_for_broker_result "$deploy" "$3"
+        fi
+        exit ;;
+esac
+
+windows=false
+platform=$(uname -s)
+case "$platform" in
+    MINGW*|MSYS*) windows=true ;;
+esac
+if [ "$#" -eq 1 ] && [ "$windows" = true ]; then
+    case "$1" in
+        [A-Za-z]:/*) set -- "$(cygpath -u "$1")" ;;
+    esac
 fi
 if [ "$#" -ne 1 ] || [ "${1#/}" = "$1" ]; then
-    echo "$usage" >&2
-    exit 2
+    usage_error
 fi
 bindir=$1/bin
 cd "$(dirname "$0")"

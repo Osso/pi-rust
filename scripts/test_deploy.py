@@ -1,6 +1,8 @@
 import filecmp
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -61,6 +63,104 @@ class DeployTest(unittest.TestCase):
                 subprocess.run([ROOT / "deploy.sh", prefix], cwd=tmp, check=True)
                 self.assertFalse(os.path.samefile(before.fileno(), installed))
             self.assertTrue(filecmp.cmp(installed, ROOT / "target/release/pi", shallow=False))
+
+
+class BrokerWaitTest(unittest.TestCase):
+    rev = "0123456789abcdef0123456789abcdef01234567"
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT)))
+        self.home = root / "home"
+        self.home.mkdir()
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        # Do not expose git, cargo, or broker staging commands to the script.
+        for name in ("cat", "python3"):
+            source = shutil.which(name)
+            self.assertIsNotNone(source, f"{name} is required")
+            (self.bin / name).symlink_to(source)
+        self.stub("uname", "echo Linux")
+
+    def stub(self, name, body):
+        program = self.bin / name
+        program.write_text(f"#!/bin/sh\n{body}\n")
+        program.chmod(0o755)
+
+    def run_deploy(self, *args):
+        return subprocess.run(
+            [ROOT / "deploy.sh", *args],
+            cwd=self.home,
+            env=dict(os.environ, HOME=str(self.home), PATH=str(self.bin)),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_wait_for_delayed_aso_receipt_without_submitting(self):
+        broker = self.home / ".deploy-aso"
+        broker.mkdir()
+        binary = broker / "pi"
+        binary.write_bytes(b"already staged")
+        receipt = json.dumps(
+            {"rev": self.rev, "status": "deployed", "startedAt": "2026-12-29T12:00:00Z"}
+        ) + "\n"
+        (self.home / "receipt").write_text(receipt)
+        # Publish only when deploy.sh polls and sees that the receipt is absent.
+        self.stub("sleep", 'cat "$HOME/receipt" > "$HOME/.deploy-aso/result.json"')
+
+        result = self.run_deploy("--broker-aso", "--wait", self.rev)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, receipt)
+        self.assertEqual(binary.read_bytes(), b"already staged")
+        self.assertEqual(set(broker.iterdir()), {binary, broker / "result.json"})
+        self.assertFalse((self.home / ".deploy").exists())
+
+    def test_wait_reads_existing_receipt_without_modifying_it(self):
+        broker = self.home / ".deploy"
+        broker.mkdir()
+        receipt = broker / "result.json"
+        contents = json.dumps({"rev": self.rev, "status": "deployed"}) + "\n"
+        receipt.write_text(contents)
+        before = receipt.stat()
+
+        result = self.run_deploy("--broker", "--wait", self.rev)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, contents)
+        self.assertEqual(receipt.read_text(), contents)
+        after = receipt.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(list(broker.iterdir()), [receipt])
+
+    def test_wait_rejects_wrong_revision_or_failed_status(self):
+        broker = self.home / ".deploy"
+        broker.mkdir()
+        for rev, status in ((self.rev[:-1] + "8", "deployed"), (self.rev, "failed")):
+            with self.subTest(rev=rev, status=status):
+                receipt = json.dumps({"rev": rev, "status": status}) + "\n"
+                (broker / "result.json").write_text(receipt)
+                result = self.run_deploy("--broker", "--wait", self.rev)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, receipt)
+
+    def test_help_and_invalid_args_do_not_submit(self):
+        help_result = self.run_deploy("--help")
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("--broker [--wait REV] | --broker-aso [--wait REV]", help_result.stdout)
+        for args in (
+            ("--broker", "--wait"),
+            ("--broker-aso", "--wait", self.rev[:12]),
+            ("--broker", "--wait", "g" * 40),
+            ("--broker-aso", "--wait", self.rev, "--extra"),
+            ("--broker", "--other", self.rev),
+            ("--wait", self.rev),
+        ):
+            with self.subTest(args=args):
+                result = self.run_deploy(*args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("usage:", result.stderr)
+        self.assertEqual(list(self.home.iterdir()), [])
 
 
 if __name__ == "__main__":
