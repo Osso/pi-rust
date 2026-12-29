@@ -67,10 +67,11 @@ def measure(path, since, tools, failures, missing):
         counts["calls"] += 1
         counts["failed"] += bool(message.get("isError"))
         counts["cut"] += "[Showing last " in text[-400:]
-        counts["seconds"] += seconds(entry["timestamp"]) - started[message["toolCallId"]]
+        finished = seconds(entry["timestamp"])
+        counts["seconds"] += finished - started[message["toolCallId"]]
         counts["characters"] += len(text)
         if message.get("isError"):
-            failures[message["toolName"], failure_class(text)].append((path.stem[-36:], entry["id"]))
+            failures[message["toolName"], failure_class(text)].append((finished, path.stem[-36:], entry["id"]))
             missing.update(set(missing_names(text)))
 
 
@@ -95,8 +96,9 @@ def main():
     print("\ncount sessions newest entry, tool: failure text")
     for (name, text), places in sorted(failures.items(), key=lambda item: -len(item[1])):
         if len(places) >= options.min:
-            sessions = len({session for session, _ in places})
-            print(f"{len(places):5} {sessions:4} {places[-1][0]}:{places[-1][1]} {name}: {text}")
+            sessions = len({session for _, session, _ in places})
+            _, session, entry = max(places)
+            print(f"{len(places):5} {sessions:4} {session}:{entry} {name}: {text}")
     print("\ncount, not found")
     for name, count in missing.most_common(60):
         if count >= options.min:
