@@ -20,7 +20,7 @@ impl SessionManager {
             .transpose()?;
         let entry = SessionEntry::Known(KnownSessionEntry::Message(SessionMessageEntry {
             mailbox_store_refs,
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
             message: Box::new(message),
@@ -30,7 +30,7 @@ impl SessionManager {
 
     pub fn append_thinking_level_change(&mut self, thinking_level: &JsString) -> Result<JsString, SessionManagerError> {
         let entry = SessionEntry::Known(KnownSessionEntry::ThinkingLevelChange(ThinkingLevelChangeEntry {
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
             thinking_level: thinking_level.to_owned(),
@@ -44,7 +44,7 @@ impl SessionManager {
         model_id: &JsString,
     ) -> Result<JsString, SessionManagerError> {
         let entry = SessionEntry::Known(KnownSessionEntry::ModelChange(ModelChangeEntry {
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
             provider: provider.to_owned(),
@@ -62,7 +62,7 @@ impl SessionManager {
         options: CompactionAppendOptions,
     ) -> Result<JsString, SessionManagerError> {
         let entry = SessionEntry::Known(KnownSessionEntry::Compaction(CompactionEntry {
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
             summary: summary.to_owned(),
@@ -127,7 +127,7 @@ impl SessionManager {
         let entry = SessionEntry::Known(KnownSessionEntry::Custom(CustomEntry {
             custom_type: custom_type.to_owned(),
             data,
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
         }));
@@ -146,7 +146,7 @@ impl SessionManager {
             content,
             display,
             details,
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: Self::timestamp(),
         }));
@@ -163,7 +163,7 @@ impl SessionManager {
         }
         let timestamp = Self::timestamp();
         let entry = SessionEntry::Known(KnownSessionEntry::Label(LabelEntry {
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: self.leaf_id.clone(),
             timestamp: timestamp.clone(),
             target_id: target_id.to_owned(),

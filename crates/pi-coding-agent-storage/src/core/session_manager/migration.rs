@@ -1,14 +1,6 @@
 use super::*;
 
-pub(super) fn generate_id(by_id: &HashMap<JsString, usize>) -> Result<JsString, SessionManagerError> {
-    generate_id_with(|id| by_id.contains_key(id), &mut random_uuid).map_err(|error| Box::new(error).into())
-}
-
-pub(super) fn generate_id_for_ids(ids: &HashMap<JsString, ()>) -> Result<JsString, SessionManagerError> {
-    generate_id_with(|id| ids.contains_key(id), &mut random_uuid).map_err(|error| Box::new(error).into())
-}
-
-pub(super) fn generate_id_with(
+fn generate_v1_migration_id(
     contains: impl Fn(&JsString) -> bool,
     random: &mut impl FnMut() -> Result<String, pi_js_compat::node_error::NativeNodeError>,
 ) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
@@ -81,7 +73,7 @@ pub(super) fn migrate_v1_to_v2_with(
             }
             FileEntry::Json(_) => continue,
             FileEntry::Entry(entry) => {
-                let id = generate_id_with(|id| ids.contains_key(id), &mut random)?;
+                let id = generate_v1_migration_id(|id| ids.contains_key(id), &mut random)?;
                 ids.insert(id.clone(), ());
                 entry.set_id_parent(id.clone(), previous_id);
                 previous_id = Some(id);

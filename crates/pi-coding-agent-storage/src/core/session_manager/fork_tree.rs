@@ -238,46 +238,29 @@ pub(super) fn rechain_path_without_labels(path: &[SessionEntry]) -> Vec<SessionE
     rechain
 }
 
-pub(super) fn entry_id_set(entries: &[SessionEntry]) -> HashMap<JsString, ()> {
-    entries
-        .iter()
-        .filter_map(|entry| entry.id().map(|id| (id.to_owned(), ())))
-        .collect()
-}
-
 pub(super) fn build_branch_label_entries(
     labels: &[(JsString, JsString)],
     label_timestamps: &[(JsString, JsString)],
     path_without_labels: &[SessionEntry],
-    path_entry_ids: &mut HashMap<JsString, ()>,
 ) -> Result<Vec<SessionEntry>, SessionManagerError> {
-    let labels_to_write: Vec<(JsString, JsString, JsString)> = labels
+    let path_entry_ids: std::collections::HashSet<_> =
+        path_without_labels.iter().filter_map(SessionEntry::id).collect();
+    let labels_to_write = labels
         .iter()
-        .filter(|(target_id, _)| path_entry_ids.contains_key(target_id))
-        .map(|(target_id, label)| {
-            (
-                target_id.clone(),
-                label.clone(),
-                lookup_label(label_timestamps, target_id).cloned().unwrap_or_default(),
-            )
-        })
-        .collect();
-
+        .filter(|(target_id, _)| path_entry_ids.contains(target_id));
     let mut parent_id = path_without_labels.last().and_then(|entry| entry.id().cloned());
     let mut label_entries = Vec::new();
-    for (target_id, label, label_timestamp) in labels_to_write {
-        let label_entry = SessionEntry::Known(KnownSessionEntry::Label(LabelEntry {
-            id: generate_id_for_ids(path_entry_ids)?,
-            parent_id: parent_id.clone(),
-            timestamp: label_timestamp,
-            target_id,
-            label: Some(label),
-        }));
-        if let Some(id) = label_entry.id() {
-            path_entry_ids.insert(id.to_owned(), ());
-        }
-        parent_id = label_entry.id().cloned();
-        label_entries.push(label_entry);
+    for (target_id, label) in labels_to_write {
+        let id = generate_entry_id()?;
+        let timestamp = lookup_label(label_timestamps, target_id).cloned().unwrap_or_default();
+        label_entries.push(SessionEntry::Known(KnownSessionEntry::Label(LabelEntry {
+            id: id.clone(),
+            parent_id,
+            timestamp,
+            target_id: target_id.clone(),
+            label: Some(label.clone()),
+        })));
+        parent_id = Some(id);
     }
     Ok(label_entries)
 }

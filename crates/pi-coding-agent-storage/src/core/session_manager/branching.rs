@@ -159,7 +159,7 @@ impl SessionManager {
         }
         let from_id = self.leaf_id.clone().unwrap_or_else(|| "root".into());
         let entry = SessionEntry::Known(KnownSessionEntry::BranchSummary(BranchSummaryEntry {
-            id: generate_id(&self.by_id)?,
+            id: generate_entry_id()?,
             parent_id: branch_from_id.cloned(),
             timestamp: Self::timestamp(),
             from_id,
@@ -220,13 +220,8 @@ impl SessionManager {
             if self.persist { previous_session_file } else { None },
         );
 
-        let mut path_entry_ids = entry_id_set(&path_without_labels);
-        let label_entries = build_branch_label_entries(
-            &self.labels_by_id,
-            &self.label_timestamps_by_id,
-            &path_without_labels,
-            &mut path_entry_ids,
-        )?;
+        let label_entries =
+            build_branch_label_entries(&self.labels_by_id, &self.label_timestamps_by_id, &path_without_labels)?;
         self.install_branched_entries(header, path_without_labels, label_entries, new_session_id);
         self.persist_branched_session(new_session_file)
     }

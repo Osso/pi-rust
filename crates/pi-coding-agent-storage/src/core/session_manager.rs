@@ -668,6 +668,12 @@ impl SessionManager {
     }
 }
 
+fn generate_entry_id() -> Result<JsString, SessionManagerError> {
+    random_uuid()
+        .map(JsString::from)
+        .map_err(|error| Box::new(error).into())
+}
+
 mod appending;
 mod branching;
 mod context;

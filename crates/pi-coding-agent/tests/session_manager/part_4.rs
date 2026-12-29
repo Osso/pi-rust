@@ -337,6 +337,11 @@ fn opening_an_empty_file_resets_names_without_restoring_stale_metadata() {
     assert_ne!(manager.get_session_id(), "stale");
 }
 
+fn assert_v4_entry_id(id: &JsString) {
+    let pattern = regex::Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").unwrap();
+    assert!(pattern.is_match(&encode_node_utf8(id)), "not a UUIDv4: {id}");
+}
+
 #[test]
 fn seeded_session_format_and_native_appends_have_exact_wire_bytes() {
     let dir = tempfile::tempdir().unwrap();
@@ -345,18 +350,20 @@ fn seeded_session_format_and_native_appends_have_exact_wire_bytes() {
     let seed = concat!(
         r#"{"type":"session","version":3,"id":"ts-session","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/tmp/project"}"#,
         "\n",
-        r#"{"type":"message","id":"root","parentId":null,"timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"hello from ts","timestamp":1}}"#,
+        r#"{"type":"message","id":"a1b2c3d4","parentId":null,"timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"hello from ts","timestamp":1}}"#,
         "\n",
-        r#"{"type":"message","id":"reply","parentId":"root","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi from ts"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-test","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}}"#,
+        r#"{"type":"message","id":"e5f60718","parentId":"a1b2c3d4","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi from ts"}],"api":"anthropic-messages","provider":"anthropic","model":"claude-test","usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}}"#,
         "\n",
     );
     fs::write(encode_node_utf8(&path), seed).unwrap();
     let mut manager = SessionManager::open(&path, Some(&directory), None).unwrap();
     assert_eq!(manager.get_session_id(), "ts-session");
     assert_eq!(manager.get_cwd(), &JsString::from("/tmp/project"));
-    assert_eq!(manager.get_leaf_id(), Some(&JsString::from("reply")));
+    let legacy_leaf = JsString::from("e5f60718");
+    assert_eq!(manager.get_leaf_id(), Some(&legacy_leaf));
     assert_eq!(manager.build_session_context().messages.len(), 2);
     let id = manager.append_message(user_message("appended by rust", 3)).unwrap();
+    assert_v4_entry_id(&id);
     let bytes = fs::read_to_string(encode_node_utf8(&path)).unwrap();
     let suffix = bytes.strip_prefix(seed).expect("preexisting bytes unchanged");
     let line = pi_js_compat::js_json::parse_lossless(suffix.trim_end()).unwrap();
@@ -364,7 +371,7 @@ fn seeded_session_format_and_native_appends_have_exact_wire_bytes() {
     assert_eq!(
         suffix,
         format!(
-            r#"{{"type":"message","id":{},"parentId":"reply","timestamp":{},"message":{{"role":"user","content":"appended by rust","timestamp":3}}}}"#,
+            r#"{{"type":"message","id":{},"parentId":"e5f60718","timestamp":{},"message":{{"role":"user","content":"appended by rust","timestamp":3}}}}"#,
             serde_json::to_string(&id).unwrap(),
             serde_json::to_string(timestamp).unwrap()
         ) + "\n"
@@ -372,6 +379,7 @@ fn seeded_session_format_and_native_appends_have_exact_wire_bytes() {
     let reopened = SessionManager::open(&path, Some(&directory), None).unwrap();
     assert_eq!(reopened.get_entries().len(), 3);
     assert_eq!(reopened.get_leaf_id(), Some(&id));
+    assert_eq!(ids(&reopened.get_branch(None)), ["a1b2c3d4".into(), legacy_leaf, id]);
 }
 
 #[test]
@@ -389,6 +397,9 @@ fn native_new_session_preserves_header_and_message_wire_format() {
     .unwrap();
     let user_id = session.append_message(user_message("hello", 1)).unwrap();
     let assistant_id = session.append_message(assistant_message("world", 2)).unwrap();
+    assert_v4_entry_id(&user_id);
+    assert_v4_entry_id(&assistant_id);
+    assert_ne!(user_id, assistant_id);
     let contents = fs::read_to_string(encode_node_utf8(session.get_session_file().unwrap())).unwrap();
     let lines = contents.lines().collect::<Vec<_>>();
     assert_eq!(lines.len(), 3);
