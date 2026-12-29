@@ -119,6 +119,44 @@ fn export_preserves_a_message_whose_id_was_reused_by_a_compaction() {
 }
 
 #[test]
+fn branching_from_the_older_duplicate_persists_a_resolvable_parent() {
+    let temp = compacted_fixture();
+    let source = temp.path().join("compacted.jsonl");
+    let original = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("old-assistant", "after-1");
+    std::fs::write(&source, original).unwrap();
+    let mut session = open_fixture(&temp);
+    session.read_history_entry(&"old-user".into()).unwrap().unwrap();
+    let older = session
+        .get_entry(&"kept-1".into())
+        .unwrap()
+        .parent_id()
+        .unwrap()
+        .clone();
+    let valid = std::fs::read_to_string(&source).unwrap();
+    let unreadable = format!("{valid}{{\"type\":");
+    std::fs::write(&source, &unreadable).unwrap();
+    assert!(
+        session
+            .branch_with_summary(Some(&older), &"new branch".into(), None, None)
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), unreadable);
+    std::fs::write(&source, valid).unwrap();
+    session
+        .branch_with_summary(Some(&older), &"new branch".into(), None, None)
+        .unwrap();
+
+    let reopened = open_fixture(&temp);
+    let branch = reopened.get_branch(None);
+    assert_eq!(branch.len(), 3);
+    assert_eq!(branch[1].id(), Some(&older));
+    assert_eq!(branch[2].entry_type(), "branch_summary");
+    assert_eq!(exported_entries(&source).len(), 7);
+}
+
+#[test]
 fn default_export_path_is_resolved_against_the_session_cwd() {
     let temp = compacted_fixture();
     let session = open_fixture(&temp);

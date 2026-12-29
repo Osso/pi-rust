@@ -9,6 +9,36 @@ fn serialize_entries(entries: &[FileEntry]) -> Result<Vec<u8>, SessionManagerErr
     Ok(content)
 }
 
+fn links_to_recovered_entry(entry: &SessionEntry) -> bool {
+    if entry.parent_id().is_some_and(is_legacy_alias) {
+        return true;
+    }
+    match entry {
+        SessionEntry::Known(KnownSessionEntry::Compaction(record)) => is_legacy_alias(&record.first_kept_entry_id),
+        SessionEntry::Known(KnownSessionEntry::BranchSummary(record)) => is_legacy_alias(&record.from_id),
+        SessionEntry::Known(KnownSessionEntry::Label(record)) => is_legacy_alias(&record.target_id),
+        _ => false,
+    }
+}
+
+// Appending a link to an in-memory alias alone would leave a dangling reference on disk.
+// Unlike the tolerant history reader, a rewrite must not discard an unreadable line.
+fn read_history_for_rewrite(path: &JsString) -> Result<Vec<FileEntry>, SessionManagerError> {
+    let file = File::open(encode_node_utf8(path)).map_err(|cause| filesystem_error(&cause, "open", path))?;
+    let mut entries = Vec::new();
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|cause| filesystem_error(&cause, "read", path))?;
+        if !line.trim().is_empty() {
+            entries.push(parse_session_file_entry(line)?);
+        }
+    }
+    if !entries.first().is_some_and(is_valid_session_header) {
+        return Err(error(JsString::from("Invalid session header in ") + path));
+    }
+    normalize_entry_ids(&mut entries, false);
+    Ok(entries)
+}
+
 impl SessionManager {
     pub(super) fn set_label(&mut self, target_id: &JsString, label: &JsString, timestamp: &JsString) {
         if let Some(existing) = self.labels_by_id.iter_mut().find(|(id, _)| id == target_id) {
@@ -101,7 +131,11 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        if self.flushed {
+        if self.flushed && links_to_recovered_entry(entry) {
+            let mut history = read_history_for_rewrite(&session_file)?;
+            history.push(FileEntry::Entry(entry.clone()));
+            self.rewrite_file_with_entries(&history)?;
+        } else if self.flushed {
             self.append_to_file(&session_file, entry)?;
         } else if self.has_conversation() {
             Self::write_new_file(&session_file, &self.file_entries)?;
