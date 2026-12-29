@@ -38,22 +38,21 @@ impl SessionManager {
         let Some(session_file) = self.session_file.as_ref() else {
             return Ok(());
         };
-        Self::write_entries(session_file, entries, false)
+        let mut content = Vec::new();
+        for entry in entries {
+            let line = serialize_session_entry_for_persistence(entry)?;
+            writeln!(content, "{line}").map_err(|error| SessionManagerError::new(error.to_string()))?;
+        }
+        // A full disk or a kill during the write must not cost the saved history.
+        let path = encode_node_utf8(session_file);
+        crate::utils::atomic_file::replace_file_atomically(std::path::Path::new(&path), &content, None)
+            .map_err(|cause| filesystem_error(&cause, "open", session_file))
     }
 
-    pub(super) fn write_entries(
-        file_path: &JsString,
-        entries: &[FileEntry],
-        create_new: bool,
-    ) -> Result<(), SessionManagerError> {
-        let mut options = OpenOptions::new();
-        options.write(true);
-        if create_new {
-            options.create_new(true);
-        } else {
-            options.create(true).truncate(true);
-        }
-        let mut file = options
+    pub(super) fn write_new_file(file_path: &JsString, entries: &[FileEntry]) -> Result<(), SessionManagerError> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
             .open(encode_node_utf8(file_path))
             .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
         for entry in entries {
@@ -103,7 +102,7 @@ impl SessionManager {
         if self.flushed {
             self.append_to_file(&session_file, entry)?;
         } else if self.has_conversation() {
-            Self::write_entries(&session_file, &self.file_entries, true)?;
+            Self::write_new_file(&session_file, &self.file_entries)?;
             self.flushed = true;
         }
         Ok(())

@@ -274,7 +274,7 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        Self::write_entries(&session_file, &self.file_entries, true)?;
+        Self::write_new_file(&session_file, &self.file_entries)?;
         self.flushed = true;
         Ok(())
     }

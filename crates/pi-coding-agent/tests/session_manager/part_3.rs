@@ -216,6 +216,37 @@ fn update_compaction_summary_rewrites_and_restores_on_failure() {
     );
 }
 
+/// A reader that opened the file before the edit still sees the complete old history: the edit
+/// never empties the saved file, so a full disk or a kill during the write cannot lose it.
+#[test]
+fn update_compaction_summary_never_empties_the_saved_history() {
+    use std::io::Read;
+    let dir = temp_dir("session-compaction-atomic");
+    let dir = JsString::from(&dir.display().to_string());
+    let mut session = SessionManager::create(&dir, Some(&dir), None).unwrap();
+    let first_kept = session.append_message(user_message("kept", 1)).unwrap();
+    session.append_message(assistant_message("answer", 2)).unwrap();
+    let id = session
+        .append_compaction(&"original summary".into(), &first_kept, 42_000.0, Default::default())
+        .unwrap();
+    session.append_message(user_message("later", 3)).unwrap();
+    let file = encode_node_utf8(session.get_session_file().unwrap());
+    let before = fs::read_to_string(&file).unwrap();
+    let mut open_before_edit = fs::File::open(&file).unwrap();
+
+    session
+        .update_compaction_summary(&id, &"edited summary".into())
+        .unwrap();
+
+    let mut old = String::new();
+    open_before_edit.read_to_string(&mut old).unwrap();
+    assert_eq!(old, before);
+    let after = fs::read_to_string(&file).unwrap();
+    assert_eq!(after, before.replace("original summary", "edited summary"));
+    session.append_message(user_message("after the edit", 4)).unwrap();
+    assert!(fs::read_to_string(&file).unwrap().contains("after the edit"));
+}
+
 #[test]
 fn update_compaction_summary_restores_when_persistence_fails() {
     let dir = temp_dir("session-compaction-fail");
