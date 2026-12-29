@@ -559,6 +559,28 @@ async fn abrupt_controller_disconnect_releases_control_and_killed_worker_resumes
 }
 
 #[tokio::test]
+async fn a_failed_stop_can_be_repeated() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    // The daemon writes its session list through this file.
+    let blocked = fixture.path("agent/server-sessions.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    let stop = |id: &str| {
+        json!({"id":id,"type":"stop_session","sessionId":session["sessionId"],
+            "runtimeInstanceId":session["runtimeInstanceId"]})
+    };
+    let failed = daemon_request(&mut client, stop("fails")).await;
+    assert_eq!(failed["error"]["code"], "server_error", "{failed}");
+
+    std::fs::remove_dir(&blocked).unwrap();
+    let stopped = daemon_data(daemon_request(&mut client, stop("works")).await);
+    assert_eq!(stopped["session"]["status"], "ended", "{stopped}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_sessions() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();

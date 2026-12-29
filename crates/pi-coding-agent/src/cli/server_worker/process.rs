@@ -360,11 +360,12 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
         if workers.get(&session_id).is_none_or(|owned| !Arc::ptr_eq(owned, worker)) {
             return Ok(());
         }
+        // If this write fails, the worker stays managed and the stop can be repeated.
+        forget_owned_session(&owned_sessions_path()?, &session_id)?;
         workers.shift_remove(&session_id);
     }
     #[cfg(target_os = "linux")]
     crate::cli::server_deployments::release(worker).await;
-    forget_owned_session(&owned_sessions_path()?, &session_id)?;
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {
         let _ = process.wait_exit().await;
