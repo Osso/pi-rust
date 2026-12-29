@@ -1,8 +1,11 @@
 //! Tracks daemon-acknowledged schedules for the lifetime of this worker.
 
 use super::*;
+use pi_ai::types::{ToolResultContent, ToolResultMessage};
 
 pub const SCHEDULE_RESUME_TOOL: &str = "schedule_resume";
+/// Saved in transcripts: a restart reads it to tell a cancellation from a schedule.
+const CANCELLED_TEXT: &str = "No schedule waits now.";
 
 #[derive(Default)]
 pub(super) struct ScheduledResume {
@@ -58,15 +61,22 @@ pub async fn refresh_worker_resume_schedule(session_id: &JsString) -> Result<(),
     Ok(())
 }
 
-/// A successful schedule in the last user turn suppresses startup continuation. The daemon
-/// delivers the next prompt, even if the previous worker exited before calling `end_turn`.
+/// A schedule that the last user turn made and did not cancel suppresses startup continuation. The
+/// daemon delivers the next prompt, even if the previous worker exited before calling `end_turn`.
 pub fn last_turn_scheduled_resume<'a>(messages: impl Iterator<Item = &'a AgentMessage>) -> bool {
     messages
         .take_while(|message| !matches!(message, AgentMessage::User(_)))
-        .any(|message| {
-            matches!(message, AgentMessage::ToolResult(result)
-            if result.tool_name == SCHEDULE_RESUME_TOOL && !result.is_error)
+        .find_map(|message| match message {
+            AgentMessage::ToolResult(result) if result.tool_name == SCHEDULE_RESUME_TOOL && !result.is_error => {
+                Some(!is_cancellation(result))
+            }
+            _ => None,
         })
+        .unwrap_or(false)
+}
+
+fn is_cancellation(result: &ToolResultMessage) -> bool {
+    matches!(result.content.as_slice(), [ToolResultContent::Text(text)] if text.text == CANCELLED_TEXT)
 }
 
 #[derive(Deserialize)]
@@ -92,10 +102,7 @@ async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentT
                 .await
                 .map_err(HandlerError::new)?;
             *resume.paused_session() = None;
-            return Ok(crate::core::tools::result::text_result(
-                "No schedule waits now.",
-                JsValue::Null,
-            ));
+            return Ok(crate::core::tools::result::text_result(CANCELLED_TEXT, JsValue::Null));
         }
         _ => {
             return Err(HandlerError::new(

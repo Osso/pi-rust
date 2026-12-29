@@ -185,6 +185,32 @@ async fn scheduled_resume_rejects_client_control_and_honors_explicit_stop() {
     fixture.stop(&mut server).await;
 }
 
+/// The turn that cancelled its schedule has no timed prompt to wait for, so a restart continues it.
+#[tokio::test]
+async fn an_interrupted_turn_that_cancelled_its_schedule_continues_after_a_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let at = jiff::Timestamp::now() + Duration::from_secs(3_600);
+    let stream = request_schedule(&mut client, &session, &provider, at, None).await;
+    reply_with_tool(stream, "cancel", "schedule_resume", json!({}), None).await;
+    let (unanswered, context) = provider.request().await;
+    assert!(context.to_string().contains("No schedule waits now."), "{context}");
+    drop(client);
+    fixture.stop(&mut server).await;
+    drop(unanswered);
+
+    let (mut server, client) = start_fixture_with_idle(&fixture, 300_000).await;
+    let (stream, context) = tokio::time::timeout(Duration::from_secs(20), provider.request())
+        .await
+        .expect("the interrupted turn continues");
+    assert!(context.to_string().contains("No schedule waits now."), "{context}");
+    reply_with_tool(stream, "end", "end_turn", json!({"reason":"done"}), Some("Done.")).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     let fixture = RealDaemonFixture::new();
