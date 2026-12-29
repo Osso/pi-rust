@@ -83,7 +83,6 @@ async fn create_session_with_disk_rules(directory: &Path, faux: &FauxProviderHan
     }))
     .expect("settings");
     create_agent_session(CreateAgentSessionOptions {
-        no_supervisor: Some(true),
         cwd: Some(cwd.clone()),
         agent_dir: Some(cwd.clone()),
         model_registry: Some(model_registry(faux).await),
