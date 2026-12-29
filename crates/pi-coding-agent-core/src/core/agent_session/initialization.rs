@@ -408,6 +408,13 @@ impl AgentSession {
 
     fn install_agent_hooks(&self) {
         let weak = Arc::downgrade(&self.inner);
+        self.inner.agent.set_request_tools(Arc::new(move |tools| {
+            let inner = weak.upgrade()?;
+            let base = lock(&inner.base_system_prompt_options);
+            let prefix = base.prefix.as_ref()?;
+            prefix.accepted_by(tools).then(|| prefix.tools.clone())
+        }));
+        let weak = Arc::downgrade(&self.inner);
         self.inner.agent.set_before_tool_call(Some(Arc::new(
             move |context: BeforeToolCallContext, _signal: Option<AbortSignal>| {
                 let weak = weak.clone();

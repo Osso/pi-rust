@@ -174,6 +174,9 @@ impl AgentSession {
     }
 
     pub fn set_active_tools_by_name(&self, tool_names: &[String]) -> Result<(), AgentSessionError> {
+        if self.get_active_tool_names() != tool_names {
+            lock(&self.inner.base_system_prompt_options).prefix = None;
+        }
         self.apply_active_tools(tool_names)
     }
 

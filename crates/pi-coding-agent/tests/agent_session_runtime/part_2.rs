@@ -308,11 +308,19 @@ async fn restart_rebuilds_the_recorded_system_prompt() {
         transcript.contains(&format!("\"date\":\"{today}\"")),
         "the transcript records the prompt inputs"
     );
-    std::fs::write(
-        encode_node_utf8(&session_file),
-        transcript.replace(&format!("\"date\":\"{today}\""), "\"date\":\"2000-01-01\""),
-    )
-    .expect("rewrite the recorded date");
+    // Legacy transcripts recorded the date but not the rendered request prefix.
+    let mut legacy = String::new();
+    for line in transcript.lines() {
+        let mut entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        if entry["customType"] == "system_prompt_basis" {
+            let data = entry["data"].as_object_mut().unwrap();
+            data.remove("requestPrefix");
+            data.insert("date".into(), "2000-01-01".into());
+        }
+        legacy.push_str(&entry.to_string());
+        legacy.push('\n');
+    }
+    std::fs::write(encode_node_utf8(&session_file), legacy).expect("write legacy basis");
     let (changed, _) = per_cwd_resources_factory(
         temp.path(),
         project_resources(&cwd, "Rule two", vec![project_skill("new-skill")]),

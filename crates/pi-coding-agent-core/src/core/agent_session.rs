@@ -62,8 +62,9 @@ use crate::core::system_prompt::{BuildSystemPromptOptions, ContextFile, build_sy
 #[derive(Default)]
 struct BasePromptOptions {
     options: Option<BuildSystemPromptOptions>,
-    /// Kept from before a working-directory relocation: rebuilds take only the tools live.
+    /// The resource inputs have already been recorded on this branch.
     kept: bool,
+    prefix: Option<tool_registry::RequestPrefix>,
 }
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::core::tools::bash::{BashBackgroundJobs, BashToolOptions};

@@ -1,4 +1,23 @@
+mod schema;
+
 use super::*;
+use pi_agent_core::agent::agent_loop::llm_tool;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct RequestPrefix {
+    prompt: JsString,
+    pub(super) tools: Vec<pi_ai::types::Tool>,
+}
+
+impl RequestPrefix {
+    pub(super) fn accepted_by(&self, live: &[Arc<dyn AgentTool>]) -> bool {
+        self.tools.iter().all(|saved| {
+            live.iter()
+                .find(|tool| tool.name() == saved.name)
+                .is_some_and(|tool| schema::accepts_previous_schema(&saved.parameters, tool.parameters()))
+        })
+    }
+}
 use crate::core::extensions::types::{SCHEDULE_RESUME_TOOL, has_worker_resume_pipe, worker_resume_tool};
 use crate::core::system_prompt::local_date_string;
 
@@ -293,6 +312,12 @@ impl AgentSession {
     }
 
     pub(super) fn rebuild_system_prompt(&self, tool_names: &[String]) -> Result<JsString, AgentSessionError> {
+        let tools = self.inner.agent.tools();
+        if let Some(prefix) = &lock(&self.inner.base_system_prompt_options).prefix
+            && prefix.accepted_by(&tools)
+        {
+            return Ok(prefix.prompt.clone());
+        }
         let registry = lock(&self.inner.tool_registry);
         let valid_tool_names: Vec<String> = tool_names
             .iter()
@@ -369,15 +394,16 @@ impl AgentSession {
         let added = (self.inner.resource_loader.get_agents_files().agents_files.into_iter())
             .filter(|file| !kept.contains(file))
             .collect();
-        self.append_prompt_basis_entry(&basis)?;
         *lock(&self.inner.base_system_prompt_options) = BasePromptOptions {
             options: Some(basis),
             kept: true,
+            prefix: None,
         };
         let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
         *lock(&self.inner.base_system_prompt) = prompt.clone();
         *lock(&self.inner.system_prompt_override) = run_prompt.clone();
         self.inner.agent.set_system_prompt(run_prompt.unwrap_or(prompt));
+        self.record_base_system_prompt()?;
         Ok(added)
     }
 
@@ -393,15 +419,23 @@ impl AgentSession {
 
     /// Records new base inputs. A new run records its suffix after its start handlers run.
     pub(super) fn record_base_system_prompt(&self) -> Result<bool, AgentSessionError> {
+        let tools = self.inner.agent.tools();
         let options = {
             let base = lock(&self.inner.base_system_prompt_options);
-            match (&base.options, base.kept) {
-                (Some(options), false) => options.clone(),
-                _ => return Ok(false),
+            if base.prefix.as_ref().is_some_and(|prefix| prefix.accepted_by(&tools)) {
+                return Ok(false);
             }
+            let Some(options) = &base.options else { return Ok(false) };
+            options.clone()
         };
-        self.append_prompt_basis_entry(&options)?;
-        lock(&self.inner.base_system_prompt_options).kept = true;
+        let prefix = RequestPrefix {
+            prompt: lock(&self.inner.base_system_prompt).clone(),
+            tools: tools.iter().map(llm_tool).collect(),
+        };
+        self.append_prompt_basis_entry(&options, &prefix)?;
+        let mut base = lock(&self.inner.base_system_prompt_options);
+        base.kept = true;
+        base.prefix = Some(prefix);
         Ok(true)
     }
 
@@ -431,7 +465,7 @@ impl AgentSession {
     /// messages anyway. Unchanged inputs give the same prompt, which stays cached. A running run keeps its `before_agent_start` addition on the new
     /// prompt, so the next run sends the same prompt and does not rewrite the cache again.
     pub(super) fn refresh_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
-        lock(&self.inner.base_system_prompt_options).kept = false;
+        *lock(&self.inner.base_system_prompt_options) = BasePromptOptions::default();
         let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
         let previous = std::mem::replace(&mut *lock(&self.inner.base_system_prompt), prompt.clone());
         let mut run_prompt = lock(&self.inner.system_prompt_override);
@@ -444,20 +478,22 @@ impl AgentSession {
         Ok(())
     }
 
-    /// Appends `options` without the tool inputs, which stay live.
-    fn append_prompt_basis_entry(&self, options: &BuildSystemPromptOptions) -> Result<(), AgentSessionError> {
-        let recorded = BuildSystemPromptOptions {
-            selected_tools: None,
-            tool_snippets: None,
-            prompt_guidelines: None,
-            ..options.clone()
-        };
-        let data = pi_js_compat::js_json::to_value(&recorded).map_err(|error| {
+    fn append_prompt_basis_entry(
+        &self,
+        options: &BuildSystemPromptOptions,
+        prefix: &RequestPrefix,
+    ) -> Result<(), AgentSessionError> {
+        let mut data = pi_js_compat::js_json::to_value(options).map_err(|error| {
             AgentSessionError::new(js_format!(
                 "Cannot record the system prompt inputs: {}",
                 error.to_string()
             ))
         })?;
+        let saved =
+            pi_js_compat::js_json::to_value(prefix).map_err(|error| AgentSessionError::new(error.to_string()))?;
+        data.as_object_mut()
+            .expect("prompt options are an object")
+            .insert("requestPrefix".into(), saved);
         lock(&self.inner.session_manager)
             .append_custom_entry(&PROMPT_BASIS_ENTRY.into(), Some(data))
             .map_err(AgentSessionError::from)?;
@@ -475,6 +511,7 @@ const PROMPT_ADDITION_ENTRY: &str = "system_prompt_addition";
 fn latest_custom_entry(manager: &SessionManager, custom_type: &str) -> Option<Option<JsValue>> {
     manager
         .branch_from_leaf(None)
+        .take_while(|entry| entry.entry_type() != "compaction")
         .find_map(|entry| custom_entry_data(entry, custom_type))
 }
 
@@ -526,9 +563,21 @@ pub(super) fn stored_prompt_basis(manager: &SessionManager) -> Result<BasePrompt
     };
     let data = stored.ok_or_else(|| invalid("no data".to_owned()))?;
     let options = pi_js_compat::js_json::from_value(&data).map_err(|error| invalid(error.to_string()))?;
+    let mut prefix: Option<RequestPrefix> = data
+        .get("requestPrefix")
+        .map(pi_js_compat::js_json::from_value)
+        .transpose()
+        .map_err(|error| invalid(error.to_string()))?;
+    if let Some(saved) = &mut prefix {
+        // llm_tool always builds TypeBox declarations; the marker is not serialized.
+        for tool in &mut saved.tools {
+            tool.typebox_kind = true;
+        }
+    }
     Ok(BasePromptOptions {
         options: Some(options),
         kept: true,
+        prefix,
     })
 }
 
