@@ -7,7 +7,7 @@ import json
 import statistics
 from pathlib import Path
 
-from session_paths import newest_session_paths, session_key
+from session_paths import iso_time, newest_session_paths, session_key
 
 
 def read_entries(lines):
@@ -40,16 +40,18 @@ def read_agent_types(path):
     return types
 
 
-def read_child(path, since):
-    """Read requests only for children started on or after the cutoff day."""
+def read_child(path, since, until):
+    """Read the whole child body only if its start time is in the window."""
     with path.open(errors="replace") as lines:
         entries = read_entries(lines)
         header = next(entries, {})
-        day = header.get("timestamp", "")[:10]
-        if not header.get("parentSession") or day < since:
+        if not header.get("parentSession") or not header.get("timestamp"):
+            return None
+        started = iso_time(header["timestamp"])
+        if started < since or (until is not None and started >= until):
             return None
         child = {
-            "day": day,
+            "day": started.date().isoformat(),
             "parent": session_key(Path(header["parentSession"])),
             "calls": 0,
             "first_spawn": None,
@@ -81,15 +83,31 @@ def add_reply(child, message):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="The window selects children by start time. The report counts all requests from each selected child.",
+    )
     parser.add_argument("roots", nargs="+", type=Path, help="session folders")
-    parser.add_argument("--since", default="2026-12-14", help="first day (YYYY-MM-DD)")
+    parser.add_argument(
+        "--since",
+        type=iso_time,
+        default="2026-12-14",
+        help=(
+            "include children started at or after this ISO date or time "
+            "(UTC if no zone; default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
+        "--until",
+        type=iso_time,
+        help="exclude children started at or after this ISO date or time (UTC if no zone)",
+    )
     options = parser.parse_args()
     paths = {session_key(path): path for path in newest_session_paths(options.roots)}
     types = {}
     groups = collections.defaultdict(list)
     for path in paths.values():
-        child = read_child(path, options.since)
+        child = read_child(path, options.since, options.until)
         if child and child["requests"]:
             parent = child["parent"]
             if parent in paths and parent not in types:
