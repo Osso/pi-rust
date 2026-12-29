@@ -10,14 +10,18 @@ SESSION_STEM = re.compile(
 )
 
 
+def session_key(path):
+    """Match a transcript by UUID, regardless of its filename timestamp."""
+    match = SESSION_STEM.fullmatch(path.stem)
+    return match[1].lower() if match else path.stem
+
+
 def newest_session_paths(roots):
     """Keep the newest copy of each Pi UUID or arbitrary filename stem across all roots."""
     newest = {}
     for root in roots:
         for path in root.rglob("*.jsonl"):
-            stem = path.stem
-            match = SESSION_STEM.fullmatch(stem)
-            key = match[1].lower() if match else stem
+            key = session_key(path)
             mtime = path.stat().st_mtime_ns
             previous = newest.get(key)
             if previous is None or mtime >= previous[0]:

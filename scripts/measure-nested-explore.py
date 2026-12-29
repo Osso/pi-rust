@@ -4,34 +4,59 @@
 import argparse
 import collections
 import json
-import re
 import statistics
 from pathlib import Path
 
+from session_paths import newest_session_paths, session_key
 
-SPAWN_RESULT = re.compile(r"\((agent_\d+)\) \[type: ([^,\]]+)")
+
+def read_entries(lines):
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            yield entry
 
 
-def spawned_types(path):
-    """Agent types by agent ID, from the spawn results in one transcript."""
+def read_agent_types(path):
+    """Read agent types from successful spawn and attach results in a parent transcript."""
+    types = {}
     with path.open(errors="replace") as lines:
-        return {agent: kind for line in lines if "[type: " in line for agent, kind in SPAWN_RESULT.findall(line)}
+        for entry in read_entries(lines):
+            message = entry.get("message")
+            if entry.get("type") != "message" or not isinstance(message, dict) or message.get("role") != "toolResult":
+                continue
+            if message.get("toolName") not in ("spawn_agent", "attach_session_agent") or message.get("isError"):
+                continue
+            details = message.get("details")
+            agent = details.get("agent") if isinstance(details, dict) else None
+            if not isinstance(agent, dict):
+                continue
+            agent_id, kind = agent.get("id"), agent.get("agentType")
+            if isinstance(agent_id, str) and agent_id and isinstance(kind, str) and kind:
+                types[agent_id] = kind
+    return types
 
 
 def read_child(path):
     """First spawn position, requests and input tokens of a sub-agent transcript; None for a main session."""
-    child = {"calls": 0, "first_spawn": None, "requests": 0, "tokens": 0, "start": 0}
     with path.open(errors="replace") as lines:
-        for number, line in enumerate(lines):
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            if number == 0:
-                if not entry.get("parentSession"):
-                    return None
-                child["day"] = entry.get("timestamp", "")[:10]
-                child["parent"] = Path(entry["parentSession"]).name
+        entries = read_entries(lines)
+        header = next(entries, {})
+        if not header.get("parentSession"):
+            return None
+        child = {
+            "day": header.get("timestamp", "")[:10],
+            "parent": session_key(Path(header["parentSession"])),
+            "calls": 0,
+            "first_spawn": None,
+            "requests": 0,
+            "tokens": 0,
+            "start": 0,
+        }
+        for entry in entries:
             if entry.get("customType") == "child_assignment":
                 child["agent"] = (entry.get("data") or {}).get("agentId")
             message = entry.get("message") or {}
@@ -59,13 +84,16 @@ def main():
     parser.add_argument("roots", nargs="+", type=Path, help="session folders")
     parser.add_argument("--since", default="2026-12-14", help="first day (YYYY-MM-DD)")
     options = parser.parse_args()
-    paths = [path for root in options.roots for path in root.rglob("*.jsonl")]
-    types = {path.name: spawned_types(path) for path in paths}
+    paths = {session_key(path): path for path in newest_session_paths(options.roots)}
+    types = {}
     groups = collections.defaultdict(list)
-    for path in paths:
+    for path in paths.values():
         child = read_child(path)
         if child and child["requests"] and child["day"] >= options.since:
-            kind = types.get(child["parent"], {}).get(child.get("agent"), "?")
+            parent = child["parent"]
+            if parent in paths and parent not in types:
+                types[parent] = read_agent_types(paths[parent])
+            kind = types.get(parent, {}).get(child.get("agent"), "?")
             groups[(path.parent.name[-40:], kind, child["model"])].append(child)
     print("agents spawned first requests Mtokens start-median last-start-day last-spawn-day folder type model")
     for (folder, kind, model), children in sorted(groups.items(), key=lambda item: -len(item[1])):
