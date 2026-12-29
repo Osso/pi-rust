@@ -307,22 +307,24 @@ async fn ignores_unknown_sse_events_after_message_stop() {
 
 #[tokio::test]
 async fn truncated_stream_without_message_stop_is_an_error() {
-    let mut events = minimal_events(None);
-    events.pop();
-    let (events, result, _requests) = run_stream(
-        model("anthropic", "claude-haiku-4-5", None),
-        context(json!([user(json!("hi"))]), None, None),
-        api_key(),
-        vec![sse_response(sse(&events))],
-        None,
-    )
-    .await;
-    assert_eq!(result["stopReason"], json!("error"));
-    assert_eq!(
-        result["errorMessage"],
-        json!("Anthropic stream ended before message_stop")
-    );
-    assert_eq!(events.last().expect("error event")["type"], json!("error"));
+    let mut truncated = minimal_events(None);
+    truncated.pop();
+    for body in [sse(&truncated), String::new()] {
+        let (events, result, _requests) = run_stream(
+            model("anthropic", "claude-haiku-4-5", None),
+            context(json!([user(json!("hi"))]), None, None),
+            api_key(),
+            vec![sse_response(body)],
+            None,
+        )
+        .await;
+        assert_eq!(result["stopReason"], json!("error"));
+        assert_eq!(
+            result["errorMessage"],
+            json!("Anthropic stream ended before message_stop")
+        );
+        assert_eq!(events.last().expect("error event")["type"], json!("error"));
+    }
 }
 
 #[tokio::test]

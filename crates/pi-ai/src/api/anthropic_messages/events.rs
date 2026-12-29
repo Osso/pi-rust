@@ -319,7 +319,6 @@ pub struct AnthropicEventReader {
     buffer: String,
     decoder: Utf8StreamDecoder,
     state: SseState,
-    saw_message_start: bool,
     saw_message_stop: bool,
 }
 
@@ -332,7 +331,6 @@ impl AnthropicEventReader {
             buffer: String::new(),
             decoder: Utf8StreamDecoder::new(),
             state: SseState::default(),
-            saw_message_start: false,
             saw_message_stop: false,
         }
     }
@@ -426,7 +424,6 @@ impl AnthropicEventReader {
             )
         })?;
         match metadata_text(&event["type"], "event type")?.as_deref() {
-            Some("message_start") => self.saw_message_start = true,
             Some("message_stop") => self.saw_message_stop = true,
             _ => {}
         }
@@ -434,7 +431,7 @@ impl AnthropicEventReader {
     }
 
     pub(super) fn check_complete(&self) -> Result<(), pi_js_compat::js_json::JsString> {
-        if self.saw_message_start && !self.saw_message_stop {
+        if !self.saw_message_stop {
             return Err("Anthropic stream ended before message_stop".to_owned().into());
         }
         Ok(())
