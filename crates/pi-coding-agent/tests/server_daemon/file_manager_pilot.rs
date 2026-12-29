@@ -408,7 +408,7 @@ async fn host_tools_list_and_message_a_running_project_main() {
     let tool = &result["response"]["data"]["result"];
     assert_eq!(result["response"]["success"], true, "{result}");
     assert_ne!(tool["isError"], true, "{result}");
-    assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
+    assert_eq!(tool["content"][0]["text"], "Sent.", "{result}");
     std::fs::remove_file(fixture.path("pause-readiness")).unwrap();
     assert_eq!(
         daemon_data(daemon_response(&mut blocker, &blocked["id"]).await)["response"]["success"],
@@ -2285,7 +2285,7 @@ async fn host_main_mailbox_socket_wakes_idle_unloaded_project_main() {
     let tool = &result["response"]["data"]["result"];
     assert_eq!(result["response"]["success"], true, "{result}");
     assert_ne!(tool["isError"], true, "{result}");
-    assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
+    assert_eq!(tool["content"][0]["text"], "Sent.", "{result}");
     assert_host_mail(&fixture, &host, "hello idle project").await;
     drop(client);
     fixture.stop(&mut server).await;

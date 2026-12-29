@@ -183,7 +183,7 @@ async fn cross_session_send_checks_missing_goal_without_scheduling_review() {
         },
     )
     .await;
-    let receipt = TextOrImageContent::Text(TextContent::new("Sent message to session peer."));
+    let receipt = TextOrImageContent::Text(TextContent::new("Sent."));
     let mut send = ToolResultEvent {
         tool_name: ToolName::parse("send_agent_message"),
         tool_call_id: "dispatch".into(),

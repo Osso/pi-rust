@@ -351,7 +351,7 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
     )
     .await
     .expect("offline main message");
-    assert_eq!(text(&offline_result), "Sent message to session saved-session.");
+    assert_eq!(text(&offline_result), "Sent.");
     assert_eq!(offline_result.is_error, None);
 
     let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();

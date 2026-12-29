@@ -17,7 +17,7 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
     let saved = json!([{"cwd":"/home/osso/file-manager","projectFile":"/home/osso/file-manager/.pi/pilot.jsonl","sessionId":"saved","stopped":true}]);
     std::fs::write(target.path("agent/server-sessions.json"), saved.to_string()).unwrap();
     let queued = send_remote(&mut client, &sender, "offline-unknown").await;
-    assert!(queued.to_string().contains("Queued message"), "{queued}");
+    assert_queued_for_target(&queued);
     let (mut spoke, mut remote) = computer_use::start_target(&hub, &target, &mut client).await;
     let peer = start_controlled_session(&target, &mut remote).await;
     daemon_data(
@@ -38,7 +38,7 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
         );
     }
     let known = send_remote(&mut client, &sender, peer["sessionId"].as_str().unwrap()).await;
-    assert!(known.to_string().contains("Queued message"), "{known}");
+    assert_queued_for_target(&known);
     wait_for_message(&mut remote, &peer, &["hello-remote"]).await;
     wait_for_message(&mut client, &sender, &["unknown_session", "offline-unknown", "target"]).await;
     assert!(
@@ -48,7 +48,7 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
             .all(|m| m.recipient.session_id == peer["sessionId"].as_str().unwrap())
     );
     let saved = send_remote(&mut client, &sender, "saved").await;
-    assert!(saved.to_string().contains("Queued message"), "{saved}");
+    assert_queued_for_target(&saved);
     tokio::time::timeout(Duration::from_secs(8), async {
         while !list_runtime_mailbox_messages(target.db())
             .unwrap()
@@ -62,6 +62,11 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
     .unwrap();
     target.stop(&mut spoke).await;
     hub.stop(&mut server).await;
+}
+
+fn assert_queued_for_target(result: &Value) {
+    let receipt = &result["response"]["data"]["result"]["content"][0]["text"];
+    assert_eq!(receipt, "Queued message for relay to target.", "{result}");
 }
 
 async fn send_remote(client: &mut Client, sender: &Value, id: &str) -> Value {

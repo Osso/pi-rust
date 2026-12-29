@@ -51,7 +51,7 @@ fn tool_call_message(name: &str, arguments: JsValue) -> pi_ai::providers::faux::
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     let ChildMail { texts, sends, .. } = send_from_child(|_| "sibling-main".into()).await;
-    assert_eq!(texts, [JsString::from("Sent message to session sibling-main.")]);
+    assert_eq!(texts, [JsString::from("Sent.")]);
     assert_eq!(
         sends,
         [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
@@ -64,8 +64,7 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_its_own_main_mail_locally() {
     let ChildMail { texts, sends, .. } = send_from_child(|parent| parent.clone()).await;
-    assert_eq!(texts.len(), 1);
-    assert!(texts[0].to_utf8_lossy().starts_with("Sent message"), "{:?}", texts);
+    assert_eq!(texts, [JsString::from("Sent.")]);
     assert_eq!(sends, Vec::<JsValue>::new());
 }
 
