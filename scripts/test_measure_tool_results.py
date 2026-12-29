@@ -52,6 +52,50 @@ class ToolResultsTest(unittest.TestCase):
             output = run_report('--min', '2', *roots)
         self.assertIn('2    2 latest:latest-1 read: Not found', output)
 
+    def test_missing_pyrun_attributes_count_pairs_once_per_failed_result(self):
+        command = "AttributeError: 'CommandResult' object has no attribute 'run'"
+        other = "AttributeError: 'OtherType' object has no attribute 'run'"
+        results = [
+            ('pyrun_eval', True, '\n'.join([
+                'Traceback (most recent call last):', command, command, other,
+                "AttributeError: 'OtherType' object has no attribute '_once2'",
+                f'logged: {command}', f'{other} from a log',
+                "AttributeError: 'invalid.type' object has no attribute 'run'",
+                "AttributeError: 'OtherType' object has no attribute 'invalid.attr'",
+                "AttributeError: invalid text has no attribute 'run'",
+            ])),
+            ('pyrun_eval', True, f'{command}\n{other}'),
+            ('pyrun_eval', False, command),
+            ('read', True, other),
+        ]
+        messages = [{'role': 'assistant', 'content': [
+            {'type': 'toolCall', 'id': f'call-{index}'} for index in range(len(results))
+        ]}]
+        messages.extend(
+            {
+                'role': 'toolResult',
+                'toolCallId': f'call-{index}',
+                'toolName': tool,
+                'isError': failed,
+                'content': [{'type': 'text', 'text': text}],
+            }
+            for index, (tool, failed, text) in enumerate(results)
+        )
+        with tempfile.TemporaryDirectory() as root:
+            write_transcript(Path(root, 'session.jsonl'), messages)
+            all_pairs = run_report('--min', '1', root)
+            repeated_pairs = run_report('--min', '2', root)
+
+        header = '\n\ncount, missing attribute (class.attribute)\n'
+        expected = ['2 CommandResult.run', '2 OtherType.run']
+        self.assertCountEqual(
+            [line.strip() for line in all_pairs.split(header)[1].splitlines()],
+            [*expected, '1 OtherType._once2'],
+        )
+        legacy, pairs = repeated_pairs.split(header)
+        self.assertCountEqual([line.strip() for line in pairs.splitlines()], expected)
+        self.assertIn('    3 AttributeError run\n', legacy)
+
     def test_cap_counts_only_structured_truncation_per_call(self):
         capped = {'details': {'truncation': {'truncated': True}}}
         marker = '[Showing last 10 lines of 20]'

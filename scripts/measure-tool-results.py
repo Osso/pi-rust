@@ -8,7 +8,8 @@ A call can count in both columns.
 
 Second table: failure texts that occur at least --min times, with quoted text, paths and numbers
 replaced, the count, the number of sessions and the newest entry ID. Third table: the Python names,
-modules and programs that a failed call did not find.
+modules and programs that a failed call did not find. Fourth table: the 15 most common missing
+class.attribute pairs in failed pyrun_eval results, counted once per pair per result.
 """
 
 import argparse
@@ -21,6 +22,7 @@ import re
 MISSING_NAME = re.compile(
     r"(NameError: name|No module named|ImportError: cannot import name|AttributeError: .* has no attribute) '([A-Za-z_][\w.]*)'"
 )
+MISSING_ATTRIBUTE = re.compile(r"AttributeError: '([^']+)' object has no attribute '([^']+)'")
 MISSING_PROGRAM = re.compile(r"No such file or directory: '([a-z][a-z0-9._-]{1,30})'")
 VARIABLE_TEXT = re.compile(r"""(["'`]).*?\1|\S*[/\\]\S*|\S*\d\S*""")
 
@@ -65,7 +67,17 @@ def missing_names(text):
         yield f"file or program {program}"
 
 
-def measure(path, since, tools, failures, missing):
+def missing_attributes(text):
+    for line in text.splitlines():
+        match = MISSING_ATTRIBUTE.fullmatch(line)
+        if not match:
+            continue
+        class_name, attribute = match.groups()
+        if class_name.isidentifier() and attribute.isidentifier():
+            yield f"{class_name}.{attribute}"
+
+
+def measure(path, since, tools, failures, missing, attributes):
     started = {}
     for entry in read_messages(path, since):
         message = entry["message"]
@@ -75,7 +87,8 @@ def measure(path, since, tools, failures, missing):
         if message["role"] != "toolResult" or message["toolCallId"] not in started:
             continue
         text = result_text(message)
-        counts = tools[message["toolName"]]
+        name = message["toolName"]
+        counts = tools[name]
         counts["calls"] += 1
         counts["failed"] += bool(message.get("isError"))
         counts["cut"] += "[Showing last " in text[-400:]
@@ -84,23 +97,28 @@ def measure(path, since, tools, failures, missing):
         counts["seconds"] += finished - started[message["toolCallId"]]
         counts["characters"] += len(text)
         if message.get("isError"):
-            failures[message["toolName"], failure_class(text)].append((finished, path.stem[-36:], entry["id"]))
+            failures[name, failure_class(text)].append((finished, path.stem[-36:], entry["id"]))
             missing.update(set(missing_names(text)))
+            if name == "pyrun_eval":
+                attributes.update(dict.fromkeys(missing_attributes(text), 1))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("roots", nargs="+", type=pathlib.Path, help="session directories, searched recursively")
     parser.add_argument("--since", default="", help="ISO time in UTC, for example 2026-12-25")
-    parser.add_argument("--min", type=int, default=3, help="smallest count of a printed failure text (default 3)")
+    parser.add_argument(
+        "--min", type=int, default=3, help="smallest count in the failure and missing item tables (default 3)"
+    )
     options = parser.parse_args()
 
     tools = collections.defaultdict(collections.Counter)
     failures = collections.defaultdict(list)
     missing = collections.Counter()
+    attributes = collections.Counter()
     for root in options.roots:
         for path in root.rglob("*.jsonl"):
-            measure(path, options.since, tools, failures, missing)
+            measure(path, options.since, tools, failures, missing, attributes)
 
     print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}{'cap':>6}")
     for name, counts in sorted(tools.items(), key=lambda item: -item[1]["calls"]):
@@ -119,6 +137,10 @@ def main():
     for name, count in missing.most_common(60):
         if count >= options.min:
             print(f"{count:5} {name}")
+    print("\ncount, missing attribute (class.attribute)")
+    for pair, count in attributes.most_common(15):
+        if count >= options.min:
+            print(f"{count:5} {pair}")
 
 
 if __name__ == "__main__":
