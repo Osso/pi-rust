@@ -64,7 +64,7 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_its_own_main_mail_locally() {
     let ChildMail { texts, sends, .. } = send_from_child(|parent| parent.clone()).await;
-    assert_eq!(texts, [JsString::from("Sent.")]);
+    assert_eq!(texts, [JsString::from("Sent message to main.")]);
     assert_eq!(sends, Vec::<JsValue>::new());
 }
 
