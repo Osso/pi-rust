@@ -286,8 +286,8 @@ async fn continue_idle_goal(fixture: &RealDaemonFixture) {
 #[tokio::test]
 async fn an_approved_reminder_does_not_defer_an_active_goal() {
     let fixture = RealDaemonFixture::new();
-    crate::questions::configure_supervisor_fixture(&fixture, "local");
     let provider = MockProvider::start(&fixture).await;
+    crate::questions::configure_supervisor_fixture(&fixture, "local");
     let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
     let session = start_controlled_session(&fixture, &mut client).await;
     let id = session["sessionId"].as_str().unwrap();
