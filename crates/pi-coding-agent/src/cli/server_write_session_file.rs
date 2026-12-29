@@ -106,14 +106,13 @@ pub fn run_project_write_file_command(args: &[String]) -> Option<i32> {
         return None;
     }
     let stored = match args {
-        [_, transcript, name] => read_stdin().and_then(|bytes| store_file(&transcript.as_str().into(), name, &bytes)),
+        [_, transcript, name] => read_stdin()
+            .and_then(|bytes| store_file(&transcript.as_str().into(), name, &bytes))
+            .and_then(|path| write_stdout(&path)),
         _ => Err(PROJECT_USAGE.to_owned()),
     };
     Some(match stored {
-        Ok(path) => {
-            print!("{path}");
-            0
-        }
+        Ok(()) => 0,
         Err(message) => {
             eprintln!("{message}");
             1
@@ -128,6 +127,13 @@ fn read_stdin() -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
     Ok(bytes)
+}
+
+fn write_stdout(path: &str) -> Result<(), String> {
+    std::io::stdout()
+        .lock()
+        .write_all(path.as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 /// Each call makes a new file, so an earlier message keeps the file that it names.

@@ -423,9 +423,8 @@ impl AnthropicEventReader {
                 sse.raw.join("\\n")
             )
         })?;
-        match metadata_text(&event["type"], "event type")?.as_deref() {
-            Some("message_stop") => self.saw_message_stop = true,
-            _ => {}
+        if metadata_text(&event["type"], "event type")?.as_deref() == Some("message_stop") {
+            self.saw_message_stop = true;
         }
         Ok(Some(event))
     }
