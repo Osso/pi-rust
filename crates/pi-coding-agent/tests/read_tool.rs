@@ -244,5 +244,33 @@ async fn read_waits_for_a_running_write_of_the_same_file() {
     assert!(text(&result.unwrap()).to_utf8().unwrap().starts_with("three"));
 }
 
+#[tokio::test]
+async fn read_waits_for_a_write_that_has_not_created_the_file_yet() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("new.md");
+    let path = JsString::from(file.to_str().unwrap());
+    let started = Notify::new();
+    let write = pi_coding_agent::with_file_mutation_queue(&path, || async {
+        started.notify_one();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::fs::write(&file, "created\n").unwrap();
+    });
+    let read = async {
+        started.notified().await;
+        ReadTool::new(directory.path().to_str().unwrap())
+            .execute(
+                "call".into(),
+                json!({"path": path.clone()}),
+                None,
+                Arc::new(|_| Ok(())),
+                None,
+            )
+            .await
+    };
+    let (written, result) = tokio::join!(write, read);
+    written.unwrap();
+    assert!(text(&result.unwrap()).to_utf8().unwrap().starts_with("created"));
+}
+
 #[path = "read_tool/part_1.rs"]
 mod part_1;

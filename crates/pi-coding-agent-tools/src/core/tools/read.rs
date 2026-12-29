@@ -219,15 +219,16 @@ async fn execute_read(
     check_aborted(signal.as_ref())?;
     let absolute_path = resolve_read_tool_path(&input.path, &tool.cwd, tool.agent_config_root.as_ref()).await?;
     check_aborted(signal.as_ref())?;
-    operations
-        .access(&absolute_path)
-        .await
-        .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
-    check_aborted(signal.as_ref())?;
 
-    // `edit` and `write` truncate the file before they fill it, so a read must wait for them.
-    let (content, details) = with_file_mutation_queue(&absolute_path, || {
-        read_content(tool, &input, &absolute_path, signal.as_ref(), context)
+    // `write` creates the file and its directory, and `edit` and `write` truncate the file before
+    // they fill it, so a read must wait for them.
+    let (content, details) = with_file_mutation_queue(&absolute_path, || async {
+        operations
+            .access(&absolute_path)
+            .await
+            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+        check_aborted(signal.as_ref())?;
+        read_content(tool, &input, &absolute_path, signal.as_ref(), context).await
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))??;
