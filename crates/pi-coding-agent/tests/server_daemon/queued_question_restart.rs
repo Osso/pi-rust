@@ -2,7 +2,11 @@
 
 use super::rpc_control::attach_restored_session;
 use super::*;
-use serde_json::json;
+use pi_coding_agent::core::session_control_db::{
+    SupervisorRequestKind, claim_next_supervisor_request, complete_supervisor_request,
+};
+use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+use serde_json::{Value, json};
 use std::io::Write;
 
 const QUESTION: &str = "Survives a deploy?";
@@ -52,32 +56,7 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
     let session = start_controlled_session(&fixture, &mut client).await;
-    worker_rpc(
-        &mut client,
-        &session,
-        json!({"type":"prompt","message":"Queue a question."}),
-    )
-    .await;
-    let (request, _) = provider.request().await;
-    reply_with_tool(
-        request,
-        "deploy-question",
-        "ask_questions",
-        json!({"blocking":false,"questions":[{"question":QUESTION}]}),
-        None,
-    )
-    .await;
-    let (request, _) = provider.request().await;
-    reply_with_tool(
-        request,
-        "queued",
-        "end_turn",
-        json!({"reason":"queued"}),
-        Some("Queued."),
-    )
-    .await;
-    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
-    wait_for_listed_question(&mut client, "deploy-question").await;
+    queue_question_before_restart(&mut client, &session, &provider, "deploy-question").await;
 
     let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
     let question = wait_for_listed_question(&mut client, "deploy-question").await;
@@ -226,32 +205,37 @@ async fn manage_questions(provider: &MockProvider, call_id: &str, arguments: ser
         .to_string()
 }
 
+async fn reply_with_queued_question(provider: &MockProvider, request_id: &str, question: &str) {
+    let (request, _) = provider.request().await;
+    let arguments = json!({"blocking":false,"questions":[{"question":question}]});
+    reply_with_tool(request, request_id, "ask_questions", arguments, None).await;
+}
+
+async fn end_question_turn(provider: &MockProvider, call_id: &str) {
+    let (request, _) = provider.request().await;
+    reply_with_tool(request, call_id, "end_turn", json!({"reason":"done"}), Some("Done.")).await;
+}
+
+async fn queue_question_before_restart(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &Value,
+    provider: &MockProvider,
+    request_id: &str,
+) {
+    worker_rpc(client, session, json!({"type":"prompt","message":"Queue a question."})).await;
+    reply_with_queued_question(provider, request_id, QUESTION).await;
+    end_question_turn(provider, "queued").await;
+    daemon_event(client, |frame| frame["event"]["type"] == "agent_settled").await;
+    wait_for_listed_question(client, request_id).await;
+}
+
 #[tokio::test]
 async fn a_withdrawn_question_leaves_the_user_view_and_stays_closed_after_restart() {
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
     let session = start_controlled_session(&fixture, &mut client).await;
-    worker_rpc(
-        &mut client,
-        &session,
-        json!({"type":"prompt","message":"Queue a question."}),
-    )
-    .await;
-    let (request, _) = provider.request().await;
-    let arguments = json!({"blocking":false,"questions":[{"question":QUESTION}]});
-    reply_with_tool(request, "obsolete-question", "ask_questions", arguments, None).await;
-    let (request, _) = provider.request().await;
-    reply_with_tool(
-        request,
-        "queued",
-        "end_turn",
-        json!({"reason":"queued"}),
-        Some("Queued."),
-    )
-    .await;
-    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
-    wait_for_listed_question(&mut client, "obsolete-question").await;
+    queue_question_before_restart(&mut client, &session, &provider, "obsolete-question").await;
 
     let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
     let question = wait_for_listed_question(&mut client, "obsolete-question").await;
@@ -310,6 +294,102 @@ async fn a_withdrawn_question_leaves_the_user_view_and_stays_closed_after_restar
     assert_eq!(list["questions"], json!([]), "a withdrawn question is not asked again");
     drop(client);
     fixture.stop(&mut server).await;
+}
+
+async fn read_question_tool_details(
+    provider: &MockProvider,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    call_id: &str,
+    arguments: Value,
+) -> Value {
+    let (request, _) = provider.request().await;
+    reply_with_tool(request, call_id, "manage_questions", arguments, None).await;
+    let frame = daemon_event(client, |frame| {
+        frame["event"]["type"] == "tool_execution_end" && frame["event"]["toolCallId"] == call_id
+    })
+    .await;
+    let event = &frame["event"];
+    assert_eq!(event["isError"], false, "{event}");
+    event["result"]["details"].clone()
+}
+
+/// Returns the actual idle review payload after the fixture Supervisor replies.
+async fn capture_idle_review(fixture: &RealDaemonFixture, session: &Value, decision: &str) -> Value {
+    let db = fixture.db();
+    let claim = "question-restart-review".into();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let Some(request) = claim_next_supervisor_request(&db, &claim).unwrap() else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            assert_eq!(
+                request.sender_session_id.to_utf8().unwrap(),
+                session["sessionId"].as_str().unwrap()
+            );
+            let kind = match request.kind {
+                SupervisorRequestKind::Question => "escalate",
+                SupervisorRequestKind::GoalIdleReview => decision,
+                kind => panic!("unexpected Supervisor request: {kind:?}"),
+            };
+            let response = json!({"kind":kind,"reason":"Fixture decision"}).into();
+            complete_supervisor_request(&db, request.id, &claim, &response).unwrap();
+            reply_to_finished_supervisor_request(&db, request.id, &"fixture-supervisor".into()).unwrap();
+            if request.kind == SupervisorRequestKind::GoalIdleReview {
+                return serde_json::to_value(request).unwrap()["payload"].clone();
+            }
+        }
+    })
+    .await
+    .expect("the restored session submits an idle goal review")
+}
+
+#[tokio::test]
+async fn goal_review_lists_open_questions_after_daemon_restart() {
+    const RESTORED: &str = "restored-question";
+    const FRESH: &str = "fresh-question";
+    const FOLLOW_UP: &str = "Which report format?";
+    const OBJECTIVE: &str = "Prepare the report";
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    super::questions::configure_supervisor_fixture(&fixture, "local");
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    queue_question_before_restart(&mut client, &session, &provider, RESTORED).await;
+
+    let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
+    worker_rpc(&mut client, &restored, json!({"type":"prompt","message":OBJECTIVE})).await;
+    let (request, _) = provider.request().await;
+    let goal = json!({"action":"set","objective":OBJECTIVE});
+    reply_with_tool(request, "goal", "manage_goal", goal, None).await;
+    reply_with_queued_question(&provider, FRESH, FOLLOW_UP).await;
+    let list = json!({"action":"list"});
+    let before = read_question_tool_details(&provider, &mut client, "list-before", list.clone()).await;
+    end_question_turn(&provider, "review-before").await;
+    let review_before = capture_idle_review(&fixture, &restored, "pause").await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+
+    let prompt = json!({"type":"prompt","message":"Withdraw the pre-restart question."});
+    worker_rpc(&mut client, &restored, prompt).await;
+    let withdraw = json!({"action":"withdraw","requestId":RESTORED});
+    let withdrawn = read_question_tool_details(&provider, &mut client, "withdraw-restored", withdraw).await;
+    assert_eq!(withdrawn, json!({"withdrawn":true,"requestId":RESTORED}));
+    let after = read_question_tool_details(&provider, &mut client, "list-after", list).await;
+    end_question_turn(&provider, "review-after").await;
+    let review_after = capture_idle_review(&fixture, &restored, "complete").await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    let restored_question = json!({"requestId":RESTORED,"questions":[QUESTION]});
+    let fresh_question = json!({"requestId":FRESH,"questions":[FOLLOW_UP]});
+    assert_eq!(before["openQuestions"], json!([restored_question, fresh_question]));
+    assert_eq!(after["openQuestions"], json!([fresh_question]));
+    for (stage, review, listed) in [("restored", review_before, before), ("withdrawn", review_after, after)] {
+        assert_eq!(review["objective"], OBJECTIVE);
+        assert_eq!(review["openQuestions"], listed["openQuestions"], "{stage}: {review}");
+    }
 }
 
 /// Appends one assistant `ask_questions` call and its queued result, both stamped `timestamp`.
