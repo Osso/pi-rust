@@ -25,6 +25,7 @@ use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
 use crate::core::session_manager::SessionManager;
 
+use super::acp_session::{acp_model, read_acp_command, require_unrestricted_session};
 use super::attach_session_lookup::{AttachSessionInfo, find_attach_sessions_by_id, read_stored_session_model};
 use super::control_runtime::OwnedAgentRuntime;
 use super::dispatch_runtime::{
@@ -185,6 +186,8 @@ pub struct ResolvedAgentProfile {
     pub thinking_level: Option<pi_ai::types::ModelThinkingLevel>,
     /// Set when the profile names a model the registry does not have.
     pub missing_model_error: Option<JsString>,
+    /// The profile runs an external program through the Agent Client Protocol.
+    pub acp: bool,
 }
 
 pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolResult, HandlerError> {
@@ -236,6 +239,9 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     let agent_type = trimmed_nonblank(input.params.agent_type.as_ref()).unwrap_or_else(|| "default".into());
     let requested = trimmed_nonblank(input.params.agent_type.as_ref()).is_some();
     let profile = require_configured_agent_profile(&agent_type, requested, &input.ctx)?.unwrap_or_default();
+    if profile.acp && input.params.host.is_none() {
+        require_unrestricted_session(&input.ctx, input.params.network_access.is_some())?;
+    }
     if input.params.network_access.is_some() && uses_claude_bridge_model(&profile, &input.ctx)? {
         return Err(HandlerError::new(CLAUDE_BRIDGE_NETWORK_DISABLED_ERROR));
     }
@@ -307,6 +313,8 @@ fn build_prepare_spawn_command(
 ) -> Result<PrepareChildCommandInput, HandlerError> {
     let model = if input.params.host.is_some() {
         None
+    } else if profile.acp {
+        Some(acp_model(&agent_type))
     } else {
         spawn_model_metadata(profile, &input.ctx)?
     };
@@ -337,7 +345,7 @@ fn build_prepare_spawn_command(
 }
 
 fn resolve_spawn_context(input: &ValidSpawnInput, profile: &ResolvedAgentProfile) -> SpawnContext {
-    if input.params.host.is_some() {
+    if input.params.host.is_some() || profile.acp {
         return SpawnContext::Fresh;
     }
     match input.params.context.as_deref() {
@@ -613,12 +621,14 @@ fn resolve_configured_agent_profile(
         .map(|model| profile_model_metadata(&profile, model))
         .transpose()?;
     let context = profile_spawn_context(&profile);
+    let acp = read_acp_command(&profile)?.is_some();
     Ok(Some(ResolvedAgentProfile {
         context,
         model,
         model_metadata,
         thinking_level,
         missing_model_error,
+        acp,
     }))
 }
 

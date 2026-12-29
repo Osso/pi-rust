@@ -21,6 +21,7 @@ use crate::core::session_control_db::{
     MultiAgentRuntimeOwnership, read_multi_agent_runtime_ownership, read_multi_agent_state,
 };
 
+use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};
 use super::lifecycle_runtime::create_lifecycle_coordinator;
 use super::mailbox_runtime::current_message_sender_id;
 use super::runtime::MultiAgentRuntimeHandles;
@@ -330,6 +331,9 @@ pub fn request_agent_steering(
     };
     if !is_active_lifecycle(current.lifecycle) {
         return Ok(steering_inactive(&current, &params.message));
+    }
+    if is_acp_agent(&current) {
+        return Ok(steering_rejected(&current, &params.message, ACP_STEERING_ERROR));
     }
 
     let Some(authority) = read_steering_authority(store, &current, binding)? else {

@@ -4,6 +4,7 @@
 use crate::core::extensions::types::{ExtensionApi, HandlerError};
 use runtime::MultiAgentExtensionOptions;
 
+mod acp_session;
 pub mod agent_model_tool;
 pub mod agent_name_tool;
 mod attach_session_lookup;

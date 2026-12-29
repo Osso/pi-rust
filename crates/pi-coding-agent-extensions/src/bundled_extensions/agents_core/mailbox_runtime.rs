@@ -22,6 +22,7 @@ use crate::core::session_control_db::{
     enqueue_runtime_mailbox_message,
 };
 
+use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};
 use super::registration::tool_definition;
 use super::runtime_utils::create_failed_mailbox_message;
 use super::shared::{empty_agent, with_absolute_file_refs};
@@ -182,7 +183,7 @@ fn route_error_result(
     ))
 }
 
-/// A direct child that is closed, or blocked in `ask_questions`, cannot read an ordinary message.
+/// A direct child that is closed, runs an ACP program, or is blocked in `ask_questions`, cannot read an ordinary message.
 fn unreachable_direct_child_message_result(
     store: &MultiAgentStore,
     sender_id: &JsString,
@@ -200,6 +201,8 @@ fn unreachable_direct_child_message_result(
     }
     let reason = if !is_active_lifecycle(recipient.lifecycle) {
         JsString::from("agent is closed; use attach_session_agent.")
+    } else if is_acp_agent(&recipient) {
+        ACP_STEERING_ERROR.into()
     } else if let Some(question) = blocking_open_question(store, &recipient.id)? {
         js_format!(
             "agent is waiting on ask_questions requestId {}; use answer_question with agentId \"{}\" and requestId \"{}\".",

@@ -30,6 +30,7 @@ use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
 use pi_js_compat::node_fs::exists_sync;
 
+use super::acp_session::{ACP_RESTART_ERROR, AcpChildSession, is_acp_agent};
 use super::remote_child_session::grant_store_in_agent_dir;
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
@@ -431,6 +432,9 @@ async fn create_production_child_session(
         return Err(spawn_prompt_validation_message(&validation).into());
     }
     let (parent_session_file, session_manager) = create_child_session_manager(&input, options)?;
+    if is_acp_agent(&input.agent) {
+        return Ok(Arc::new(AcpChildSession::start(input, session_manager).await?));
+    }
     create_bound_child_session(CreateBoundChildSessionInput {
         agent: input.agent,
         ctx: input.ctx,
@@ -531,6 +535,9 @@ async fn create_production_attached_session(
     input: AttachedSessionDispatchInput,
     options: &ProductionAttachedSessionFactoryOptions,
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
+    if is_acp_agent(&input.agent) {
+        return Err(ACP_RESTART_ERROR.into());
+    }
     let shared = SharedProductionSessionOptions::from(options);
     let session_manager = open_attached_session_manager(
         &input.ctx,

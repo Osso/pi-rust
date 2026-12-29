@@ -192,7 +192,13 @@ fn build_attachment_spawn(
     agent_type: JsString,
 ) -> Result<SpawnAgent, HandlerError> {
     let display_name = attached_agent_display_name(params, target);
-    let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
+    let profile = resolve_configured_agent_profile(&agent_type, ctx)?;
+    if profile.as_ref().is_some_and(|profile| profile.acp) {
+        return Err(HandlerError::new(
+            "An ACP agent cannot continue a saved session; use spawn_agent",
+        ));
+    }
+    let profile_model = profile.and_then(|profile| profile.model_metadata);
     let control_db_path = ctx.control_db_path()?;
     let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
     let model = stored_model
