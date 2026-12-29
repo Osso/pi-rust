@@ -175,7 +175,15 @@ impl AgentSession {
 
     pub fn set_active_tools_by_name(&self, tool_names: &[String]) -> Result<(), AgentSessionError> {
         if self.get_active_tool_names() != tool_names {
-            lock(&self.inner.base_system_prompt_options).prefix = None;
+            let mut base = lock(&self.inner.base_system_prompt_options);
+            // Startup handlers can restore the exact selection recorded before restart.
+            if base
+                .prefix
+                .as_ref()
+                .is_some_and(|prefix| !prefix.tools.iter().map(|tool| &tool.name).eq(tool_names))
+            {
+                base.prefix = None;
+            }
         }
         self.apply_active_tools(tool_names)
     }

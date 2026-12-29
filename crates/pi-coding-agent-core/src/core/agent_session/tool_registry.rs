@@ -1,6 +1,8 @@
 mod schema;
 
 use super::*;
+use crate::core::extensions::types::{SCHEDULE_RESUME_TOOL, has_worker_resume_pipe, worker_resume_tool};
+use crate::core::system_prompt::local_date_string;
 use pi_agent_core::agent::agent_loop::llm_tool;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -11,15 +13,14 @@ pub(super) struct RequestPrefix {
 
 impl RequestPrefix {
     pub(super) fn accepted_by(&self, live: &[Arc<dyn AgentTool>]) -> bool {
+        let schemas: HashMap<_, _> = live.iter().map(|tool| (tool.name(), tool.parameters())).collect();
         self.tools.iter().all(|saved| {
-            live.iter()
-                .find(|tool| tool.name() == saved.name)
-                .is_some_and(|tool| schema::accepts_previous_schema(&saved.parameters, tool.parameters()))
+            schemas
+                .get(saved.name.as_str())
+                .is_some_and(|current| schema::accepts_previous_schema(&saved.parameters, current))
         })
     }
 }
-use crate::core::extensions::types::{SCHEDULE_RESUME_TOOL, has_worker_resume_pipe, worker_resume_tool};
-use crate::core::system_prompt::local_date_string;
 
 impl AgentSession {
     /// `_buildRuntime` base definitions: overrides, or every available built-in tool with

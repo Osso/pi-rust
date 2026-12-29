@@ -71,6 +71,21 @@ async fn compatible_tool_release_keeps_provider_prefix_until_compaction() {
 }
 
 #[tokio::test]
+async fn startup_restoring_the_saved_selection_keeps_its_prefix() {
+    let fixture = ReleaseFixture::new();
+    let original = fixture.start(fixture.new_transcript(), original_tools()).await;
+    let prior = fixture.prompt(&original, "Start the report", None).await;
+    let names = original.get_active_tool_names();
+    let transcript = fixture.reopen_transcript(original).await;
+    let restarted = fixture.start(transcript, compatible_tools()).await;
+    restarted.set_active_tools_by_name(&names).expect("restore selection");
+    let request = fixture.prompt(&restarted, "Continue", None).await;
+    assert_eq!(request.system_prompt, prior.system_prompt);
+    assert_eq!(serialized_tools(&request), serialized_tools(&prior));
+    restarted.dispose();
+}
+
+#[tokio::test]
 async fn incompatible_tool_release_exposes_new_required_parameter_on_restart() {
     let fixture = ReleaseFixture::new();
     let original = fixture.start(fixture.new_transcript(), original_tools()).await;
@@ -216,8 +231,8 @@ fn sdk_tool(name: &str, description: &'static str, parameters: serde_json::Value
     }
 }
 
-fn serialized_tools(context: &Context) -> serde_json::Value {
-    serde_json::to_value(&context.tools).expect("serialize provider tools without runtime-only fields")
+fn serialized_tools(context: &Context) -> String {
+    serde_json::to_string(&context.tools).expect("serialize provider tools in wire order")
 }
 
 fn tool_names(context: &Context) -> Vec<&str> {
