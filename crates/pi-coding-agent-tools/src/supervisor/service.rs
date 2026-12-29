@@ -254,7 +254,7 @@ fn parse_approval_response(response: &JsObject, response_kind: &str) -> Option<S
 }
 
 fn parse_goal_progress_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
-    let reason = response_text(response, "reason")?;
+    let reason = nonempty_reason(response)?;
     match response_kind {
         "error" => Some(SupervisorResponse::Error { reason }),
         "complete" => Some(SupervisorResponse::Complete { reason }),
@@ -272,13 +272,13 @@ fn parse_question_response(response: &JsObject, payload: &JsObject) -> Option<Su
     let response_kind = response_text(response, "kind")?.to_utf8().ok()?;
     match response_kind.as_str() {
         "answer" => parse_question_answers(response, payload),
-        "escalate" => nonempty_question_reason(response).map(|reason| SupervisorResponse::Escalate { reason }),
-        "error" => nonempty_question_reason(response).map(|reason| SupervisorResponse::Error { reason }),
+        "escalate" => nonempty_reason(response).map(|reason| SupervisorResponse::Escalate { reason }),
+        "error" => nonempty_reason(response).map(|reason| SupervisorResponse::Error { reason }),
         _ => None,
     }
 }
 
-fn nonempty_question_reason(response: &JsObject) -> Option<JsString> {
+fn nonempty_reason(response: &JsObject) -> Option<JsString> {
     let reason = response_text(response, "reason")?;
     (!reason.trim().is_empty()).then_some(reason)
 }

@@ -115,6 +115,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
             &js_json!({"kind":"continue", "reason":"Work remains."}),
         ),
         scripted_supervisor_response("goal-escalate", &escalate),
+        scripted_supervisor_response("goal-blank", &js_json!({"kind":"complete", "reason":" "})),
         scripted_supervisor_response("goal-complete", &complete),
     ]);
     let goal_id = post_supervisor_turn_request(
@@ -125,6 +126,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     let goal = wait_for_completed_request(&db, goal_id).await;
     assert_supervisor_tool_result(&session, "goal-continue", true);
     assert_supervisor_tool_result(&session, "goal-escalate", true);
+    assert_supervisor_tool_result(&session, "goal-blank", true);
     assert_supervisor_tool_result(&session, "goal-complete", false);
     assert_eq!(goal.response.as_ref(), Some(&complete));
 

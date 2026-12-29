@@ -11,7 +11,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 - [ ] Populate `openQuestions` from the same open nonblocking `ask_questions` requests that [`manage_questions` lists](ask-questions.md#what-it-must-do) for the session under review, in the same queue order, including after a session restart.
 - [x] Include successful nonblocking user answers as messages. Exclude cancellation, failure, and Supervisor answers.
 - [x] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
-- [x] Remove a question from `openQuestions` when its reply arrives or when the session [withdraws it](ask-questions.md) (`goal_review_evidence::a_withdrawn_question_is_no_longer_open_review_evidence`).
+- [x] Remove a question from `openQuestions` when its reply arrives or when the session [withdraws it](ask-questions.md) (`queued_question_restart::goal_review_lists_open_questions_after_daemon_restart`).
 - [x] Track the last idle-review `continue` in memory. When the session called no tool other than `end_turn` since, add `unansweredContinue` (`instructions`, `idleTurns`) to the next review of the same goal. If that review returns the same or the generic instruction, also as the fallback of a rejected instruction, send a correction that names the number of idle turns and the evidence rule instead. A tool call, a user message, or a `wait`, `pause` or `complete` decision ends the tracking.
 - [x] Return the reviewed evidence count; consume only that prefix from the same goal, preserving evidence added during review and clearing the field when empty.
 
