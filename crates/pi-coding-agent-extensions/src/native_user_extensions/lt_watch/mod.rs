@@ -20,7 +20,6 @@ use crate::core::extensions::{
     HandlerError, MessageDelivery, NotifyType, SendMessageOptions,
 };
 
-const DEFAULT_URL: &str = "https://tasks.sakuin.org";
 const MAX_LISTED: usize = 20;
 const FETCH_TIMEOUT_MS: f64 = 15_000.0;
 
@@ -153,7 +152,7 @@ impl Watch {
         Ok(Some(Self {
             api,
             ctx,
-            url: config.url.unwrap_or_else(|| DEFAULT_URL.into()),
+            url: config.url.unwrap_or_else(|| crate::TASKS_ORIGIN.into()),
             actor: config.actor,
             token: js_trim(&token).to_owned(),
             interval_seconds: config.interval_seconds.unwrap_or(60.0),
@@ -181,9 +180,14 @@ impl Watch {
             ],
             body: None,
         };
-        let response = pi_ai::http::default_fetch()
-            .fetch(request, Some(AbortSignal::timeout(FETCH_TIMEOUT_MS)?))
-            .await?;
+        let response = pi_ai::http::fetch_with_origin_root(
+            pi_ai::http::default_fetch().as_ref(),
+            request,
+            Some(AbortSignal::timeout(FETCH_TIMEOUT_MS)?),
+            crate::TASKS_ORIGIN,
+            crate::TASKS_CA,
+        )
+        .await?;
         if !(200..300).contains(&response.status) {
             return Err(HandlerError::new(format!("GET /events: HTTP {}", response.status)));
         }

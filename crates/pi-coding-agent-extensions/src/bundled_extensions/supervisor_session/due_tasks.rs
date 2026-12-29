@@ -466,18 +466,20 @@ async fn send_tasks_request(
         .map_err(|error| JsString::from(error.to_string()))?;
     let url = format!("{base}{path}");
     let signal = AbortSignal::timeout(REQUEST_TIMEOUT_MS).map_err(|error| JsString::from(error.to_string()))?;
-    fetch
-        .fetch(
-            HttpRequest {
-                method: method.to_owned(),
-                url,
-                headers,
-                body,
-            },
-            Some(signal),
-        )
-        .await
-        .map_err(|error| JsString::from(error.to_string()))
+    pi_ai::http::fetch_with_origin_root(
+        fetch,
+        HttpRequest {
+            method: method.to_owned(),
+            url,
+            headers,
+            body,
+        },
+        Some(signal),
+        crate::TASKS_ORIGIN,
+        crate::TASKS_CA,
+    )
+    .await
+    .map_err(|error| JsString::from(error.to_string()))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
