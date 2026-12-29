@@ -148,6 +148,18 @@ class SandboxTests(unittest.TestCase):
         self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")
         self.run_guard([executable, "--help"])
 
+    def test_guard_launches_pyrun_from_a_visible_path_symlink(self):
+        executable = shutil.which("pyrun-jsonl")
+        self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")
+        # The repository bind already exposes this symlink inside the guard.
+        with tempfile.TemporaryDirectory(dir=ROOT / "target") as directory:
+            (Path(directory) / "pyrun-jsonl").symlink_to(Path(executable).resolve(strict=True))
+            output = self.run_guard(
+                ["pyrun-jsonl", "--help"],
+                PATH=os.pathsep.join((directory, self.env["PATH"])),
+            )
+        self.assertIn("usage: pyrun-jsonl", output)
+
     def test_installed_standalone_python_starts_with_hash_randomization(self):
         executable = shutil.which("pyrun-jsonl")
         self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")
