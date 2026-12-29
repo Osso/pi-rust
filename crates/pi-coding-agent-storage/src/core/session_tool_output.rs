@@ -448,13 +448,18 @@ fn backup_path_for(file_path: &JsString, now_ms: f64) -> Result<JsString, Callba
     Ok(js_format!("{}.tool-output-backup-{}-{}", file_path, timestamp, suffix))
 }
 
-/// `writeFileSync(tempPath, content, { flag: "wx", mode })`, `chmodSync`, then `renameSync`.
-fn replace_with_temp_file(
-    file_path: &JsString,
-    temp_path: &JsString,
-    content: &JsString,
-    mode: u32,
-) -> Result<(), JsString> {
+fn require_unchanged(file_path: &JsString, parsed: &ParsedSessionFile) -> Result<(), CallbackError> {
+    let current = stat_file(file_path)?;
+    if current.len() != parsed.size || metadata_mtime_ms(&current)? != parsed.mtime_ms {
+        return Err(CallbackError::new(
+            "session changed while scanning; rerun after it is idle",
+        ));
+    }
+    Ok(())
+}
+
+/// Creates a new file with exactly this mode.
+fn write_temp_file(temp_path: &JsString, content: &JsString, mode: u32) -> Result<(), JsString> {
     let encoded_temp = encode_node_utf8(temp_path);
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -475,8 +480,7 @@ fn replace_with_temp_file(
     // Windows has no POSIX mode; the replacement keeps default file attributes.
     #[cfg(not(unix))]
     let _ = mode;
-    fs::rename(&encoded_temp, encode_node_utf8(file_path))
-        .map_err(|error| node_fs_dest_error(&error, "rename", temp_path, file_path))
+    Ok(())
 }
 
 /// `rmSync(tempPath, { force: true })` in `finally`: a missing file is ignored,
@@ -494,18 +498,19 @@ fn write_session_file_atomically(
     parsed: &ParsedSessionFile,
     now_ms: f64,
 ) -> Result<JsString, CallbackError> {
-    let current = stat_file(file_path)?;
-    if current.len() != parsed.size || metadata_mtime_ms(&current)? != parsed.mtime_ms {
-        return Err(CallbackError::new(
-            "session changed while scanning; rerun after it is idle",
-        ));
-    }
-
+    require_unchanged(file_path, parsed)?;
     let backup_path = backup_path_for(file_path, now_ms)?;
     let temp_path = js_format!("{}.tool-output-temp-{}", file_path, random_uuid()?);
     fs::copy(encode_node_utf8(file_path), encode_node_utf8(&backup_path))
         .map_err(|error| node_fs_dest_error(&error, "copyfile", file_path, &backup_path))?;
-    let result = replace_with_temp_file(file_path, &temp_path, content, parsed.mode);
+    let result = write_temp_file(&temp_path, content, parsed.mode)
+        .map_err(CallbackError::new)
+        .and_then(|()| {
+            // The session can append while the backup and the temporary file are written.
+            require_unchanged(file_path, parsed)?;
+            fs::rename(encode_node_utf8(&temp_path), encode_node_utf8(file_path))
+                .map_err(|error| CallbackError::new(node_fs_dest_error(&error, "rename", &temp_path, file_path)))
+        });
     remove_temp_file(&temp_path)?;
     result?;
     Ok(backup_path)
