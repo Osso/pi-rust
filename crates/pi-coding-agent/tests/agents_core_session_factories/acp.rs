@@ -33,6 +33,8 @@ for line in sys.stdin:
         if task == "hang":
             update(sessionUpdate="tool_call_update", toolCallId="t1", status="in_progress")
             continue
+        update(sessionUpdate="tool_call_update", toolCallId="t1", status="in_progress")
+        update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Reading now."})
         update(sessionUpdate="tool_call_update", toolCallId="t1", status="completed", content=[{"type": "content", "content": {"type": "text", "text": "file text"}}])
         call = {"toolCallId": "t2", "title": "edit_file", "kind": "edit", "status": "pending", "rawInput": {"path": "b.txt", "new": "tea", "mode": "fast"}, "content": [{"type": "diff", "path": "b.txt", "oldText": "coffee", "newText": "tea"}]}
         options = [{"optionId": "always", "name": "Always", "kind": "allow_always"}, {"optionId": "once", "name": "Once", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]
@@ -152,7 +154,7 @@ async fn acp_agent_records_its_tools_and_edits_only_with_the_users_permission() 
                 "user edit it".to_owned(),
                 "assistant I read first.[read t1]".to_owned(),
                 "result t1 error=false".to_owned(),
-                "assistant [edit t2]".to_owned(),
+                "assistant Reading now.[edit t2]".to_owned(),
                 format!("result t2 error={failed}"),
                 format!("assistant Permission: {chosen}"),
             ]

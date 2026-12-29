@@ -104,7 +104,6 @@ impl AcpTranscript {
     }
 
     fn record_call(&mut self, id: &str) -> Result<(), JsString> {
-        let mut content = self.take_text();
         let Some(tool) = self.tools.get_mut(id).filter(|tool| !tool.recorded) else {
             return Ok(());
         };
@@ -114,7 +113,9 @@ impl AcpTranscript {
             "input": tool.fields.get("rawInput"),
         });
         let arguments = JsValue::from(arguments).as_object().cloned().unwrap_or_default();
-        content.push(AssistantContent::ToolCall(ToolCall::new(id, tool.name(), arguments)));
+        let call = AssistantContent::ToolCall(ToolCall::new(id, tool.name(), arguments));
+        let mut content = self.take_text();
+        content.push(call);
         self.append_assistant(content, StopReason::ToolUse, Usage::default())
     }
 
