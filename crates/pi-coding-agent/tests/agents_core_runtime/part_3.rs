@@ -180,41 +180,95 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
 }
 
 #[tokio::test]
-async fn mailbox_delivers_to_child_session_and_records_outbound_message() {
+async fn messages_send_delivers_body_verbatim_without_tool_callback() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     seed_child(&store, &test, "child", "child-session");
+    let timestamp = pi_coding_agent::utils::iso_time::now_iso_string();
+    let metadata = json!({
+        "sessionPath": format!("{}/child.jsonl", test.cwd),
+        "id": "child-session",
+        "cwd": test.cwd,
+        "createdAt": timestamp,
+        "modifiedAt": timestamp,
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    write_session_metadata(&test.control_db_path, &json::from_value(&metadata).unwrap()).unwrap();
 
-    pi_coding_agent::core::session_control_db::write_session_metadata(&test.control_db_path, &pi_js_compat::js_json::from_value(&json!({"sessionPath":format!("{}/child.jsonl",test.cwd),"id":"child-session","cwd":test.cwd,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"modifiedAt":pi_coding_agent::utils::iso_time::now_iso_string(),"messageCount":0,"firstMessage":""})).unwrap()).unwrap();
+    let callback_sessions = Arc::new(Mutex::new(Vec::new()));
+    let recorded_sessions = Arc::clone(&callback_sessions);
+    let options = MultiAgentExtensionOptions {
+        store: Some(store),
+        on_session_message_sent: Some(Arc::new(move |_, session_id| {
+            recorded_sessions.lock().unwrap().push(session_id.clone());
+            Ok(())
+        })),
+        ..Default::default()
+    };
+    let handler = create_multi_agent_pi_request_handler(&options);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
-    let result = send_agent_message(
-        &store,
-        &SendAgentMessageParams {
-            file_refs: None,
-            message: "hello".to_owned().into(),
-            thread_id: None,
-            to_agent_id: "child".to_owned().into(),
-            to_session_id: Some("child-session".to_owned().into()),
-            to_host: None,
-        },
-        Some(&ctx),
-        None,
-    )
-    .await
-    .expect("send");
-    assert_eq!(text(&result), "Sent message to child in session child-session.");
-    let details = result.details.expect("details");
+    let body = " \tCafé 📨\nsecond line  \n";
+    let params = json!({"toAgentId": "child", "toSessionId": "child-session", "body": body});
+    let request = json!({"method": "messages.send", "params": params});
+    let details = handler.handle(&request, &ctx, None, None).await.unwrap();
+    assert_eq!(details["agent"]["id"], json!("child"));
+    assert_eq!(details["message"]["body"], json!(body));
     assert_eq!(details["message"]["fromAgentId"], json!("main"));
     assert_eq!(details["message"]["toAgentId"], json!("child"));
 
-    let runtime_rows = list_runtime_mailbox_messages(&test.control_db_path).expect("runtime mailbox");
-    assert_eq!(runtime_rows.len(), 1);
-    assert_eq!(runtime_rows[0].recipient.session_id, "child-session");
-    assert_eq!(
-        runtime_rows[0].recipient.agent_id.clone(),
-        Some(JsString::from("child"))
-    );
-    assert_eq!(runtime_rows[0].sender.agent_id, None);
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].body, body);
+    assert_eq!(rows[0].recipient.session_id, "child-session");
+    assert_eq!(rows[0].recipient.agent_id, Some("child".into()));
+    assert_eq!(rows[0].sender.agent_id, None);
+    assert!(callback_sessions.lock().unwrap().is_empty());
+
+    let extension = load_extension_from_factory(
+        Arc::new(move |pi| {
+            let result =
+                pi_coding_agent::bundled_extensions::agents_core::runtime::register_agents_mailbox_tools(pi, &options);
+            Box::pin(async move { result })
+        }),
+        &test.cwd.as_str().into(),
+        Arc::new(EventBusController::new()),
+        create_extension_runtime(),
+        &"<mailbox-registration>".into(),
+    )
+    .await
+    .unwrap();
+    let execute = extension.read().tools["send_agent_message"].definition.execute.clone();
+    let result = execute("send".into(), params, None, None, Some(ctx)).await.unwrap();
+    assert_eq!(text(&result), "Sent message to child in session child-session.");
+    assert_eq!(*callback_sessions.lock().unwrap(), [JsString::from("child-session")]);
+}
+
+#[tokio::test]
+async fn messages_send_accepts_legacy_message_and_prefers_it_to_body() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(store),
+        ..Default::default()
+    });
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    for (params, expected) in [
+        (json!({"toAgentId": "child", "message": "legacy only"}), "legacy only"),
+        (
+            json!({"toAgentId": "child", "message": "legacy wins", "body": "ignored"}),
+            "legacy wins",
+        ),
+    ] {
+        let request = json!({"method": "messages.send", "params": params});
+        let details = handler.handle(&request, &ctx, None, None).await.unwrap();
+        assert_eq!(details["message"]["body"], json!(expected));
+    }
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().any(|row| row.body == "legacy only"));
+    assert!(rows.iter().any(|row| row.body == "legacy wins"));
 }
 
 #[tokio::test]

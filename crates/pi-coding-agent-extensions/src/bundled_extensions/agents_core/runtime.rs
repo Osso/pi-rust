@@ -377,6 +377,12 @@ impl MultiAgentPiRequestHandler {
                 Ok(find_last_session_message(&manager.get_branch(None)))
             }
             Ok("messages.send") => {
+                let mut params = params;
+                if let Some(fields) = params.as_object_mut()
+                    && let Some(body) = fields.shift_remove("body")
+                {
+                    fields.entry("message".into()).or_insert(body);
+                }
                 let params: super::mailbox_runtime::SendAgentMessageParams =
                     js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
                 let result =
