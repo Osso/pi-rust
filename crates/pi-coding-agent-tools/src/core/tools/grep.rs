@@ -342,8 +342,14 @@ async fn format_match_entries(
     let mut lines = Vec::new();
     let mut lines_truncated = false;
     let mut file_cache = HashMap::new();
+    let mut previous_file = None;
     for entry in entries {
-        let relative = format_path(search_path, is_directory, &entry.file_path);
+        let path_label = if previous_file == Some(&entry.file_path) {
+            JsString::from("  ")
+        } else {
+            format_path(search_path, is_directory, &entry.file_path)
+        };
+        previous_file = Some(&entry.file_path);
         let text = if let Some(text) = &entry.line_text {
             Some(text)
         } else {
@@ -355,7 +361,7 @@ async fn format_match_entries(
             };
             indexed_line(lines, entry.line_number)
         };
-        let (line, truncated) = format_grep_line(&relative, entry, text);
+        let (line, truncated) = format_grep_line(&path_label, entry, text);
         lines_truncated |= truncated;
         lines.push(line);
     }
@@ -438,29 +444,22 @@ fn add_line_and_search_notices(
     }
 }
 
-fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line: Option<&GrepText>) -> (JsString, bool) {
+fn format_grep_line(path_label: &JsString, entry: &MatchEntry, line: Option<&GrepText>) -> (JsString, bool) {
+    let separator = if entry.is_match { ":" } else { "-" };
+    let prefix = js_format!(
+        "{}{}{}{} ",
+        path_label,
+        separator,
+        pi_js_compat::number::js_number_to_string(entry.line_number),
+        separator
+    );
     let Some(line) = line else {
-        return (
-            js_format!(
-                "{}:{}: (unable to read file)",
-                relative_path,
-                pi_js_compat::number::js_number_to_string(entry.line_number)
-            ),
-            false,
-        );
+        return (prefix + "(unable to read file)", false);
     };
     let text = line.text();
     let start = match_excerpt_start(entry, line, &text);
     let truncated = truncate_grep_excerpt(&text, start);
-    let separator = if entry.is_match { ":" } else { "-" };
-    let output = js_format!(
-        "{}{}{}{} ",
-        relative_path,
-        separator,
-        pi_js_compat::number::js_number_to_string(entry.line_number),
-        separator
-    ) + truncated.text;
-    (output, truncated.was_truncated)
+    (prefix + truncated.text, truncated.was_truncated)
 }
 
 fn match_excerpt_start(entry: &MatchEntry, line: &GrepText, text: &JsString) -> usize {
@@ -660,9 +659,9 @@ mod lossless_context_tests {
         assert_eq!(
             output,
             vec![
-                file.clone() + "-1- " + JsString::from_utf16(vec![0xd801]),
-                file.clone() + ":2: " + JsString::from_utf16(vec![0xd802]),
-                file + "-3- " + JsString::from_utf16(vec![0xd803])
+                file + "-1- " + JsString::from_utf16(vec![0xd801]),
+                JsString::from("  :2: ") + JsString::from_utf16(vec![0xd802]),
+                JsString::from("  -3- ") + JsString::from_utf16(vec![0xd803])
             ]
         );
     }

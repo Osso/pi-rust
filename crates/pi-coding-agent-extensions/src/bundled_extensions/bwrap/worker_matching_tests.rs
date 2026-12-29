@@ -49,7 +49,7 @@ async fn worker_grep_matches_unicode_scalars_and_decodes_invalid_utf8() {
     let payload = json!({"workspace": workspace, "path":"sample", "pattern":"^.$|before"});
     assert_eq!(
         run_operation_json("grep", &payload).await.unwrap(),
-        json!({"text":"sample:1: 😀\nsample:2: before\u{fffd}after\u{fffd}"})
+        json!({"text":"sample:1: 😀\n  :2: before\u{fffd}after\u{fffd}"})
     );
 }
 

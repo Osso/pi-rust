@@ -174,7 +174,7 @@ fn run_config_is_ignored() {
         })
         .collect::<Vec<_>>();
     let text = JsString::join(parts, "\n");
-    assert_eq!(text, "fixture.txt:1: aXb\nfixture.txt:2: a.b");
+    assert_eq!(text, "fixture.txt:1: aXb\n  :2: a.b");
 }
 
 #[test]
@@ -301,6 +301,27 @@ fn grep_finds_nul_bytes_in_a_binary_file() {
 }
 
 #[test]
+fn grep_groups_consecutive_results_for_each_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    for path in ["src/main.rs", "src/lib.rs"] {
+        std::fs::write(root.join(path), "before\nhit one\nhit two\nafter\n").unwrap();
+    }
+    let tool = GrepTool::new(root.to_str().unwrap());
+    let result = grep_result(&tool, json!({"pattern":"hit","context":1}));
+    let text = grep_text(&result).to_utf8().unwrap();
+    let group = |path| format!("{path}-1- before\n  :2: hit one\n  :3: hit two\n  -4- after");
+    let main = group("src/main.rs");
+    let lib = group("src/lib.rs");
+    // ripgrep can return either file first, but each group keeps the same line order.
+    assert!(
+        text == format!("{main}\n{lib}") || text == format!("{lib}\n{main}"),
+        "{text}"
+    );
+}
+
+#[test]
 fn sandboxed_grep_matches_local_ripgrep() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -315,9 +336,7 @@ fn sandboxed_grep_matches_local_ripgrep() {
     let worker = grep_worker_result(root, args);
     assert_eq!(worker["text"].as_string(), Some(&grep_text(&local)));
     assert_eq!(worker.get("details"), local.details.as_ref());
-    assert!(
-        grep_text(&local).starts_with("first.txt-1- before\nfirst.txt:2: HIT one\nfirst.txt-3- after\n\n[1 matches")
-    );
+    assert!(grep_text(&local).starts_with("first.txt-1- before\n  :2: HIT one\n  -3- after\n\n[1 matches"));
 
     check_grep_limit_across_files(root, &tool);
 }
@@ -373,13 +392,13 @@ fn grep_fractional_limits_and_trailing_context() {
     std::fs::write(&file, "hit one\nhit two\nthree\n").unwrap();
     let args = json!({"pattern":"hit","path":"a.txt","limit":1.9,"context":1.9});
     let result = grep_result(&tool, args.clone());
-    assert_eq!(grep_text(&result), "a.txt:1: hit one\na.txt-2- hit two");
+    assert_eq!(grep_text(&result), "a.txt:1: hit one\n  -2- hit two");
     assert_eq!(result.details, None);
     std::fs::write(&file, "hit one\nhit two\nthree\nhit four\n").unwrap();
     let result = grep_result(&tool, args);
     assert_eq!(
         grep_text(&result),
-        "a.txt:1: hit one\na.txt-2- hit two\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern]"
+        "a.txt:1: hit one\n  -2- hit two\n\n[1 matches limit reached. Use limit=2 for more, or refine pattern]"
     );
     assert_eq!(result.details, Some(json!({"matchLimitReached":1})));
     let result = grep_result(&tool, json!({"pattern":"hit","path":"a.txt","limit":0,"context":-3}));
@@ -390,7 +409,10 @@ fn grep_fractional_limits_and_trailing_context() {
     std::fs::write(&file, "hit\n".repeat(101)).unwrap();
     let result = grep_result(&tool, json!({"pattern":"hit","path":"a.txt"}));
     let expected = (1..=100)
-        .map(|n| format!("a.txt:{n}: hit"))
+        .map(|n| {
+            let label = if n == 1 { "a.txt" } else { "  " };
+            format!("{label}:{n}: hit")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(
@@ -403,7 +425,7 @@ fn grep_fractional_limits_and_trailing_context() {
             .unwrap()
             .insert("limit".into(), json::JsValue::Number(limit));
         let result = grep_result(&tool, args);
-        assert_eq!(grep_text(&result), format!("{expected}\na.txt:101: hit"));
+        assert_eq!(grep_text(&result), format!("{expected}\n  :101: hit"));
         assert_eq!(result.details, None);
     }
 }
@@ -414,7 +436,7 @@ fn grep_preserves_literal_backslash_and_normalizes_crlf_and_bare_cr() {
     std::fs::write(temp.path().join("a\\b.txt"), "first\r\nhit\rbare\r\nhit again\n").unwrap();
     let tool = GrepTool::new(temp.path().to_str().unwrap());
     let result = grep_result(&tool, json!({"pattern":"hit"}));
-    assert_eq!(grep_text(&result), "a\\b.txt:2: hitbare\na\\b.txt:3: hit again");
+    assert_eq!(grep_text(&result), "a\\b.txt:2: hitbare\n  :3: hit again");
 }
 
 #[test]
@@ -440,7 +462,10 @@ fn grep_caps_long_lines_and_total_output() {
     assert_eq!(details["linesTruncated"], json!(true));
     assert_eq!(details["truncation"]["truncatedBy"], json!("bytes"));
     let expected = (1..=19)
-        .map(|n| format!("a.txt:{n}: {}... [truncated]", "x".repeat(500)))
+        .map(|n| {
+            let label = if n == 1 { "a.txt" } else { "  " };
+            format!("{label}:{n}: {}... [truncated]", "x".repeat(500))
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert_eq!(
@@ -474,11 +499,11 @@ fn grep_shows_late_literal_and_regex_matches_with_context() {
         let (matches, notice) = text.split_once("\n\n").unwrap();
         let mut lines = matches.lines();
         assert_eq!(lines.next().unwrap(), format!("a.txt:1: {early}... [truncated]"));
-        let excerpt = grep_line_excerpt(lines.next().unwrap(), "a.txt:2: ");
+        let excerpt = grep_line_excerpt(lines.next().unwrap(), "  :2: ");
         assert!(excerpt.contains(" left terminate right "), "{excerpt}");
         assert!(excerpt.starts_with('😀') && excerpt.ends_with('😀'), "{excerpt}");
         assert!(!excerpt.contains('\r'));
-        assert_eq!(lines.next().unwrap(), "a.txt:3: third terminate");
+        assert_eq!(lines.next().unwrap(), "  :3: third terminate");
         assert_eq!(lines.next(), None);
         assert_eq!(
             notice,
@@ -489,7 +514,7 @@ fn grep_shows_late_literal_and_regex_matches_with_context() {
 
     let limited = grep_result(&tool, json!({"pattern":"terminate","limit":1,"context":1}));
     let text = grep_text(&limited).to_utf8().unwrap();
-    let excerpt = grep_line_excerpt(text.lines().nth(1).unwrap(), "a.txt-2- ");
+    let excerpt = grep_line_excerpt(text.lines().nth(1).unwrap(), "  -2- ");
     assert_eq!(excerpt, "😀".repeat(250));
     assert_eq!(
         limited.details,
@@ -511,8 +536,8 @@ fn grep_shows_late_matches_in_omitted_and_non_utf8_lines() {
     let text = grep_text(&result).to_utf8().unwrap();
     let mut lines = text.lines();
     assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:1: ").ends_with(" omitted terminate end"));
-    assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:2: ").ends_with(" invalid terminate end"));
-    assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:3: ").ends_with(" omitted invalid terminate end"));
+    assert!(grep_line_excerpt(lines.next().unwrap(), "  :2: ").ends_with(" invalid terminate end"));
+    assert!(grep_line_excerpt(lines.next().unwrap(), "  :3: ").ends_with(" omitted invalid terminate end"));
     assert_eq!(result.details, Some(json!({"linesTruncated":true})));
 }
 
@@ -548,7 +573,7 @@ fn grep_shows_matches_in_omitted_lines_with_a_bom() {
         let text = grep_text(&result).to_utf8().unwrap();
         let mut lines = text.lines();
         assert_eq!(lines.next().unwrap(), format!("{name}:1: {early}... [truncated]"));
-        let excerpt = grep_line_excerpt(lines.next().unwrap(), &format!("{name}:2: "));
+        let excerpt = grep_line_excerpt(lines.next().unwrap(), "  :2: ");
         assert!(excerpt.ends_with(late_end), "{name}: {excerpt}");
         assert_eq!(result.details, Some(json!({"linesTruncated":true})));
     }
@@ -627,7 +652,7 @@ fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
     assert_eq!(
         grep_text(&result),
         format!(
-            "a.txt-1- first from rg\na.txt:2: needle\na.txt-3- third-0\na.txt:4: fourth-0\n\n[Some paths could not be searched: ...{} (and 1 more)]",
+            "a.txt-1- first from rg\n  :2: needle\n  -3- third-0\n  :4: fourth-0\n\n[Some paths could not be searched: ...{} (and 1 more)]",
             "🦀".repeat(80)
         )
     );
