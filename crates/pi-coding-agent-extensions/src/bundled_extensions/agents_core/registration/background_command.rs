@@ -221,22 +221,19 @@ fn start_background_dispatch(
         ctx,
         created_session,
     );
-    notify_background_dispatch(promise, &background.handles, ctx);
+    notify_background_dispatch(promise, ctx);
     background.store.get_agent(&agent.id).unwrap_or(agent)
 }
 
 fn notify_background_dispatch(
     promise: BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>>,
-    handles: &BackgroundSessionHandles,
     ctx: &ExtensionCommandContext,
 ) {
-    let handles = Arc::clone(handles);
     let ctx = ctx.clone();
     tokio::spawn(async move {
         let agent = promise.await.unwrap_or_else(|error| {
             crate::utils::uncaught::throw_callback_uncaught(pi_js_compat::callback_error::CallbackError::new(error))
         });
-        handles.lock().expect("sessions").remove(&agent.id);
         // Notification failures propagate to the uncaught callback handler.
         let ui = ctx
             .ui()
