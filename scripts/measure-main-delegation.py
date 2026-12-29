@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-from session_paths import iso_time
+from session_paths import iso_time, newest_session_paths
 
 SEARCH_TOOLS = {"read", "grep", "find", "ls", "symbol", "references", "outline"}
 COMMAND_TOOLS = {"bash", "pyrun_eval"}
@@ -66,9 +66,8 @@ def main():
     )
     options = parser.parse_args()
     groups = collections.defaultdict(lambda: (collections.Counter(), collections.Counter(), set()))
-    for root in options.roots:
-        for path in root.rglob("*.jsonl"):
-            count_main_session(path, options.since, groups)
+    for path in newest_session_paths(options.roots):
+        count_main_session(path, options.since, groups)
     for (folder, model), (counts, days, sessions) in sorted(groups.items(), key=lambda item: -item[1][0].total()):
         print(folder, model, f"sessions {len(sessions)}", dict(counts.most_common()))
         print("    agents started per day:", dict(sorted(days.items())))

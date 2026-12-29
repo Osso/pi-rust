@@ -6,7 +6,7 @@ Prints counts and masked error lines (paths, URLs, numbers and quoted text remov
 import argparse, collections, json, re
 from pathlib import Path
 
-from session_paths import iso_time
+from session_paths import iso_time, newest_session_paths
 
 FAILED = re.compile(r"browser-cli command (\d+) exited with code (\S+)")
 
@@ -40,11 +40,11 @@ def error_text(lines):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="folder with session .jsonl files")
+    parser.add_argument("roots", nargs="+", type=Path, help="folders with session .jsonl files")
     parser.add_argument("--since", type=iso_time, help="include entries from this ISO time (default zone UTC)")
     options = parser.parse_args()
     total, groups, sessions, days = 0, collections.Counter(), collections.defaultdict(set), collections.defaultdict(set)
-    for path in options.root.rglob("*.jsonl"):
+    for path in newest_session_paths(options.roots):
         calls = {}
         with path.open(errors="replace") as lines:
             for line in lines:

@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from scripts.test_measure_tool_results import write_transcript
+
 
 SCRIPTS = Path(__file__).resolve().parent
 START = datetime(2026, 12, 29, tzinfo=timezone.utc)
@@ -47,8 +49,10 @@ class NewestCopyReportsTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.live = Path(directory.name, 'sessions')
         self.moved = Path(directory.name, '.pi-move-old')
-        write_poll(self.live / 'project' / f'2026-12-29T00-00-00-000Z_{SHARED_ID}.jsonl', SHARED_ID, 90, 2)
-        write_poll(self.moved / 'archive' / f'{SHARED_ID}.jsonl', SHARED_ID, 360, 1)
+        self.newest = self.live / 'project' / f'2026-12-29T00-00-00-000Z_{SHARED_ID}.jsonl'
+        self.older = self.moved / 'archive' / f'{SHARED_ID}.jsonl'
+        write_poll(self.newest, SHARED_ID, 90, 2)
+        write_poll(self.older, SHARED_ID, 360, 1)
         write_poll(self.moved / 'archive' / f'{MOVED_ID}.jsonl', MOVED_ID, 30, 3)
         self.root_orders = [(self.live, self.moved), (self.moved, self.live)]
 
@@ -88,3 +92,32 @@ class NewestCopyReportsTest(unittest.TestCase):
                     [' '.join(line.split()) for line in table.splitlines()[1:]],
                     ['pyrun_eval 2 0 0 0.03 0 0'],
                 )
+
+    def test_delegation_and_browser_count_only_the_newest_moved_copy(self):
+        for path, agent, command in [(self.newest, 'explore', 'snapshot'), (self.older, 'browser', 'open')]:
+            mtime = path.stat().st_mtime_ns
+            write_transcript(path, [
+                {'role': 'assistant', 'model': 'model', 'content': [
+                    {'type': 'toolCall', 'name': 'spawn_agent', 'id': 'spawn',
+                     'arguments': {'agentType': agent}},
+                    {'type': 'toolCall', 'name': 'browser-cli', 'id': 'browse',
+                     'arguments': {'commands': [[command]]}},
+                ]},
+                {'role': 'toolResult', 'toolName': 'browser-cli', 'toolCallId': 'browse',
+                 'isError': True, 'content': [{'type': 'text', 'text': 'Error: timeout\n'
+                                            'browser-cli command 1 exited with code 1'}]},
+            ])
+            os.utime(path, ns=(mtime, mtime))
+
+        expected = {
+            'main-delegation': [
+                "project model sessions 1 {'spawn explore': 1, 'other': 1}",
+                "agents started per day: {'2026-12-29': 1}",
+            ],
+            'browser-cli-failures': ['calls 1, failed 1', '1 1 snapshot Error: timeout [12-29..12-29]'],
+        }
+        for roots in self.root_orders:
+            for report, lines in expected.items():
+                with self.subTest(roots=roots, report=report):
+                    output = self.report(report, roots)
+                    self.assertEqual([' '.join(line.split()) for line in output.splitlines()], lines)
