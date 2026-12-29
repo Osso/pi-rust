@@ -504,12 +504,15 @@ fn grep_shows_late_matches_in_omitted_and_non_utf8_lines() {
     let mut input = format!("{} omitted terminate end\n", "λ".repeat(6000)).into_bytes();
     input.extend([0xff; 700]);
     input.extend_from_slice(b" invalid terminate end\n");
+    input.extend([0xff; 11_000]);
+    input.extend_from_slice(b" omitted invalid terminate end\r\n");
     std::fs::write(temp.path().join("a.txt"), input).unwrap();
     let result = grep_result(&tool, json!({"pattern":"terminate","literal":true}));
     let text = grep_text(&result).to_utf8().unwrap();
     let mut lines = text.lines();
     assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:1: ").ends_with(" omitted terminate end"));
     assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:2: ").ends_with(" invalid terminate end"));
+    assert!(grep_line_excerpt(lines.next().unwrap(), "a.txt:3: ").ends_with(" omitted invalid terminate end"));
     assert_eq!(result.details, Some(json!({"linesTruncated":true})));
 }
 
@@ -537,7 +540,7 @@ fn grep_line_excerpt<'a>(line: &'a str, label: &str) -> &'a str {
 
 fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
     use pi_ai::request::BoxFuture;
-    use pi_coding_agent::core::tools::grep::{GrepOperations, GrepToolOptions};
+    use pi_coding_agent::core::tools::grep::{GrepOperations, GrepText, GrepToolOptions};
     use std::sync::atomic::{AtomicUsize, Ordering};
     #[derive(Default)]
     struct Reads(AtomicUsize);
@@ -545,10 +548,12 @@ fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
         fn is_directory<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
             Box::pin(async { Ok(true) })
         }
-        fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<JsString>> {
+        fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<GrepText>> {
             Box::pin(async {
                 let read = self.0.fetch_add(1, Ordering::SeqCst);
-                Ok(format!("first\nsecond\nthird-{read}\nfourth-{read}\n").into())
+                Ok(GrepText::Text(
+                    format!("first\nsecond\nthird-{read}\nfourth-{read}\n").into(),
+                ))
             })
         }
     }

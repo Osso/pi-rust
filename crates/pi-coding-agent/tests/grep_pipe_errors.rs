@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use pi_agent_core::agent::AgentTool;
 use pi_ai::request::BoxFuture;
-use pi_coding_agent::core::tools::grep::{GrepOperations, GrepTool, GrepToolOptions};
+use pi_coding_agent::core::tools::grep::{GrepOperations, GrepText, GrepTool, GrepToolOptions};
 use pi_coding_agent::utils::uncaught;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString};
@@ -11,8 +11,8 @@ impl GrepOperations for Operations {
     fn is_directory<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, io::Result<bool>> {
         Box::pin(async { Ok(true) })
     }
-    fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, io::Result<JsString>> {
-        Box::pin(async { Ok("unused".into()) })
+    fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, io::Result<GrepText>> {
+        Box::pin(async { Ok(GrepText::Text("unused".into())) })
     }
 }
 #[test]

@@ -7,22 +7,8 @@ pub(super) struct MatchEntry {
     pub(super) file_path: JsString,
     pub(super) line_number: f64,
     pub(super) is_match: bool,
-    pub(super) line_text: Option<RgText>,
+    pub(super) line_text: Option<GrepText>,
     pub(super) first_submatch_bytes: Option<Range<usize>>,
-}
-
-pub(super) enum RgText {
-    Text(JsString),
-    Bytes(Vec<u8>),
-}
-
-impl RgText {
-    pub(super) fn text(&self) -> Cow<'_, JsString> {
-        match self {
-            Self::Text(text) => Cow::Borrowed(text),
-            Self::Bytes(bytes) => Cow::Owned(String::from_utf8_lossy(bytes).as_ref().into()),
-        }
-    }
 }
 
 #[derive(Default)]
@@ -62,13 +48,22 @@ impl MatchCollection {
     }
 }
 
-fn decode_rg_text(data: Option<&JsValue>) -> Option<RgText> {
+fn decode_rg_text(data: Option<&JsValue>) -> Option<GrepText> {
     let data = data?;
     if let Some(text) = data.get("text").and_then(Value::as_string) {
-        return Some(RgText::Text(text.clone()));
+        return Some(GrepText::Text(text.clone()));
     }
     let bytes = data.get("bytes").and_then(Value::as_string)?;
-    Some(RgText::Bytes(pi_js_compat::base64::buffer_from_base64(bytes.clone())))
+    Some(GrepText::Bytes(pi_js_compat::base64::buffer_from_base64(bytes.clone())))
+}
+
+fn decode_rg_line(data: &JsValue) -> Option<GrepText> {
+    let line = data.get("lines")?;
+    let omitted = line.get("omitted").is_some_and(pi_js_compat::js_json::is_truthy);
+    if omitted {
+        return None;
+    }
+    decode_rg_text(Some(line))
 }
 
 fn first_submatch_bytes(data: &JsValue) -> Option<Range<usize>> {
@@ -106,7 +101,7 @@ fn match_entry_from_rg_event(event: &JsValue, search: &GrepSearch) -> Option<Mat
     let data = event.get("data")?;
     let path = decode_rg_text(data.get("path"))?;
     let file_path = match path {
-        RgText::Text(text) => text,
+        GrepText::Text(text) => text,
         bytes => bytes.text().into_owned(),
     };
     if file_path.is_empty() {
@@ -119,16 +114,11 @@ fn match_entry_from_rg_event(event: &JsValue, search: &GrepSearch) -> Option<Mat
     {
         return None;
     }
-    let line_data = data.get("lines");
-    let omitted = line_data
-        .and_then(|lines| lines.get("omitted"))
-        .is_some_and(pi_js_compat::js_json::is_truthy);
-    let line_text = (!omitted).then(|| decode_rg_text(line_data)).flatten();
     Some(MatchEntry {
         file_path,
         line_number,
         is_match,
-        line_text,
+        line_text: decode_rg_line(data),
         first_submatch_bytes: if is_match { first_submatch_bytes(data) } else { None },
     })
 }
@@ -359,12 +349,18 @@ fn throw_rg_pipe_error(error: &io::Error) -> ! {
     ))
 }
 
-pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_path: &JsString) -> Vec<JsString> {
+pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_path: &JsString) -> Vec<GrepText> {
     let Ok(content) = operations.read_file(file_path).await else {
         return Vec::new();
     };
-    let mut lines = content.replace("\r\n", "\n").split('\n').collect::<Vec<_>>();
-    if lines.len() > 1 && lines.last().is_some_and(JsString::is_empty) {
+    let mut lines: Vec<_> = match content {
+        GrepText::Text(text) => text.split('\n').map(GrepText::Text).collect(),
+        GrepText::Bytes(bytes) => bytes
+            .split(|&byte| byte == b'\n')
+            .map(|line| GrepText::Bytes(line.to_vec()))
+            .collect(),
+    };
+    if lines.len() > 1 && lines.last().is_some_and(GrepText::is_empty) {
         lines.pop();
     }
     lines

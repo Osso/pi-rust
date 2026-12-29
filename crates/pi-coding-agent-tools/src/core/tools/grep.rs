@@ -43,7 +43,7 @@ use crate::utils::tools_manager::{Tool, ensure_tool};
 
 mod render;
 mod rg_search;
-use rg_search::{MatchCollection, MatchEntry, RgText, collect_matches, read_grep_file_lines};
+use rg_search::{MatchCollection, MatchEntry, collect_matches, read_grep_file_lines};
 
 pub use render::{render_call, render_result};
 
@@ -59,10 +59,34 @@ pub const GREP_TOOL_SYSTEM_PROMPT_CONTRIBUTION: super::ToolSystemPromptContribut
         guidelines: &[],
     };
 
+/// A grep path or line in decoded text or its original bytes.
+pub enum GrepText {
+    /// Decoded UTF-16 text.
+    Text(JsString),
+    /// Original bytes, needed to interpret ripgrep byte offsets before lossy decoding.
+    Bytes(Vec<u8>),
+}
+
+impl GrepText {
+    fn text(&self) -> Cow<'_, JsString> {
+        match self {
+            Self::Text(text) => Cow::Borrowed(text),
+            Self::Bytes(bytes) => Cow::Owned(String::from_utf8_lossy(bytes).as_ref().into()),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Text(text) => text.is_empty(),
+            Self::Bytes(bytes) => bytes.is_empty(),
+        }
+    }
+}
+
 /// Filesystem access used by [`GrepTool`]. Override to delegate reads to a remote system.
 pub trait GrepOperations: Send + Sync {
     fn is_directory<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<bool>>;
-    fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<JsString>>;
+    fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<GrepText>>;
 }
 
 /// Local filesystem operations.
@@ -79,12 +103,12 @@ impl GrepOperations for LocalGrepOperations {
         })
     }
 
-    fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<JsString>> {
+    fn read_file<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<GrepText>> {
         Box::pin(async move {
             super::node_fs::validate_node_path(absolute_path)?;
             tokio::fs::read(encode_node_utf8(absolute_path))
                 .await
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned().into())
+                .map(GrepText::Bytes)
         })
     }
 }
@@ -321,7 +345,7 @@ async fn format_match_entries(
     for entry in entries {
         let relative = format_path(search_path, is_directory, &entry.file_path);
         let text = if let Some(text) = &entry.line_text {
-            Some(text.text())
+            Some(text)
         } else {
             let lines = match file_cache.entry(&entry.file_path) {
                 std::collections::hash_map::Entry::Occupied(slot) => slot.into_mut(),
@@ -329,9 +353,9 @@ async fn format_match_entries(
                     slot.insert(read_grep_file_lines(operations, &entry.file_path).await)
                 }
             };
-            indexed_line(lines, entry.line_number).map(Cow::Borrowed)
+            indexed_line(lines, entry.line_number)
         };
-        let (line, truncated) = format_grep_line(&relative, entry, text.as_deref());
+        let (line, truncated) = format_grep_line(&relative, entry, text);
         lines_truncated |= truncated;
         lines.push(line);
     }
@@ -414,8 +438,8 @@ fn add_line_and_search_notices(
     }
 }
 
-fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Option<&JsString>) -> (JsString, bool) {
-    let Some(line_text) = line_text else {
+fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line: Option<&GrepText>) -> (JsString, bool) {
+    let Some(line) = line else {
         return (
             js_format!(
                 "{}:{}: (unable to read file)",
@@ -425,8 +449,9 @@ fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Opt
             false,
         );
     };
-    let start = match_excerpt_start(entry, line_text);
-    let truncated = truncate_grep_excerpt(line_text, start);
+    let text = line.text();
+    let start = match_excerpt_start(entry, line, &text);
+    let truncated = truncate_grep_excerpt(&text, start);
     let separator = if entry.is_match { ":" } else { "-" };
     let output = js_format!(
         "{}{}{}{} ",
@@ -438,16 +463,16 @@ fn format_grep_line(relative_path: &JsString, entry: &MatchEntry, line_text: Opt
     (output, truncated.was_truncated)
 }
 
-fn match_excerpt_start(entry: &MatchEntry, line: &JsString) -> usize {
+fn match_excerpt_start(entry: &MatchEntry, line: &GrepText, text: &JsString) -> usize {
     let Some(span) = entry.first_submatch_bytes.as_ref().filter(|_| entry.is_match) else {
         return 0;
     };
-    if line.len() <= GREP_MAX_LINE_LENGTH || span.end < GREP_MAX_LINE_LENGTH {
+    if text.len() <= GREP_MAX_LINE_LENGTH || span.end < GREP_MAX_LINE_LENGTH {
         return 0;
     }
-    let bytes = match &entry.line_text {
-        Some(RgText::Bytes(bytes)) => Cow::Borrowed(bytes.as_slice()),
-        _ => Cow::Owned(encode_node_utf8(line).into_bytes()),
+    let bytes = match line {
+        GrepText::Text(text) => Cow::Owned(encode_node_utf8(text).into_bytes()),
+        GrepText::Bytes(bytes) => Cow::Borrowed(bytes.as_slice()),
     };
     let Some(span) = normalized_match_units(&bytes, span) else {
         return 0;
@@ -507,7 +532,7 @@ fn truncate_grep_excerpt(line: &JsString, start: usize) -> TruncatedLine {
     truncated
 }
 
-fn indexed_line(file_lines: &[JsString], line_number: f64) -> Option<&JsString> {
+fn indexed_line(file_lines: &[GrepText], line_number: f64) -> Option<&GrepText> {
     let index = line_number - 1.0;
     if !index.is_finite() || index < 0.0 || index.fract() != 0.0 || index > usize::MAX as f64 {
         return None;
@@ -584,10 +609,10 @@ mod lossless_context_tests {
         fn is_directory<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, io::Result<bool>> {
             Box::pin(async { Ok(true) })
         }
-        fn read_file<'a>(&'a self, path: &'a JsString) -> BoxFuture<'a, io::Result<JsString>> {
+        fn read_file<'a>(&'a self, path: &'a JsString) -> BoxFuture<'a, io::Result<GrepText>> {
             Box::pin(async move {
                 self.paths.lock().unwrap().push(path.clone());
-                Ok(self.content.clone())
+                Ok(GrepText::Text(self.content.clone()))
             })
         }
     }
