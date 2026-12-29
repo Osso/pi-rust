@@ -64,7 +64,7 @@ class ToolResultsTest(unittest.TestCase):
                 "AttributeError: 'OtherType' object has no attribute 'invalid.attr'",
                 "AttributeError: invalid text has no attribute 'run'",
             ])),
-            ('pyrun_eval', True, f'{command}\n{other}'),
+            ('pyrun_eval', True, f'Error: {command}\n{other}'),
             ('pyrun_eval', False, command),
             ('read', True, other),
         ]

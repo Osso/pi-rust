@@ -69,7 +69,7 @@ def missing_names(text):
 
 def missing_attributes(text):
     for line in text.splitlines():
-        match = MISSING_ATTRIBUTE.fullmatch(line)
+        match = MISSING_ATTRIBUTE.fullmatch(line.removeprefix("Error: "))
         if not match:
             continue
         class_name, attribute = match.groups()
