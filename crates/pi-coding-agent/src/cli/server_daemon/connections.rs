@@ -65,8 +65,6 @@ pub(super) struct SocketLink {
     pub(super) token: Option<HubLinkToken>,
     pub(super) relay: Option<LinkRelay>,
     pub(super) requests: Option<LinkRequestHandler>,
-    /// Set when the spoke's hello advertised a heartbeat: pings go out and silence ends the link.
-    pub(super) heartbeat: bool,
     pub(super) pings: Option<JoinHandle<()>>,
     /// The spoke workers' hub channels, each an ordinary protocol client of this hub.
     pub(super) channels: IndexMap<JsString, SharedClient>,
@@ -181,7 +179,7 @@ pub(super) async fn read_socket_frames(
     let mut decoder = FrameDecoder::default();
     let mut buffer = [0_u8; 8192];
     loop {
-        let count = read_link(&mut reader, &mut buffer, link.heartbeat).await?;
+        let count = read_link(&mut reader, &mut buffer, link.token.is_some()).await?;
         if count == 0 {
             return Ok(());
         }
@@ -368,10 +366,7 @@ pub(super) fn accept_socket_link(
     };
     release_protocol_client(client, state, clients);
     link.token = Some(token);
-    link.heartbeat = advertises_heartbeat(frame);
-    if link.heartbeat {
-        link.pings = Some(start_pings(output.clone()));
-    }
+    link.pings = Some(start_pings(output.clone(), advertises_heartbeat(frame)));
     match start_link_relay(RelayRole::Hub, peer.clone(), queue_frame_sender(output)) {
         Ok(relay) => {
             link.relay = Some(relay);

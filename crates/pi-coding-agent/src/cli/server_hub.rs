@@ -7,7 +7,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 
-const HUB_CLIENT: &str = "hub";
+pub(super) const HUB_CLIENT: &str = "hub";
 const INVENTORY_EVENTS: [&str; 4] = [
     "session_updated",
     "session_removed",

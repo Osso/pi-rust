@@ -289,7 +289,7 @@ fn acknowledge_hub_link(
     start_load_reports(link, writer);
     link.heartbeat = advertises_heartbeat(&JsValue::Object(hello_ack.clone()));
     if link.heartbeat {
-        link.ping_task = Some(start_pings(writer.clone()));
+        link.ping_task = Some(start_pings(writer.clone(), link.heartbeat));
     }
     ControlFlow::Continue(())
 }

@@ -3,7 +3,7 @@
 //!
 //! Each end advertises `heartbeatMs` in `link_hello` / `link_hello_ack`. When its peer
 //! advertised it, an end sends `link_ping` every interval and closes the link after the
-//! timeout passes with no bytes from the peer. Peers without the field keep the old behavior.
+//! timeout passes with no bytes from the peer. The hub probes older spokes with a v1 hello.
 
 use std::time::Duration;
 
@@ -30,10 +30,23 @@ pub fn advertises_heartbeat(frame: &JsValue) -> bool {
         .is_some_and(|interval| interval > 0.0)
 }
 
-/// Sends `link_ping` every interval until the queue refuses a frame.
-pub fn start_pings(writer: FrameWriteQueue) -> JoinHandle<()> {
+/// Older spokes ignore `link_ping`. Their ordinary `hello` response supplies the same
+/// proof of life. Its fixed ID is outside the hub's numbered pending requests.
+pub fn start_pings(writer: FrameWriteQueue, advertised: bool) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let ping = frame_object([("type", JsValue::String(PING_TYPE.into()))]);
+        let ping = if advertised {
+            frame_object([("type", JsValue::String(PING_TYPE.into()))])
+        } else {
+            frame_object([
+                ("type", JsValue::String("hello".into())),
+                (
+                    "version",
+                    JsValue::Number(super::server_command::PROTOCOL_VERSION as f64),
+                ),
+                ("client", JsValue::String(super::server_hub::HUB_CLIENT.into())),
+                ("id", JsValue::String("heartbeat".into())),
+            ])
+        };
         loop {
             tokio::time::sleep(HEARTBEAT_INTERVAL).await;
             if writer.enqueue(&ping).is_err() {
