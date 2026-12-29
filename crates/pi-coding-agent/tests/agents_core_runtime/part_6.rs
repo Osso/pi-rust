@@ -348,6 +348,24 @@ async fn wait_agent_matches_aborted_agent_to_its_failed_notification() {
 }
 
 #[tokio::test]
+async fn replay_delivers_the_notice_of_a_cancelled_child() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let child = seed_child(&store, &test, "aborted-child", "aborted-session");
+    let aborted = finalize_test_child_without_projecting_terminal_outbox(&test, &store, &child, "aborted");
+    store
+        .publish_terminal_outbox_snapshot(&aborted)
+        .expect("publish aborted terminal notice");
+    pi_coding_agent::bundled_extensions::agents_core::mailbox_runtime::mirror_pending_lifecycle_runtime_mailbox_messages(
+        &store, &ctx,
+    )
+    .expect("replay");
+    let messages = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(messages.len(), 1);
+}
+
+#[tokio::test]
 async fn wait_agent_consumes_pending_terminal_notification() {
     let test = test_dir();
     let store = store_with_persistence(&test);

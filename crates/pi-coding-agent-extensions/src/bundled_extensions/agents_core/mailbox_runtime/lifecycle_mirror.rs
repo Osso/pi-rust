@@ -89,7 +89,7 @@ pub fn mirror_pending_lifecycle_runtime_mailbox_messages(
             .get_agent(&notification.agent_id)
             .and_then(|agent| match agent.lifecycle {
                 AgentLifecycle::Completed => Some(LifecycleNotificationLifecycle::Completed),
-                AgentLifecycle::Failed => Some(LifecycleNotificationLifecycle::Failed),
+                AgentLifecycle::Failed | AgentLifecycle::Aborted => Some(LifecycleNotificationLifecycle::Failed),
                 AgentLifecycle::WaitingForInput => Some(LifecycleNotificationLifecycle::WaitingForInput),
                 _ => None,
             });
