@@ -67,6 +67,8 @@ mod manual_compaction_queue;
 mod manual_tool_compaction;
 #[path = "agent_session_prompt_images.rs"]
 mod prompt_images;
+#[path = "agent_session/prompt_rules_compaction.rs"]
+mod prompt_rules_compaction;
 #[path = "agent_session_reload_models_json.rs"]
 mod reload_models_json;
 #[path = "agent_session_thinking_cycle.rs"]
