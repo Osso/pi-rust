@@ -68,9 +68,12 @@ fn create_multi_agent_extension_options(
 ) -> crate::bundled_extensions::agents_core::runtime::MultiAgentExtensionOptions {
     let store = &orchestration.store;
     let create_session = create_child_agent_session_callback();
+    // Managed workers mount the advertised skills here, not under the project user's ~/AgentConfig.
+    let browser_agent_config_root =
+        crate::config::is_project_worker().then(|| crate::utils::paths::node_join(agent_dir, "skills"));
     let child_agent_session_factory =
         create_production_child_agent_session_factory(ProductionChildAgentSessionFactoryOptions {
-            browser_agent_config_root: None,
+            browser_agent_config_root: browser_agent_config_root.clone(),
             agent_dir: Some(agent_dir.clone()),
             create_session: Arc::clone(&create_session),
             create_session_manager: create_child_session_manager_callback(),
@@ -82,7 +85,7 @@ fn create_multi_agent_extension_options(
         });
     let attached_session_factory =
         create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
-            browser_agent_config_root: None,
+            browser_agent_config_root,
             agent_dir: Some(agent_dir.clone()),
             create_session,
             extension_factories: Some(ChildExtensionFactories::Dynamic(runtime_extension_factories)),

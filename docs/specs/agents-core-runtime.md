@@ -15,7 +15,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 - [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
 - [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
 
-- [x] Browser read definitions use the supplied configuration root, or the module-import HOME snapshot. Reads outside that root fail.
+- [x] Spawned and attached browser agents in managed projects can read the mounted `skills` directory under the Pi agent directory. Ordinary browser agents use the supplied configuration root or the startup `~/AgentConfig` snapshot. Reads outside the canonical root fail. The default browser profile does not include `pyrun_eval`.
 - [x] Attached factories restore archived transcripts, validate their session identity and cwd, bind extensions, and leave settings creation to SDK. They do not apply a separate permission override.
 - [x] Child settings inherit the parent's project-trust decision for the same cwd. For another cwd, use the stored trust decision; if unknown, trust only when that cwd has no trust-requiring project resources.
 

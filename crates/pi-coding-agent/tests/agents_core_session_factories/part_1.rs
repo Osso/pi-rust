@@ -367,10 +367,12 @@ async fn spawned_and_attached_children_register_parent_history_search() {
             let mut agent = child_agent(&env, agent_type, "worker");
             agent.agent_type = agent_type.into();
 
+            let skills = std::path::Path::new(&env.agent_dir).join("skills");
+            let root = JsString::from(skills.display().to_string());
             if attached {
                 create_production_attached_session_factory(ProductionAttachedSessionFactoryOptions {
                     agent_dir: Some(env.agent_dir.clone().into()),
-                    browser_agent_config_root: Some(env.agent_dir.clone().into()),
+                    browser_agent_config_root: Some(root),
                     create_session: create_child_session(Arc::clone(&captured), "done"),
                     extension_factories: None,
                     multi_agent_store: None,
@@ -389,7 +391,7 @@ async fn spawned_and_attached_children_register_parent_history_search() {
                 .expect("attach child session");
             } else {
                 let mut options = child_options(&env, Arc::clone(&captured), None, None);
-                options.browser_agent_config_root = Some(env.agent_dir.clone().into());
+                options.browser_agent_config_root = Some(root);
                 create_production_child_agent_session_factory(options)
                     .call(child_input(&env, agent, SpawnContext::Fresh, "task"))
                     .await
@@ -407,7 +409,26 @@ async fn spawned_and_attached_children_register_parent_history_search() {
                 "{attached}, {agent_type}: {names:?}"
             );
             if agent_type == "browser" {
-                assert!(names.contains(&"read".into()), "{attached}, {agent_type}: {names:?}");
+                let read = options
+                    .custom_tool_definitions
+                    .iter()
+                    .find(|tool| tool.name == "read")
+                    .unwrap();
+                let skill = skills.join("browser-cli/SKILL.md");
+                std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+                std::fs::write(&skill, "Browser instructions").unwrap();
+                let read_path = |path: &std::path::Path| {
+                    (read.execute)(
+                        "browser-read".into(),
+                        json!({"path":path}),
+                        None,
+                        None,
+                        Some(env.session.extension_runner().create_context()),
+                    )
+                };
+                read_path(&skill).await.expect("mounted skill is readable");
+                let denied = read_path(std::path::Path::new(&env.agent_dir)).await.unwrap_err();
+                assert!(denied.message.contains("outside allowed roots"));
             }
         }
     }
