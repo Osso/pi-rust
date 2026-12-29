@@ -100,7 +100,7 @@ async fn restored_remote_tool_calls_are_not_repeated() {
     .session;
     session.agent().set_stream_fn(Arc::new(move |model, context, options| {
         let result = fixture.provider.stream_simple(model, context, options);
-        Box::pin(async move { result.map_err(|error| AgentError::new(error.message())) })
+        Box::pin(async move { result.map_err(|error| AgentError::new(error.message)) })
     }));
 
     session.agent().continue_run(ContinueOptions::default()).await.unwrap();
