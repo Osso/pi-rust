@@ -339,7 +339,8 @@ fn opening_an_empty_file_resets_names_without_restoring_stale_metadata() {
 
 fn assert_v4_entry_id(id: &JsString) {
     let pattern = regex::Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").unwrap();
-    assert!(pattern.is_match(&encode_node_utf8(id)), "not a UUIDv4: {id}");
+    let id = encode_node_utf8(id);
+    assert!(pattern.is_match(&id), "not a UUIDv4: {id}");
 }
 
 #[test]
