@@ -329,13 +329,11 @@ async fn wait_agent_matches_aborted_agent_to_its_failed_notification() {
         .publish_terminal_outbox_snapshot(&aborted)
         .expect("publish aborted terminal notice");
     assert_eq!(aborted.lifecycle, AgentLifecycle::Aborted);
-    assert_eq!(
-        store
-            .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Failed)
-            .expect("pending failed notices")
-            .len(),
-        1
-    );
+    let notices = store
+        .list_pending_lifecycle_notifications_for_agent(&child.id, LifecycleNotificationLifecycle::Failed)
+        .expect("pending failed notices");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].body, Some(child.display_name.clone() + " was cancelled."));
 
     let waited = wait_agents(&store, &handles, None, Some(&ctx)).await.expect("wait");
     let details = waited.details.as_ref().expect("terminal details");

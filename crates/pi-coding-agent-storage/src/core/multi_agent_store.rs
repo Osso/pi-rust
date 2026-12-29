@@ -674,9 +674,13 @@ fn format_failure_notification_body(agent: &AgentNode) -> JsString {
         .as_ref()
         .map(|error| error.message.trim())
         .filter(|message| !message.is_empty());
+    let outcome = match agent.lifecycle {
+        AgentLifecycle::Aborted => " was cancelled",
+        _ => " failed",
+    };
     let body = match error_message {
-        Some(message) => notification_name(agent) + " failed: " + message,
-        None => notification_name(agent) + " failed.",
+        Some(message) => notification_name(agent) + outcome + ": " + message,
+        None => notification_name(agent) + outcome + ".",
     };
     append_agent_duration(body, agent.result.as_ref().and_then(|result| result.duration_ms))
 }
