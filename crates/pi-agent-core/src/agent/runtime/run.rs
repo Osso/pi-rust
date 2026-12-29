@@ -273,6 +273,7 @@ impl Agent {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone(),
             transform_context: Self::hook(&self.inner.transform_context),
+            request_tools: Self::hook(&self.inner.request_tools),
             get_api_key: Self::hook(&self.inner.get_api_key),
             should_stop_after_turn: Self::hook(&self.inner.should_stop_after_turn),
             prepare_next_turn: self.build_prepare_next_turn_hook(),

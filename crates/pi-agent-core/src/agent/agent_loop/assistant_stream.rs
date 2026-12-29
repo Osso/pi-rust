@@ -72,7 +72,13 @@ pub(in crate::agent) async fn build_llm_context(
     Ok(Context {
         system_prompt: Some(context.system_prompt.clone()),
         messages: request_messages,
-        tools: context.tools.as_ref().map(|tools| tools.iter().map(llm_tool).collect()),
+        tools: context.tools.as_ref().map(|tools| {
+            config
+                .request_tools
+                .as_ref()
+                .and_then(|select| select(tools))
+                .unwrap_or_else(|| tools.iter().map(llm_tool).collect())
+        }),
     })
 }
 

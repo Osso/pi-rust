@@ -34,7 +34,7 @@ pub(super) async fn prepare_assistant_tool_executions(
     Ok(message)
 }
 
-pub(super) fn llm_tool(tool: &Arc<dyn AgentTool>) -> Tool {
+pub fn llm_tool(tool: &Arc<dyn AgentTool>) -> Tool {
     let mut llm_tool = Tool::typebox(
         tool.name(),
         tool.description(),

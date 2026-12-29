@@ -518,6 +518,9 @@ pub struct AgentLoopTurnUpdate {
 /// `convertToLlm`: maps agent messages to provider messages before each request.
 pub type ConvertToLlm =
     Arc<dyn Fn(Vec<AgentMessage>) -> BoxFuture<'static, Result<Vec<Message>, AgentError>> + Send + Sync>;
+/// Select the declarations shown to the model without changing tool execution or validation.
+pub type RequestTools = Arc<dyn Fn(&[Arc<dyn AgentTool>]) -> Option<Vec<pi_ai::types::Tool>> + Send + Sync>;
+
 /// `transformContext`: agent-message-level context transform before conversion.
 pub type TransformContext = Arc<
     dyn Fn(Vec<AgentMessage>, Option<AbortSignal>) -> BoxFuture<'static, Result<Vec<AgentMessage>, AgentError>>
@@ -562,6 +565,7 @@ pub struct AgentLoopConfig {
     pub stream_options: SimpleStreamOptions,
     pub convert_to_llm: ConvertToLlm,
     pub transform_context: Option<TransformContext>,
+    pub request_tools: Option<RequestTools>,
     pub get_api_key: Option<GetApiKey>,
     pub should_stop_after_turn: Option<ShouldStopAfterTurnHook>,
     pub prepare_next_turn: Option<PrepareNextTurnHook>,
@@ -581,6 +585,7 @@ impl AgentLoopConfig {
             stream_options: SimpleStreamOptions::default(),
             convert_to_llm,
             transform_context: None,
+            request_tools: None,
             get_api_key: None,
             should_stop_after_turn: None,
             prepare_next_turn: None,

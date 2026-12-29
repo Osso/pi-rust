@@ -22,7 +22,7 @@ use crate::agent::stream_fn::default_stream_fn;
 use crate::agent::types::{
     AfterToolCallHook, AgentContext, AgentError, AgentEvent, AgentLoopConfig, AgentLoopTurnUpdate, AgentMessage,
     AgentState, AgentTool, BeforeToolCallHook, ConvertToLlm, GetApiKey, MessageQueueHook, PrepareNextTurnContext,
-    PrepareNextTurnHook, ShouldStopAfterTurnHook, StreamFn, TransformContext, reasoning_for,
+    PrepareNextTurnHook, RequestTools, ShouldStopAfterTurnHook, StreamFn, TransformContext, reasoning_for,
 };
 use crate::harness::types::{QueueMode, ThinkingLevel, ToolExecutionMode};
 
@@ -154,6 +154,7 @@ struct AgentInner {
     active_run: Mutex<Option<ActiveRun>>,
     convert_to_llm: Mutex<ConvertToLlm>,
     transform_context: Mutex<Option<TransformContext>>,
+    request_tools: Mutex<Option<RequestTools>>,
     stream_function: Mutex<StreamFn>,
     get_api_key: Mutex<Option<GetApiKey>>,
     before_tool_call: Mutex<Option<BeforeToolCallHook>>,
@@ -229,6 +230,7 @@ impl Agent {
                 active_run: Mutex::new(None),
                 convert_to_llm: Mutex::new(options.convert_to_llm.unwrap_or_else(default_convert_to_llm_fn)),
                 transform_context: Mutex::new(options.transform_context),
+                request_tools: Mutex::new(None),
                 stream_function: Mutex::new(stream_function),
                 get_api_key: Mutex::new(options.get_api_key),
                 before_tool_call: Mutex::new(options.before_tool_call),
@@ -324,6 +326,14 @@ impl Agent {
 
     pub fn set_thinking_level(&self, level: ThinkingLevel) {
         self.state_lock().thinking_level = level;
+    }
+
+    pub fn set_request_tools(&self, select: RequestTools) {
+        *self
+            .inner
+            .request_tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(select);
     }
 
     pub fn tools(&self) -> Vec<Arc<dyn AgentTool>> {

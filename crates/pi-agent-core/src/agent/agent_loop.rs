@@ -32,7 +32,8 @@ mod assistant_stream;
 mod tool_execution;
 pub(super) use assistant_stream::build_llm_context;
 use assistant_stream::stream_assistant_response;
-use tool_execution::{execute_tool_calls, llm_tool, prepare_assistant_tool_executions, tool_calls_of};
+pub use tool_execution::llm_tool;
+use tool_execution::{execute_tool_calls, prepare_assistant_tool_executions, tool_calls_of};
 
 /// Event sink used by the low-level loop.
 pub type AgentEventSink = Arc<dyn Fn(AgentEvent) -> BoxFuture<'static, Result<(), AgentError>> + Send + Sync>;
