@@ -335,6 +335,23 @@ fn normalizes_entry_ids_without_relabeling_request_or_session_ids() {
     assert_eq!(Normalizer::default().normalize(line), expected);
 }
 
+#[test]
+fn normalizes_fork_and_compaction_entry_references() {
+    let normalizer = Normalizer::default();
+    let fork = r#"{"data":{"messages":[{"entryId":"aaaaaaaa-0000-4000-8000-000000000001","text":"message"}]}}"#;
+    let compact = r#"{"data":{"firstKeptEntryId":"bbbbbbbb"}}"#;
+    let clone = r#"{"error":"Entry cccccccc-0000-4000-8000-000000000002 not found"}"#;
+    assert_eq!(
+        normalizer.normalize(fork),
+        r#"{"data":{"messages":[{"entryId":"<entryId>","text":"message"}]}}"#
+    );
+    assert_eq!(
+        normalizer.normalize(compact),
+        r#"{"data":{"firstKeptEntryId":"<entryId>"}}"#
+    );
+    assert_eq!(normalizer.normalize(clone), r#"{"error":"Entry <entryId> not found"}"#);
+}
+
 /// Creates a package directory of a fixed path length so documentation paths,
 /// and therefore token estimates, are the same on every run.
 pub fn create_package_dir(length: usize) -> PathBuf {
