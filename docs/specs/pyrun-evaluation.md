@@ -4,6 +4,8 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 
 ## What it must do
 
+- [x] Show a Python command builder example with `.run()` to display output and return the exit code. Reserve `.capture().run()` for processing or withholding output.
+
 - [x] Tell agents not to import `json`, `Path`, `os`, `re`, `sys`, `time`, or `collections` because the Pyrun runner preloads them.
 - [x] When the configured runner's file name is `pyrun-rs-jsonl`, give the model the text of `<runner> --guide` in place of the lines on the pyrun-jsonl helpers: pyrun-rs is not CPython. Read it once when the extension registers. The pyrun-jsonl text is never used for pyrun-rs. The text for other runners does not change. The guide describes the local runner only, not the runner of a `host=` call (`pyrun_runner_guide`).
 - [x] Pyrun is optional: with no configured runner and no `pyrun-jsonl`, `pyrun_eval` is absent without an error. If `PI_PYRUN_RUNNER_COMMAND` or `PI_PYRUN_RUNNER` names a program that is not an available executable, or the `--guide` of pyrun-rs fails or is empty, Pi still starts: `pyrun_eval` stays registered, its guideline states the reason, and each call without `host` fails with it (`pyrun_runner_guide`, `main_process::part_3::an_unusable_configured_pyrun_runner_fails_only_its_calls`).
