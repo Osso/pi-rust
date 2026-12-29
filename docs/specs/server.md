@@ -21,6 +21,11 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
+### Native macOS worker identity
+
+- [ ] Register a worker only if its PID and kernel-reported process start time are available. Record the start time in microseconds in `startTimeTicks`. Native macOS proof is pending.
+- [ ] Liveness must distinguish a live matching worker from a reused PID (a different kernel start time) and from a zombie (not live even if the start time matches). Native macOS proof is pending.
+
 ### Native Windows spoke (2026-12-12)
 
 - Native Windows targets headless workers. Interactive terminal startup reports that raw mode is unavailable. Worker children use Windows process handles for cancellation, not Unix signals. Files created in a private profile inherit directory permissions.
