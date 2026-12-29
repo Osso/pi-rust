@@ -1,4 +1,173 @@
 use super::*;
+use pi_ai::providers::faux::{
+    FauxAssistantMessageOptions, FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
+    faux_assistant_message, faux_provider, faux_tool_call,
+};
+use pi_coding_agent::core::agent_session::AgentSession;
+use pi_coding_agent::core::extensions::types::LoadExtensionsResult;
+use pi_coding_agent::core::resource_loader::StaticResourceLoader;
+use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+use pi_coding_agent::core::session_manager::SessionManager;
+use pi_js_compat::js_json;
+
+async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> AgentSession {
+    let path = JsString::from(cwd);
+    let manager = SessionManager::create(&path, Some(&path), None).unwrap();
+    let mut settings = supervisor_settings(manager.get_session_id().clone(), None, None);
+    settings.insert("approvalPolicy".into(), "auto-approve".into());
+    let model_registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
+        serde_json::Map::new(),
+    ))
+    .unwrap();
+    crate::shared_scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
+    let runtime = create_extension_runtime();
+    let extension = extension_support::extension(&runtime, cwd, "<first-party:supervisor-session>", |api| {
+        supervisor_session_extension(api, DueTaskOptions::default()).unwrap();
+    })
+    .await;
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(path.clone()),
+        agent_dir: Some(path),
+        model_registry: Some(model_registry),
+        model: faux.get_model(None),
+        control_db_path: Some(get_control_db_path(cwd)),
+        session_manager: Some(manager),
+        settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+            settings,
+            Default::default(),
+        )))),
+        resource_loader: Some(Arc::new(StaticResourceLoader {
+            extensions: Some(LoadExtensionsResult {
+                extensions: vec![extension],
+                errors: Vec::new(),
+                runtime,
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    session.bind_extensions(Default::default()).await.unwrap();
+    session
+}
+
+fn scripted_supervisor_response(call_id: &str, arguments: &JsValue) -> FauxResponseStep {
+    faux_assistant_message(
+        faux_tool_call(
+            "supervisor_response",
+            arguments.as_object().unwrap().clone(),
+            Some(call_id.into()),
+        ),
+        FauxAssistantMessageOptions {
+            stop_reason: Some(StopReason::ToolUse),
+            ..Default::default()
+        },
+    )
+    .into()
+}
+
+fn post_supervisor_turn_request(db: &JsString, kind: SupervisorRequestKind, payload: &JsValue) -> i64 {
+    let id = post_supervisor_request(
+        db,
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind,
+            payload: payload.as_object().unwrap().clone(),
+            reply_to: None,
+            deadline_at: future_deadline(),
+        },
+    )
+    .unwrap();
+    notify_supervisor_request(db);
+    id
+}
+
+fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error: bool) {
+    let result = session
+        .messages()
+        .into_iter()
+        .find_map(|message| match message {
+            AgentMessage::ToolResult(result) if result.tool_call_id == call_id => Some(result),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing tool result for {call_id}"));
+    assert_eq!(
+        result.is_error, is_error,
+        "tool result for {call_id}: {:?}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
+    let db = session.control_db_path().unwrap();
+    let escalate = js_json!({"kind":"escalate", "reason":"The user must choose."});
+    let complete = js_json!({"kind":"complete", "reason":"The build passed."});
+    faux.set_responses(vec![
+        scripted_supervisor_response(
+            "goal-continue",
+            &js_json!({"kind":"continue", "reason":"Work remains."}),
+        ),
+        scripted_supervisor_response("goal-escalate", &escalate),
+        scripted_supervisor_response("goal-complete", &complete),
+    ]);
+    let goal_id = post_supervisor_turn_request(
+        &db,
+        SupervisorRequestKind::GoalIdleReview,
+        &js_json!({"objective":"Verify the build"}),
+    );
+    let goal = wait_for_completed_request(&db, goal_id).await;
+    assert_supervisor_tool_result(&session, "goal-continue", true);
+    assert_supervisor_tool_result(&session, "goal-escalate", true);
+    assert_supervisor_tool_result(&session, "goal-complete", false);
+    assert_eq!(goal.response.as_ref(), complete.as_object());
+
+    faux.set_responses(vec![scripted_supervisor_response("question-escalate", &escalate)]);
+    let question_id = post_path_question_request(&db, "escalation-control");
+    notify_supervisor_request(&db);
+    let question = wait_for_request_status(&db, question_id, SupervisorRequestStatus::Escalated).await;
+    assert_supervisor_tool_result(&session, "question-escalate", false);
+    assert_eq!(question.response.as_ref(), escalate.as_object());
+
+    let approve = js_json!({"kind":"approve", "reason":"A bounded read."});
+    faux.set_responses(vec![scripted_supervisor_response("approval-approve", &approve)]);
+    let approval_id = post_supervisor_turn_request(
+        &db,
+        SupervisorRequestKind::ApprovalReview,
+        &js_json!({"toolName":"read"}),
+    );
+    let approval = wait_for_completed_request(&db, approval_id).await;
+    assert_supervisor_tool_result(&session, "approval-approve", false);
+    assert_eq!(approval.response.as_ref(), approve.as_object());
+
+    let advisory = js_json!({"kind":"advisory", "answer":"The build passed."});
+    faux.set_responses(vec![scripted_supervisor_response("advisory-answer", &advisory)]);
+    let advisory_id = post_supervisor_turn_request(
+        &db,
+        SupervisorRequestKind::SupervisorAdvisory,
+        &js_json!({"question":"Did the build pass?"}),
+    );
+    let answered = wait_for_completed_request(&db, advisory_id).await;
+    assert_supervisor_tool_result(&session, "advisory-answer", false);
+    assert_eq!(answered.response.as_ref(), advisory.as_object());
+
+    emit_session_shutdown_event(
+        &session.extension_runner(),
+        SessionShutdownEvent {
+            reason: SessionShutdownReason::Quit,
+            target_session_file: None,
+            close_transcript: None,
+        },
+    )
+    .await;
+    session.dispose();
+}
 
 async fn name_reminder_count(harness: &Harness, prompt: &JsString) -> usize {
     let event = harness
