@@ -164,6 +164,7 @@ User rule: restarts preserve every session's work. A daemon restart, a worker cr
 ### Managed project preferences
 
 - On Linux with the managed pilot enabled, publish selected model, display, queue and transport preferences and typed child-agent profiles at daemon start. The launcher mounts `preferences.json` read-only. Managed workers require it at startup and apply it over private settings without changing the private file. Never publish host grants, server configuration, authentication, approval policy or the control database.
+- [ ] To prevent stale child profiles, publish the same filtered preferences when the host `settings.json` changes. Managed workers can use an update for [new spawns and attachments](agents-core-runtime.md#admission-and-recovery) after the daemon publishes it. A host settings write does not guarantee immediate or synchronous visibility in a managed worker.
 - The launcher mounts the shared skills, prompts and rules read-only at the normal agent paths and their canonical paths. Preserve normal main and child rule scopes.
 
 ### Managed project messages
