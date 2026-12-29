@@ -1,7 +1,10 @@
 //! Cache-driven summaries continue the request of the last turn.
 
 use super::*;
-use pi_ai::request::SimpleStreamOptions;
+use crate::core::event_bus::EventBusController;
+use crate::core::extensions::types::{BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext};
+use crate::core::extensions::{create_extension_runtime, load_extension_from_factory};
+use pi_ai::request::{BoxFuture, SimpleStreamOptions};
 use pi_ai::types::{Context, StopReason};
 
 type Requests = Arc<Mutex<Vec<(Context, SimpleStreamOptions)>>>;
@@ -137,6 +140,264 @@ async fn a_cached_summary_runs_no_tool_and_adds_only_its_compaction_entry() {
         }
         session.dispose();
     }
+}
+
+const PROMPT_SUFFIX: &str = "\n\nPersist this run's prompt suffix.";
+const ADDITION_ENTRY: &str = "system_prompt_addition";
+
+fn cached_prompt_session_options(directory: &std::path::Path) -> CreateAgentSessionOptions {
+    let settings = serde_json::json!({"keepRecentMessages": 1});
+    let (mut options, _) = compaction_session_options(directory, settings, 4096.0, None);
+    options.model.as_mut().expect("fixture model").context_window = 1_000_000.0;
+    options
+}
+
+async fn persisted_prompt_session(directory: &std::path::Path) -> AgentSession {
+    let mut options = cached_prompt_session_options(directory);
+    let cwd = options.cwd.as_ref().expect("fixture cwd");
+    let runtime = create_extension_runtime();
+    let extension = load_extension_from_factory(
+        Arc::new(|api| {
+            api.on_before_agent_start(|event: BeforeAgentStartEvent, _: ExtensionContext| {
+                Box::pin(async move {
+                    let system_prompt = match event.prompt.to_utf8_lossy().as_str() {
+                        "empty suffix" => event.system_prompt,
+                        "replace prompt" => JsString::from("Replacement prompt"),
+                        _ => event.system_prompt + PROMPT_SUFFIX,
+                    };
+                    Ok(Some(BeforeAgentStartEventResult {
+                        message: None,
+                        system_prompt: Some(system_prompt),
+                    }))
+                }) as BoxFuture<'static, _>
+            })
+            .expect("register start handler");
+            Box::pin(async { Ok(()) })
+        }),
+        cwd,
+        Arc::new(EventBusController::new()),
+        runtime.clone(),
+        &"test-prompt-extension".into(),
+    )
+    .await
+    .expect("prompt extension");
+    options.resource_loader = Some(Arc::new(StaticResourceLoader {
+        extensions: Some(crate::core::extensions::types::LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    }));
+    options.session_manager = Some(SessionManager::create(cwd, Some(cwd), None).expect("persisted manager"));
+    create_agent_session(options).await.expect("persisted session").session
+}
+
+fn addition_entries(manager: &SessionManager) -> Vec<SessionEntry> {
+    manager
+        .branch_from_leaf(None)
+        .filter(|entry| {
+            entry
+                .object()
+                .get("customType")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == ADDITION_ENTRY)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Uses enough tokens on the tool turn to compact before the same run's next request.
+fn compact_during_tool_turn(requests: &Requests) -> StreamFn {
+    let requests = Arc::clone(requests);
+    Arc::new(move |model, context, options| {
+        let mut reply = pi_ai::types::AssistantMessage::empty(
+            model.api.clone(),
+            model.provider.clone(),
+            model.id.clone(),
+            pi_js_compat::date::js_now_millis(),
+        );
+        let ordinary_turn = context
+            .system_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ends_with(PROMPT_SUFFIX));
+        let mut requests = lock(&requests);
+        let starts_tool_turn = ordinary_turn && requests.len() == 1;
+        requests.push((context, options));
+        if starts_tool_turn {
+            reply.content.push(pi_ai::providers::faux::faux_tool_call(
+                "missing_tool",
+                JsObject::new(),
+                None,
+            ));
+            reply.stop_reason = StopReason::ToolUse;
+            reply.usage.input = 25_000.0;
+        } else {
+            reply.content = faux_assistant_message("done", Default::default()).content;
+            reply.stop_reason = StopReason::Stop;
+            reply.usage.input = 1_000.0;
+        }
+        reply.usage.total_tokens = reply.usage.input;
+        Box::pin(async move { Ok(response_stream(reply)) })
+    })
+}
+
+#[tokio::test]
+async fn reopened_cached_summary_recovers_suffix_from_same_run_after_compaction() {
+    let directory = tempfile::tempdir().expect("session directory");
+    let session = persisted_prompt_session(directory.path()).await;
+    let settings = pi_js_compat::js_json!({"compaction": {"keepRecentMessages": 1, "thresholdTokens": 20_000}});
+    session
+        .settings_manager()
+        .apply_overrides(settings.as_object().expect("compaction settings"));
+    let requests = Requests::default();
+    session.agent().set_stream_fn(compact_during_tool_turn(&requests));
+    session
+        .prompt("seed suffix", PromptOptions::default())
+        .await
+        .expect("first run");
+    let original = addition_entries(&session.session_manager())
+        .pop()
+        .expect("first addition");
+    session
+        .prompt("run with a tool", PromptOptions::default())
+        .await
+        .expect("compacting run");
+
+    let last_reply = session.find_last_assistant_message().expect("reply after compaction");
+    let prefix_hash = last_reply.request_prefix_hash.expect("persisted request prefix");
+    let (sent, _) = lock(&requests).last().expect("continuation request").clone();
+    assert!(
+        sent.system_prompt
+            .as_ref()
+            .expect("sent prompt")
+            .ends_with(PROMPT_SUFFIX)
+    );
+    let session_file = session.session_file().expect("transcript path");
+    let cwd = session.cwd().clone();
+    session.dispose();
+    drop(session);
+
+    let manager = SessionManager::open(&session_file, Some(&cwd), Some(&cwd)).expect("reopen transcript");
+    assert!(
+        manager.get_entry(original.id().expect("original ID")).is_none(),
+        "reopen cut off the original addition"
+    );
+    let mut options = cached_prompt_session_options(directory.path());
+    options.session_manager = Some(manager);
+    let restarted = create_agent_session(options).await.expect("restarted session").session;
+    assert!(
+        !restarted.system_prompt().ends_with(PROMPT_SUFFIX),
+        "no new run has applied the extension"
+    );
+    let saved_reply = restarted.find_last_assistant_message().expect("restored reply");
+    assert_eq!(saved_reply.request_prefix_hash.as_deref(), Some(prefix_hash.as_str()));
+    let request = restarted
+        .cached_summary_request(
+            &AbortController::new().signal(),
+            saved_reply.request_prefix_hash.as_deref(),
+            saved_reply.timestamp + DEFAULT_PROMPT_CACHE_TTL_MS,
+        )
+        .await
+        .expect("build cached summary request")
+        .expect("recover cache candidate before another normal run");
+    assert_eq!(request.context.system_prompt, sent.system_prompt);
+    let manager = restarted.session_manager();
+    let additions = addition_entries(&manager);
+    assert_eq!(additions.len(), 1);
+    assert_eq!(
+        additions[0].object().get("data").and_then(JsValue::as_string),
+        Some(&PROMPT_SUFFIX.into())
+    );
+    // The continuation recorded the suffix with the refreshed basis, not as part of compaction.
+    let parent = manager
+        .get_entry(additions[0].parent_id().expect("addition parent"))
+        .expect("entry before suffix");
+    assert_eq!(
+        parent.object().get("customType").and_then(JsValue::as_string),
+        Some(&"system_prompt_basis".into())
+    );
+    drop(manager);
+    restarted.dispose();
+}
+
+async fn compact_with_only_a_summary_entry(session: &AgentSession) -> JsString {
+    let before = session.session_manager().get_entries();
+    session
+        .run_auto_compaction("idle", false, false)
+        .await
+        .expect("cached summary");
+    let after = session.session_manager().get_entries();
+    assert_eq!(after.len(), before.len() + 1, "only the compaction entry is appended");
+    assert_eq!(after[..before.len()], before[..]);
+    after
+        .last()
+        .and_then(SessionEntry::as_compaction)
+        .expect("compaction entry")
+        .first_kept_entry_id
+        .clone()
+}
+
+#[tokio::test]
+async fn new_runs_record_only_the_suffix_needed_after_compaction() {
+    let directory = tempfile::tempdir().expect("session directory");
+    let session = persisted_prompt_session(directory.path()).await;
+    session
+        .agent()
+        .set_stream_fn(recording_stream(&Requests::default(), "reply"));
+    session
+        .prompt("first run", PromptOptions::default())
+        .await
+        .expect("first run");
+    let original = addition_entries(&session.session_manager())
+        .pop()
+        .expect("first addition");
+    let first_kept = compact_with_only_a_summary_entry(&session).await;
+    assert_eq!(original.id(), Some(&first_kept), "the cutoff itself is retained");
+
+    session
+        .prompt("retain suffix", PromptOptions::default())
+        .await
+        .expect("run with retained suffix");
+    assert_eq!(addition_entries(&session.session_manager()), [original]);
+    session
+        .prompt("later run", PromptOptions::default())
+        .await
+        .expect("later run");
+    let first_kept = compact_with_only_a_summary_entry(&session).await;
+    let reopened =
+        SessionManager::open(&session.session_file().expect("session file"), None, None).expect("reopen after cutoff");
+    assert!(reopened.get_entry(&first_kept).is_some());
+    assert!(
+        addition_entries(&reopened).is_empty(),
+        "the old suffix is before the cutoff"
+    );
+
+    session
+        .prompt("record suffix again", PromptOptions::default())
+        .await
+        .expect("run with trimmed suffix");
+    assert_eq!(
+        addition_entries(&session.session_manager()).len(),
+        2,
+        "record the same suffix again only after it is cut off"
+    );
+    for prompt in ["empty suffix", "replace prompt"] {
+        session
+            .prompt(prompt, PromptOptions::default())
+            .await
+            .expect("run without suffix");
+        let additions = addition_entries(&session.session_manager());
+        assert_eq!(
+            additions[0].object().get("data").and_then(JsValue::as_string),
+            Some(&JsString::default())
+        );
+        session
+            .prompt("restore suffix", PromptOptions::default())
+            .await
+            .expect("run with suffix");
+    }
+    session.dispose();
 }
 
 #[tokio::test]

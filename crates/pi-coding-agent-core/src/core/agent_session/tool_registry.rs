@@ -381,45 +381,50 @@ impl AgentSession {
         Ok(added)
     }
 
-    /// Before the first request with the current prompt inputs, records them in the transcript,
-    /// so a restart rebuilds the byte-identical system prompt (user decision 2026-12-17).
+    /// Before a continuing run sends a request with refreshed inputs, records its basis and suffix.
     pub(super) fn record_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
+        if !self.record_base_system_prompt()? {
+            return Ok(());
+        }
+        let base = lock(&self.inner.base_system_prompt).clone();
+        let run_prompt = self.system_prompt_override();
+        self.record_system_prompt_addition(&base, run_prompt.as_ref().unwrap_or(&base))
+    }
+
+    /// Records new base inputs. A new run records its suffix after its start handlers run.
+    pub(super) fn record_base_system_prompt(&self) -> Result<bool, AgentSessionError> {
         let options = {
             let base = lock(&self.inner.base_system_prompt_options);
             match (&base.options, base.kept) {
                 (Some(options), false) => options.clone(),
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
         };
         self.append_prompt_basis_entry(&options)?;
         lock(&self.inner.base_system_prompt_options).kept = true;
-        Ok(())
+        Ok(true)
     }
 
-    /// Records what the handlers appended to `base` for this run, if it changed. A restarted session
-    /// needs it to rebuild the cached prompt before its next run.
+    /// Records the run's suffix if reopening the selected branch would not recover it.
     pub(super) fn record_system_prompt_addition(
         &self,
         base: &JsString,
         run_prompt: &JsString,
     ) -> Result<(), AgentSessionError> {
-        let Some(addition) = run_prompt.strip_prefix(base) else {
-            return Ok(());
-        };
-        if addition == self.stored_system_prompt_addition() {
+        // A replacement has no recoverable suffix. Clear any older text that would survive reopen.
+        let addition = run_prompt.strip_prefix(base).unwrap_or_default();
+        let mut manager = lock(&self.inner.session_manager);
+        if addition == retained_system_prompt_addition(&manager) {
             return Ok(());
         }
-        lock(&self.inner.session_manager)
+        manager
             .append_custom_entry(&PROMPT_ADDITION_ENTRY.into(), Some(JsValue::String(addition)))
             .map_err(AgentSessionError::from)?;
         Ok(())
     }
 
     pub(super) fn stored_system_prompt_addition(&self) -> JsString {
-        latest_custom_entry(&lock(&self.inner.session_manager), PROMPT_ADDITION_ENTRY)
-            .flatten()
-            .and_then(|data| data.as_string().cloned())
-            .unwrap_or_default()
+        retained_system_prompt_addition(&lock(&self.inner.session_manager))
     }
 
     /// Takes up the inputs of the resource loader after a compaction, which rewrites the cached
@@ -468,12 +473,42 @@ const PROMPT_ADDITION_ENTRY: &str = "system_prompt_addition";
 
 /// Data of the latest custom entry of `custom_type` on `manager`'s current branch.
 fn latest_custom_entry(manager: &SessionManager, custom_type: &str) -> Option<Option<JsValue>> {
-    manager.branch_from_leaf(None).find_map(|entry| {
-        let object = entry.object();
-        let recorded = entry.entry_type() == "custom"
-            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from(custom_type));
-        recorded.then(|| object.get("data").cloned())
-    })
+    manager
+        .branch_from_leaf(None)
+        .find_map(|entry| custom_entry_data(entry, custom_type))
+}
+
+fn custom_entry_data(entry: &SessionEntry, custom_type: &str) -> Option<Option<JsValue>> {
+    if entry.entry_type() != "custom" {
+        return None;
+    }
+    let object = entry.object();
+    let recorded = object
+        .get("customType")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == custom_type);
+    recorded.then(|| object.get("data").cloned())
+}
+
+/// A reopened transcript retains the selected branch through its latest compaction's first kept entry.
+fn retained_system_prompt_addition(manager: &SessionManager) -> JsString {
+    let mut first_kept_id = None;
+    for entry in manager.branch_from_leaf(None) {
+        if let Some(data) = custom_entry_data(entry, PROMPT_ADDITION_ENTRY) {
+            return data.and_then(|data| data.as_string().cloned()).unwrap_or_default();
+        }
+        if first_kept_id.as_ref().is_some_and(|id| entry.id() == Some(id)) {
+            break;
+        }
+        if first_kept_id.is_none() && entry.entry_type() == "compaction" {
+            first_kept_id = entry
+                .object()
+                .get("firstKeptEntryId")
+                .and_then(JsValue::as_string)
+                .cloned();
+        }
+    }
+    JsString::default()
 }
 
 /// The prompt inputs last recorded on `manager`'s current branch. Transcripts without one build

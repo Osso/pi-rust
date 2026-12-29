@@ -81,7 +81,24 @@ async fn create_session_with_compaction_settings(
     request_trace: Option<Arc<Mutex<Vec<serde_json::Value>>>>,
 ) -> (AgentSession, FauxProviderHandle, tempfile::TempDir) {
     let directory = tempfile::tempdir().expect("temporary session directory");
-    let cwd = JsString::from(directory.path().to_string_lossy().to_string());
+    let (mut options, faux) =
+        compaction_session_options(directory.path(), compaction_settings, max_tokens, request_trace);
+    let mut manager = SessionManager::in_memory(options.cwd.as_ref(), None).expect("session manager");
+    if seed_history {
+        seed_compactable_session(&mut manager);
+    }
+    options.session_manager = Some(manager);
+    let session = create_agent_session(options).await.expect("agent session").session;
+    (session, faux, directory)
+}
+
+fn compaction_session_options(
+    directory: &std::path::Path,
+    compaction_settings: serde_json::Value,
+    max_tokens: f64,
+    request_trace: Option<Arc<Mutex<Vec<serde_json::Value>>>>,
+) -> (CreateAgentSessionOptions, FauxProviderHandle) {
+    let cwd = JsString::from(directory.to_string_lossy().into_owned());
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
         models: Some(vec![FauxModelDefinition {
@@ -111,15 +128,11 @@ async fn create_session_with_compaction_settings(
         scripted_registry::register_scripted_provider(&model_registry, Arc::clone(&faux.provider));
     }
 
-    let mut manager = SessionManager::in_memory(Some(&cwd), None).expect("session manager");
-    if seed_history {
-        seed_compactable_session(&mut manager);
-    }
     let mut settings = JsObject::new();
     settings.insert(JsString::from("compaction"), JsValue::from(compaction_settings));
     let settings_manager = SettingsManager::in_memory(settings, SettingsManagerCreateOptions::default());
-    let control_db_path = JsString::from(directory.path().join("control.db").to_string_lossy().to_string());
-    let session = create_agent_session(CreateAgentSessionOptions {
+    let control_db_path = JsString::from(directory.join("control.db").to_string_lossy().into_owned());
+    let options = CreateAgentSessionOptions {
         no_supervisor: Some(true),
         cwd: Some(cwd.clone()),
         agent_dir: Some(cwd.clone()),
@@ -128,15 +141,11 @@ async fn create_session_with_compaction_settings(
         thinking_level: Some(ThinkingLevel::Off),
         no_tools: Some(NoTools::All),
         resource_loader: Some(StaticResourceLoader::new()),
-        session_manager: Some(manager),
         settings_manager: Some(Arc::new(Mutex::new(settings_manager))),
         control_db_path: Some(control_db_path),
         ..Default::default()
-    })
-    .await
-    .expect("agent session")
-    .session;
-    (session, faux, directory)
+    };
+    (options, faux)
 }
 
 fn append_message_to_session_and_agent(

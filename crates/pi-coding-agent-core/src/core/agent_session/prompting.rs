@@ -121,7 +121,7 @@ impl AgentSession {
         if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
             return Ok(None);
         }
-        self.record_system_prompt_basis()?;
+        self.record_base_system_prompt()?;
         let messages = self.build_prompt_messages(&text, images.as_deref(), options);
         Ok(Some(PreparedPrompt {
             messages,
@@ -246,7 +246,7 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
         source: Option<InputSource>,
     ) -> Result<Vec<AgentMessage>, AgentSessionError> {
-        self.record_system_prompt_basis()?;
+        self.record_base_system_prompt()?;
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
         let base_options = lock(&self.inner.base_system_prompt_options)
             .options
