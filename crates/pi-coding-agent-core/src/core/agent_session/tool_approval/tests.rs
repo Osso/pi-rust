@@ -48,7 +48,7 @@ async fn restored_remote_tool_calls_are_not_repeated() {
     let directory = tempfile::tempdir().unwrap();
     let cwd = JsString::from(directory.path().to_str().unwrap());
     let local = server_host_id();
-    let remote = JsValue::from(local.clone() + "-remote-fixture");
+    let remote = JsValue::String(local.clone() + "-remote-fixture");
     let mut manager = SessionManager::in_memory(Some(&cwd), None).unwrap();
     manager
         .append_message(AgentMessage::User(UserMessage {
@@ -66,7 +66,7 @@ async fn restored_remote_tool_calls_are_not_repeated() {
                 call("bash", "restored-bash", Some(remote.clone())),
                 call("pyrun_eval", "local", None),
                 call("pyrun_eval", "null-host", Some(JsValue::Null)),
-                call("bash", "same-host", Some(JsValue::from(local))),
+                call("bash", "same-host", Some(JsValue::String(local))),
             ])
             .into(),
         )
@@ -100,7 +100,7 @@ async fn restored_remote_tool_calls_are_not_repeated() {
     .session;
     session.agent().set_stream_fn(Arc::new(move |model, context, options| {
         let result = fixture.provider.stream_simple(model, context, options);
-        Box::pin(async move { result })
+        Box::pin(async move { result.map_err(|error| AgentError::new(error.message())) })
     }));
 
     session.agent().continue_run(ContinueOptions::default()).await.unwrap();
