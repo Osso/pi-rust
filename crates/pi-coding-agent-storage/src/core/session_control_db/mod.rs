@@ -704,16 +704,25 @@ mod tests {
         assert!(!is_process_identity_alive(&legacy));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn runtime_process_instance_id_uses_the_live_process_identity() {
-        use std::os::unix::fs::MetadataExt;
-        let namespace = std::fs::metadata("/proc/self/ns/pid").unwrap().ino();
         let identity = read_process_identity(std::process::id()).expect("live process identity");
         let instance = get_runtime_process_instance_id().expect("runtime process instance id");
         let parsed = js_json::parse(instance).expect("instance id is JSON");
-        assert_eq!(parsed["pidNamespace"], namespace);
-        assert_eq!(serde_json::to_value(&identity).unwrap()["pidNamespace"], namespace);
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let namespace = std::fs::metadata("/proc/self/ns/pid").unwrap().ino();
+            assert_eq!(parsed["pidNamespace"], namespace);
+            assert_eq!(serde_json::to_value(&identity).unwrap()["pidNamespace"], namespace);
+        }
+        let stored = parse_process_identity(instance).unwrap();
+        assert!(stored.same_process(&identity));
+        assert!(is_process_identity_alive(&stored));
+        let mut reused = stored;
+        reused.start_time_ticks += 1;
+        assert!(!is_process_identity_alive(&reused));
         assert_eq!(parsed["pid"], serde_json::json!(identity.pid));
         assert_eq!(parsed["startTimeTicks"], serde_json::json!(identity.start_time_ticks));
         let incarnation = parsed["incarnation"].as_str().unwrap();

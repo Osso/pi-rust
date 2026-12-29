@@ -85,12 +85,12 @@ fn error(message: impl Into<JsString>) -> ProcessIdentityError {
 #[cfg(unix)]
 struct ProcessStat {
     identity: ProcessIdentity,
-    state: String,
+    exited: bool,
     process_group_id: u64,
     parent_pid: u32,
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn stat_fields(pid: u32) -> Result<Vec<String>, ProcessIdentityError> {
     if !cfg!(target_os = "linux") {
         return Err(error("Exact process identity requires Linux /proc".to_owned()));
@@ -104,7 +104,26 @@ fn stat_fields(pid: u32) -> Result<Vec<String>, ProcessIdentityError> {
     Ok(stat[command_end + 2..].split_whitespace().map(str::to_owned).collect())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
+    use libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
+    let raw = i32::try_from(pid).map_err(|_| error(format!("Invalid PID {pid}")))?;
+    let info = pidinfo::<BSDInfo>(raw, 0).map_err(|reason| error(format!("Reading PID {pid}: {reason}")))?;
+    let start_time_ticks = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+    Ok(ProcessStat {
+        identity: ProcessIdentity {
+            pid,
+            start_time_ticks,
+            incarnation: None,
+            pid_namespace: None,
+        },
+        exited: info.pbi_status == nix::libc::SZOMB,
+        process_group_id: u64::from(info.pbi_pgid),
+        parent_pid: info.pbi_ppid,
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
     let fields = stat_fields(pid)?;
     let state = fields.first().cloned().unwrap_or_default();
@@ -126,7 +145,7 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
             incarnation: None,
             pid_namespace: current_pid_namespace(),
         },
-        state,
+        exited: matches!(state.as_str(), "Z" | "X"),
         process_group_id,
         parent_pid,
     })
@@ -136,7 +155,7 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
 #[cfg(unix)]
 pub fn read_live_process_parent(pid: u32) -> Option<(ProcessIdentity, u32)> {
     let stat = read_process_stat(pid).ok()?;
-    (!matches!(stat.state.as_str(), "Z" | "X")).then_some((stat.identity, stat.parent_pid))
+    (!stat.exited).then_some((stat.identity, stat.parent_pid))
 }
 
 #[cfg(unix)]
@@ -144,7 +163,7 @@ pub fn read_process_identity(pid: u32) -> Result<ProcessIdentity, ProcessIdentit
     read_process_stat(pid).map(|stat| stat.identity)
 }
 
-/// Process-group id from `/proc/<pid>/stat`, used by the detached payload identity.
+/// Kernel process group used by the detached payload identity.
 #[cfg(unix)]
 pub fn read_process_group_id(pid: u32) -> Result<u64, ProcessIdentityError> {
     read_process_stat(pid).map(|stat| stat.process_group_id)
@@ -179,7 +198,7 @@ pub fn read_payload_process_identity(pid: u32) -> Result<PayloadProcessIdentity,
 #[cfg(unix)]
 pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(), ProcessIdentityError> {
     let live = read_process_stat(identity.pid).ok().filter(|stat| {
-        !matches!(stat.state.as_str(), "Z" | "X")
+        !stat.exited
             && stat.identity.start_time_ticks == identity.start_time_ticks
             && stat.process_group_id == identity.pgid
     });
@@ -215,9 +234,8 @@ pub fn stop_payload_detached_descendants(
     identity: &PayloadProcessIdentity,
     signal: rustix::process::Signal,
 ) -> Result<(), ProcessIdentityError> {
-    let matches = read_process_stat(identity.pid).is_ok_and(|stat| {
-        !matches!(stat.state.as_str(), "Z" | "X") && stat.identity.start_time_ticks == identity.start_time_ticks
-    });
+    let matches = read_process_stat(identity.pid)
+        .is_ok_and(|stat| !stat.exited && stat.identity.start_time_ticks == identity.start_time_ticks);
     if !matches {
         return Ok(());
     }
@@ -227,10 +245,16 @@ pub fn stop_payload_detached_descendants(
     Ok(())
 }
 
-/// Children `(pid, process group)` of each parent pid, from one `/proc` scan.
+/// Children `(pid, process group)` of each parent pid, from one process table scan.
 #[cfg(unix)]
 fn read_process_tree() -> std::collections::HashMap<u32, Vec<(u32, u64)>> {
     let mut children: std::collections::HashMap<u32, Vec<(u32, u64)>> = std::collections::HashMap::new();
+    #[cfg(target_os = "macos")]
+    let pids = libproc::processes::pids_by_type(libproc::processes::ProcFilter::All)
+        .inspect_err(|error| eprintln!("Cannot enumerate process groups: {error}"))
+        .into_iter()
+        .flatten();
+    #[cfg(not(target_os = "macos"))]
     let pids = std::fs::read_dir("/proc")
         .into_iter()
         .flatten()
@@ -284,14 +308,12 @@ pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
 /// A failed stat read is not proof of termination unless the process is absent.
 #[cfg(unix)]
 pub fn read_process_identity_liveness(identity: &ProcessIdentity) -> Option<bool> {
-    if !cfg!(target_os = "linux") || foreign_pid_namespace(identity.pid_namespace).is_some() {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) || foreign_pid_namespace(identity.pid_namespace).is_some() {
         return None;
     }
     let pid = i32::try_from(identity.pid).ok().and_then(Pid::from_raw)?;
     match read_process_stat(identity.pid) {
-        Ok(stat) => {
-            Some(stat.identity.start_time_ticks == identity.start_time_ticks && stat.state != "Z" && stat.state != "X")
-        }
+        Ok(stat) => Some(stat.identity.start_time_ticks == identity.start_time_ticks && !stat.exited),
         Err(_) if matches!(test_kill_process(pid), Err(Errno::SRCH)) => Some(false),
         Err(_) => None,
     }
@@ -340,8 +362,13 @@ fn process_exists(pid: u32) -> bool {
     }
 }
 
-/// Linux `/proc/<pid>/cmdline`; the source's macOS `ps` fallback is a documented gap.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn try_read_process_command_line(pid: u32) -> Option<Vec<String>> {
+    let executable = libproc::proc_pid::pidpath(i32::try_from(pid).ok()?).ok()?;
+    Some(vec![executable])
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn try_read_process_command_line(pid: u32) -> Option<Vec<String>> {
     if !cfg!(target_os = "linux") {
         return None;

@@ -30,6 +30,9 @@ pi-coding-agent-base = { version = "=0.0.0", path = "../pi-coding-agent-base" }
 
 pi-coding-agent-data = { version = "=0.0.0", path = "../pi-coding-agent-data" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "=0.15.0"
+
 [target.'cfg(windows)'.dependencies]
 winsafe = { version = "=0.0.29", features = ["kernel"] }
 
