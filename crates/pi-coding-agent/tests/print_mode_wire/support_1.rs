@@ -384,7 +384,8 @@ pub(super) fn seed(root: &Path, messages: &[Value]) -> Value {
 
 pub(super) fn rpc_process(root: &Path, file: &str) -> ModeHarness {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pi"));
-    // Keep optional tools installed on the host out of the saved get_tools response.
+    // Session startup needs Git, but host tools must not change the saved get_tools response.
+    std::os::unix::fs::symlink("/usr/bin/git", root.join("git")).unwrap();
     cmd.args(["--mode", "rpc", "--session", file])
         .env("PATH", root)
         .env("PI_CODING_AGENT_DIR", root.join("agent"))
