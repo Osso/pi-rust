@@ -1,0 +1,25 @@
+"""Select saved Pi transcripts. Copy this file alongside any script that imports it."""
+
+import re
+
+
+SESSION_STEM = re.compile(
+    r"(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_)?"
+    r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})",
+    re.ASCII,
+)
+
+
+def newest_session_paths(roots):
+    """Keep the newest copy of each Pi UUID or arbitrary filename stem across all roots."""
+    newest = {}
+    for root in roots:
+        for path in root.rglob("*.jsonl"):
+            stem = path.stem
+            match = SESSION_STEM.fullmatch(stem)
+            key = match[1].lower() if match else stem
+            mtime = path.stat().st_mtime_ns
+            previous = newest.get(key)
+            if previous is None or mtime >= previous[0]:
+                newest[key] = (mtime, path)
+    return [path for _, path in newest.values()]

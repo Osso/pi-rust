@@ -1,15 +1,67 @@
 import collections
 import json
+import os
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
-measure = runpy.run_path(str(Path(__file__).with_name('measure-turn-endings.py')))['measure']
+SCRIPTS = Path(__file__).resolve().parent
+with patch.object(sys, 'path', [str(SCRIPTS), *sys.path]):
+    measure = runpy.run_path(str(SCRIPTS / 'measure-turn-endings.py'))['measure']
 
 
 class TurnEndings(unittest.TestCase):
+    def test_copied_report_scripts_count_only_newest_session(self):
+        session_id = '12345678-1234-4234-8234-123456789abc'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            moved, project = root / '.pi-move-new', root / 'project'
+            moved.mkdir()
+            project.mkdir()
+            copies = (
+                (moved / f'{session_id}.jsonl', 'newest', 2),
+                (project / f'2026-12-01T12-34-56-789Z_{session_id}.jsonl', 'older', 1),
+                (project / f'notes_{session_id}.jsonl', 'notes', 1),
+            )
+            for path, label, nanoseconds in copies:
+                entries = [
+                    {'role': 'user', 'content': f'Message from {label}.'},
+                    {'role': 'assistant', 'model': label, 'stopReason': 'stop',
+                     'content': [{'type': 'text', 'text': 'Done.'}]},
+                ]
+                path.write_text(''.join(json.dumps({
+                    'id': str(index), 'type': 'message', 'timestamp': '2026-12-01T12:34:56Z', 'message': message,
+                }) + '\n' for index, message in enumerate(entries)))
+                mtime = 1_700_000_000_000_000_000 + nanoseconds
+                os.utime(path, ns=(mtime, mtime))
+
+            copied = root / 'scripts'
+            copied.mkdir()
+            for name in ('session_paths.py', 'measure-turn-endings.py', 'list-user-messages.py'):
+                shutil.copyfile(SCRIPTS / name, copied / name)
+            turns = subprocess.check_output(
+                [sys.executable, '-B', str(copied / 'measure-turn-endings.py'), str(moved), str(project)],
+                cwd=root, text=True,
+            )
+            messages = subprocess.check_output(
+                [sys.executable, '-B', str(copied / 'list-user-messages.py'), str(moved), str(project)],
+                cwd=root, text=True,
+            )
+
+        self.assertEqual(turns.splitlines(), [
+            '2 files',
+            "main newest {'first_plain_ends': 1, 'plain_ends': 1}",
+            "main notes {'first_plain_ends': 1, 'plain_ends': 1}",
+        ])
+        self.assertEqual(messages.splitlines()[1::2], ['    Message from newest.', '    Message from notes.'])
+        self.assertEqual(messages.splitlines()[-1], '2 messages in 2 files')
+
     def test_supervisor_starts_another_turn(self):
         reply = {'type': 'message', 'message': {'role': 'assistant', 'model': 'opus', 'stopReason': 'stop',
                                                'content': [{'type': 'text', 'text': 'Done.'}]}}

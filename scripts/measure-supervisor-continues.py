@@ -10,6 +10,8 @@ import statistics
 from datetime import datetime
 from pathlib import Path
 
+from session_paths import newest_session_paths
+
 
 def seconds(first, second):
     start, end = (datetime.fromisoformat(value.replace("Z", "+00:00")) for value in (first, second))
@@ -99,16 +101,6 @@ def count_session(entries, since, record):
     return reviews.values()
 
 
-def newest_session_paths(root):
-    newest = {}
-    for path in root.rglob("*.jsonl"):
-        mtime = path.stat().st_mtime_ns
-        previous = newest.get(path.stem)
-        if previous is None or mtime >= previous[0]:
-            newest[path.stem] = (mtime, path)
-    return (path for _, path in newest.values())
-
-
 def print_reviews(reviews):
     outcomes = ("continue", "wait", "failed", "unresolved/other")
     print("\nSupervisor reviews")
@@ -122,12 +114,12 @@ def print_reviews(reviews):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="folder with session .jsonl files")
+    parser.add_argument("roots", type=Path, nargs="+", help="session directories, searched recursively")
     parser.add_argument("--since", required=True, help="ISO time; count events from this time onward")
     options = parser.parse_args()
     times, few = collections.defaultdict(list), collections.Counter()
     reviews = collections.defaultdict(collections.Counter)
-    for path in newest_session_paths(options.root):
+    for path in newest_session_paths(options.roots):
         folder = path.parent.name[-24:]
 
         def record(model, follow, delay, calls):
