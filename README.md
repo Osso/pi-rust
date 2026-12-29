@@ -116,8 +116,12 @@ shutdown hook still logs its start and the stub's stdout. Product hook and stats
 semantics are unchanged. Host helper files are never overwritten. Each test gets
 private HOME/XDG/Pi state and an allowlisted environment; homes, runtime sockets,
 and host `/tmp` are hidden. Root, checkout and Git metadata and the
-optional installed Pyrun executable/venv/Python runtime are read-only. The guard
-also binds the resolved installed `rg` and `fd` executables read-only and adds their parents
+optional installed Pyrun launcher, virtual environment, and Python runtime are
+read-only. If the launcher symlink stays visible (for example,
+`/opt/pi-tools/bin/pyrun-jsonl`), the guard binds its resolved target, not the
+symlink. If the launcher path is masked, the guard makes the launcher available
+at its original PATH location. The guard also binds the resolved installed `rg`
+and `fd` executables read-only and adds their parents
 to the private PATH; it does not expose the parent's other tools or user config.
 Only private
 state, namespace-local `/tmp`, and an inherited private `TMPDIR` are writable.
