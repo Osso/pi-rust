@@ -355,7 +355,7 @@ pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_p
     };
     let mut lines: Vec<_> = match content {
         GrepText::Text(text) => text.split('\n').map(GrepText::Text).collect(),
-        GrepText::Bytes(bytes) => bytes
+        GrepText::Bytes(bytes) => rg_file_bytes(&bytes)
             .split(|&byte| byte == b'\n')
             .map(|line| GrepText::Bytes(line.to_vec()))
             .collect(),
@@ -364,6 +364,30 @@ pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_p
         lines.pop();
     }
     lines
+}
+
+/// Match ripgrep's BOM handling before splitting lines or interpreting byte offsets.
+fn rg_file_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
+    match bytes {
+        [0xff, 0xfe, utf16 @ ..] => Cow::Owned(utf16_to_utf8(utf16, u16::from_le_bytes)),
+        [0xfe, 0xff, utf16 @ ..] => Cow::Owned(utf16_to_utf8(utf16, u16::from_be_bytes)),
+        [0xef, 0xbb, 0xbf, utf8 @ ..] => Cow::Borrowed(utf8),
+        _ => Cow::Borrowed(bytes),
+    }
+}
+
+fn utf16_to_utf8(bytes: &[u8], decode_unit: fn([u8; 2]) -> u16) -> Vec<u8> {
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    let units: Vec<_> = pairs.iter().copied().map(decode_unit).collect();
+    let mut text = String::from_utf16_lossy(&units);
+    let ends_with_high_surrogate = units
+        .last()
+        .copied()
+        .is_some_and(pi_js_compat::unicode::is_high_surrogate);
+    if !remainder.is_empty() && !ends_with_high_surrogate {
+        text.push(char::REPLACEMENT_CHARACTER);
+    }
+    text.into_bytes()
 }
 
 #[cfg(test)]

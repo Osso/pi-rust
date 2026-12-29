@@ -517,6 +517,44 @@ fn grep_shows_late_matches_in_omitted_and_non_utf8_lines() {
 }
 
 #[test]
+fn grep_shows_matches_in_omitted_lines_with_a_bom() {
+    let temp = tempfile::tempdir().unwrap();
+    let tool = GrepTool::new(temp.path().to_str().unwrap());
+    let early = format!("{}terminate", "x".repeat(491)); // Match ends at UTF-16 unit 500.
+    let late_end = " near 😀 terminate end";
+    let input = format!(
+        "{early}{}\r\n{}{}\r\n",
+        "y".repeat(11_000),
+        "λ".repeat(11_000),
+        late_end
+    );
+    for (name, bom, encode_unit) in [
+        (
+            "utf16le",
+            b"\xff\xfe".as_slice(),
+            Some(u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ),
+        ("utf16be", b"\xfe\xff".as_slice(), Some(u16::to_be_bytes)),
+        ("utf8", b"\xef\xbb\xbf".as_slice(), None),
+    ] {
+        let mut bytes = bom.to_vec();
+        if let Some(encode_unit) = encode_unit {
+            bytes.extend(input.encode_utf16().flat_map(encode_unit));
+        } else {
+            bytes.extend_from_slice(input.as_bytes());
+        }
+        std::fs::write(temp.path().join(name), bytes).unwrap();
+        let result = grep_result(&tool, json!({"pattern":"terminate","literal":true,"path":name}));
+        let text = grep_text(&result).to_utf8().unwrap();
+        let mut lines = text.lines();
+        assert_eq!(lines.next().unwrap(), format!("{name}:1: {early}... [truncated]"));
+        let excerpt = grep_line_excerpt(lines.next().unwrap(), &format!("{name}:2: "));
+        assert!(excerpt.ends_with(late_end), "{name}: {excerpt}");
+        assert_eq!(result.details, Some(json!({"linesTruncated":true})));
+    }
+}
+
+#[test]
 fn grep_keeps_the_start_of_a_match_wider_than_the_excerpt() {
     let temp = tempfile::tempdir().unwrap();
     let tool = GrepTool::new(temp.path().to_str().unwrap());
