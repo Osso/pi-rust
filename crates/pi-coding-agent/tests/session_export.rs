@@ -94,6 +94,31 @@ fn exports_reopened_compacted_branch_with_linear_parents() {
 }
 
 #[test]
+fn export_preserves_a_message_whose_id_was_reused_by_a_compaction() {
+    let temp = compacted_fixture();
+    let source = temp.path().join("compacted.jsonl");
+    let original = std::fs::read_to_string(&source)
+        .unwrap()
+        .replace("old-assistant", "1c8ecab3")
+        .replace("compaction-1", "1c8ecab3");
+    std::fs::write(&source, &original).unwrap();
+    let session = open_fixture(&temp);
+    let output = temp.path().join("export.jsonl");
+    export_session_to_jsonl(&session, Some(&JsString::from(output.to_str().unwrap()))).unwrap();
+
+    let records = exported_entries(&output);
+    assert_eq!(records.len(), 6);
+    assert_eq!(records[2]["message"]["content"][0]["text"], "Original reply");
+    assert_ne!(records[2]["id"], records[4]["id"]);
+    assert_eq!(records[4]["summary"], "summary");
+    assert_eq!(records[4]["id"], "1c8ecab3");
+    for pair in records[1..].windows(2) {
+        assert_eq!(pair[1]["parentId"], pair[0]["id"]);
+    }
+    assert_eq!(std::fs::read_to_string(source).unwrap(), original);
+}
+
+#[test]
 fn default_export_path_is_resolved_against_the_session_cwd() {
     let temp = compacted_fixture();
     let session = open_fixture(&temp);
