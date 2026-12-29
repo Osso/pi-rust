@@ -34,7 +34,7 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/compaction.rs`
-- `crates/pi-coding-agent/tests/compaction_generation.rs` — summary generation, including the scripted shorter-regeneration, repeated `Length`, abort, and cache-window retry cases in `compaction_generation/part_1.rs`.
+- `crates/pi-coding-agent/tests/compaction_generation.rs` — summary generation, including the scripted shorter-regeneration, repeated `Length`, abort, and cache-window retry cases in `compaction_generation/part_1.rs`. The tests `rolling_compaction_omits_generated_file_lists_from_the_provider_prompt` and `rolling_compaction_preserves_hook_summary_file_tags` cover previous-summary reuse.
 
 ## Known gaps (current cycle)
 

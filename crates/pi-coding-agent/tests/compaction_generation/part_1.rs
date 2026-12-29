@@ -697,6 +697,100 @@ async fn compacts_with_file_operations_and_source_details() {
 }
 
 #[tokio::test]
+async fn rolling_compaction_omits_generated_file_lists_from_the_provider_prompt() {
+    let body = "Earlier work quoted this example:\n\n<read-files>\nexample.txt\n</read-files>";
+    let suffix = format_file_operations(&[], &["edited.ts".into()]);
+    let details = json!({"readFiles": [], "modifiedFiles": ["edited.ts"]});
+    let mut prior = compaction_entry(None);
+    prior.summary = JsString::from(body) + &suffix;
+    prior.details = Some(Box::new(JsValue::from(details.clone())));
+
+    let (previous, result) = roll_compaction_from(prior).await;
+    assert_eq!(
+        previous, body,
+        "the provider must receive only the previous summary body"
+    );
+    assert_eq!(result.summary, JsString::from("Updated summary") + suffix);
+    assert_eq!(result.details, Some(JsValue::from(details)));
+}
+
+#[tokio::test]
+async fn rolling_compaction_preserves_hook_summary_file_tags() {
+    let body = "A hook wrote this:\n\n<modified-files>\nexample.txt\n</modified-files>";
+    let mut prior = compaction_entry(None);
+    prior.summary = JsString::from(body);
+    prior.from_hook = Some(true);
+    prior.details = Some(Box::new(JsValue::from(
+        json!({"readFiles": [], "modifiedFiles": ["example.txt"]}),
+    )));
+
+    let (previous, result) = roll_compaction_from(prior).await;
+    assert_eq!(previous, body);
+    assert_eq!(result.summary, "Updated summary");
+}
+
+async fn roll_compaction_from(mut prior: CompactionEntry) -> (String, CompactionResult) {
+    prior.parent_id = Some("message-2".into());
+    let message = |id: &str, parent_id: &str, text: &str| {
+        serde_json::from_value::<SessionEntry>(json!({
+            "type": "message", "id": id, "parentId": parent_id,
+            "timestamp": "2026-08-08T00:00:00.000Z", "message": user(text),
+        }))
+        .expect("message entry")
+    };
+    let entries = [
+        message("message-2", "message-1", "History to compact"),
+        SessionEntry::Known(KnownSessionEntry::Compaction(prior)),
+        message("message-3", "compaction-1", "Keep this message"),
+    ];
+    let preparation = prepare_compaction(
+        &entries,
+        CompactionSettings {
+            keep_recent_messages: 1.0,
+            ..preparation().settings
+        },
+    )
+    .expect("prepare rolling compaction")
+    .expect("history to summarize");
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![response(StopReason::Stop, "Updated summary", None)],
+    );
+    let model = model();
+
+    let result = compact(
+        &preparation,
+        &model,
+        &CompactionSummaryOptions {
+            model: &model,
+            api_key: None,
+            headers: None,
+            custom_instructions: None,
+            signal: None,
+            thinking_level: None,
+            stream_fn: Some(&stream_fn),
+            env: None,
+            session_id: None,
+            cached: None,
+        },
+    )
+    .await
+    .expect("rolling compaction succeeds");
+
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(calls.len(), 1);
+    let prompt = calls[0].prompt.to_utf8().expect("prompt is UTF-8");
+    let (_, previous) = prompt
+        .split_once("<previous-summary>\n")
+        .expect("previous summary block");
+    let (previous, _) = previous
+        .split_once("\n</previous-summary>")
+        .expect("end of previous summary block");
+    (previous.to_owned(), result)
+}
+
+#[tokio::test]
 async fn compact_rejects_an_empty_first_kept_entry_id() {
     let mut preparation = preparation();
     preparation.first_kept_entry_id = JsString::default();

@@ -12,11 +12,12 @@ use pi_ai::types::{
     StopReason, TextContent, Usage, UsageCost, UserContent, UserMessage, UserRole,
 };
 use pi_coding_agent::core::compaction::{
-    CachedSummaryRequest, CompactionPreparation, CompactionSettings, CompactionSourceType, CompactionSummaryOptions,
-    GenerateSummaryOptions, MaterializeCompactionSummaryOptions, MaterializeCompactionSummaryResult, compact,
-    generate_summary, materialize_compaction_summary, summarization_retry::retry_transient_summarization,
+    CachedSummaryRequest, CompactionPreparation, CompactionResult, CompactionSettings, CompactionSourceType,
+    CompactionSummaryOptions, GenerateSummaryOptions, MaterializeCompactionSummaryOptions,
+    MaterializeCompactionSummaryResult, compact, format_file_operations, generate_summary,
+    materialize_compaction_summary, prepare_compaction, summarization_retry::retry_transient_summarization,
 };
-use pi_coding_agent::core::session_manager::CompactionEntry;
+use pi_coding_agent::core::session_manager::{CompactionEntry, KnownSessionEntry, SessionEntry};
 use serde_json::{Value, json};
 
 const CONNECTION_RESET_MESSAGE: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch().";

@@ -8,6 +8,7 @@ pub mod branch_summarization;
 pub mod summarization_retry;
 pub mod utils;
 
+use std::borrow::Cow;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pi_agent_core::agent::{AgentMessage, StreamFn};
@@ -32,7 +33,9 @@ pub use self::utils::{
     compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
     strip_file_operations, summarization_failure_reason,
 };
-use crate::core::session_manager::{KnownSessionEntry, LeafSelection, SessionEntry, build_session_context};
+use crate::core::session_manager::{
+    CompactionEntry, KnownSessionEntry, LeafSelection, SessionEntry, build_session_context,
+};
 
 /// Details stored in `CompactionEntry.details` for file tracking.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,16 +167,8 @@ fn extract_file_operations(
     entries: &[SessionEntry],
     boundary_start: usize,
     first_kept_entry_index: usize,
-    previous_compaction_index: Option<usize>,
-) -> Result<FileOperations, CompactionError> {
-    let mut file_ops = create_file_ops();
-    if let Some(index) = previous_compaction_index {
-        let compaction = entries
-            .get(index)
-            .and_then(SessionEntry::as_compaction)
-            .ok_or_else(|| CompactionError::new("Previous compaction entry is missing"))?;
-        add_summary_file_ops(compaction.from_hook, compaction.details.as_deref(), &mut file_ops)?;
-    }
+    file_ops: &mut FileOperations,
+) -> Result<(), CompactionError> {
     let entries_to_scan = entries
         .get(boundary_start..first_kept_entry_index)
         .ok_or_else(|| CompactionError::new("Invalid compaction entry range"))?;
@@ -181,13 +176,13 @@ fn extract_file_operations(
     for entry in entries_to_scan {
         let known_entry = entry.known();
         if let Some(KnownSessionEntry::BranchSummary(summary)) = known_entry.as_deref() {
-            add_summary_file_ops(summary.from_hook, summary.details.as_ref(), &mut file_ops)?;
+            add_summary_file_ops(summary.from_hook, summary.details.as_ref(), file_ops)?;
         }
         if let Some(message) = get_message_from_entry_for_compaction(entry) {
-            extract_file_ops_from_message(&message, &mut file_ops);
+            extract_file_ops_from_message(&message, file_ops);
         }
     }
-    Ok(file_ops)
+    Ok(())
 }
 
 /// Extract an [`AgentMessage`] from an entry if it produces one.
@@ -500,7 +495,10 @@ pub fn prepare_compaction(
 
     let prev_compaction_index = path_entries.iter().rposition(is_compaction_entry);
 
-    let (previous_summary, boundary_start) = compaction_boundary_start(path_entries, prev_compaction_index)?;
+    let previous_compaction = prev_compaction_index
+        .map(|index| previous_compaction_boundary(path_entries, index))
+        .transpose()?;
+    let boundary_start = previous_compaction.as_ref().map_or(0, |(_, start)| *start);
     let tokens_before = estimate_tokens_before(path_entries, prev_compaction_index)?;
 
     let Some((cut_point, first_kept_entry_id)) =
@@ -514,11 +512,16 @@ pub fn prepare_compaction(
         return Ok(None);
     };
 
-    let file_ops = extract_file_operations(
+    let mut file_ops = create_file_ops();
+    let has_new_history = !messages_to_summarize.is_empty();
+    let previous_summary = previous_compaction
+        .map(|(entry, _)| reuse_previous_summary(&entry, has_new_history, &mut file_ops))
+        .transpose()?;
+    extract_file_operations(
         path_entries,
         boundary_start,
         cut_point.first_kept_entry_index,
-        prev_compaction_index,
+        &mut file_ops,
     )?;
     Ok(Some(CompactionPreparation {
         first_kept_entry_id,
@@ -590,18 +593,22 @@ fn summarizable_messages(
     Ok(Some((messages_to_summarize, turn_prefix_messages)))
 }
 
-/// Previous summary and start of the entries after the previous compaction, or the whole path.
-fn compaction_boundary_start(
-    path_entries: &[SessionEntry],
-    prev_compaction_index: Option<usize>,
-) -> Result<(Option<JsString>, usize), CompactionError> {
-    match prev_compaction_index {
-        Some(index) => {
-            let (summary, start) = previous_compaction_boundary(path_entries, index)?;
-            Ok((Some(summary), start))
-        }
-        None => Ok((None, 0)),
+fn reuse_previous_summary(
+    entry: &CompactionEntry,
+    has_new_history: bool,
+    file_ops: &mut FileOperations,
+) -> Result<JsString, CompactionError> {
+    add_summary_file_ops(entry.from_hook, entry.details.as_deref(), file_ops)?;
+    if !has_new_history {
+        // A split turn without new history handles the suffix when it carries the summary forward.
+        return Ok(entry.summary.clone());
     }
+    let lists = compute_file_lists(file_ops);
+    let suffix = format_file_operations(&lists.read_files, &lists.modified_files);
+    Ok(entry
+        .summary
+        .strip_suffix(suffix)
+        .unwrap_or_else(|| entry.summary.clone()))
 }
 
 /// Id of the first kept entry; `None` when an in-range kept entry has no id. Keeping nothing
@@ -618,11 +625,11 @@ fn first_kept_entry_id(
     Some(first_kept_entry.and_then(SessionEntry::id).cloned().unwrap_or_default())
 }
 
-/// Returns the previous compaction summary and the index where its kept entries start.
+/// Returns the previous compaction and the index where its kept entries start.
 fn previous_compaction_boundary(
     path_entries: &[SessionEntry],
     index: usize,
-) -> Result<(JsString, usize), CompactionError> {
+) -> Result<(Cow<'_, CompactionEntry>, usize), CompactionError> {
     let prev_compaction = path_entries
         .get(index)
         .and_then(SessionEntry::as_compaction)
@@ -631,7 +638,7 @@ fn previous_compaction_boundary(
         .iter()
         .position(|entry| entry.id() == Some(&prev_compaction.first_kept_entry_id))
         .unwrap_or(index + 1);
-    Ok((prev_compaction.summary.clone(), start))
+    Ok((prev_compaction, start))
 }
 
 /// Uses provider usage when an assistant reported it after the last compaction; otherwise estimates every message.
