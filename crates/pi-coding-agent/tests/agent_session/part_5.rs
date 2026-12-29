@@ -702,6 +702,72 @@ async fn text_reply_after_a_refused_narrated_reply_ends_the_turn() {
     fixture.session.dispose();
 }
 
+#[tokio::test]
+async fn mixed_end_turn_runs_sibling_and_requires_a_standalone_retry() {
+    use pi_ai::providers::faux::{faux_text, faux_tool_call};
+    use pi_ai::types::{StopReason, TextOrImageContent};
+
+    const ECHO_TEXT: &str = "The small board costs 50 dollars.";
+    let fixture = fixture_with(Default::default(), vec![Arc::new(EchoTool)], None, None).await;
+    let echo_args = pi_js_compat::js_json!({"text": ECHO_TEXT});
+    let echo = faux_tool_call(
+        "echo",
+        echo_args.as_object().cloned().expect("echo arguments"),
+        Some("echo".to_owned()),
+    );
+    let tool_use = FauxAssistantMessageOptions {
+        stop_reason: Some(StopReason::ToolUse),
+        ..Default::default()
+    };
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![faux_text(ECHO_TEXT), end_turn_tool_call("mixed-end"), echo],
+            tool_use.clone(),
+        )
+        .into(),
+        faux_assistant_message(vec![end_turn_tool_call("standalone-end")], tool_use).into(),
+        faux_assistant_message("unexpected extra request", Default::default()).into(),
+    ]);
+
+    fixture
+        .session
+        .prompt("How much does the small board cost?", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let messages = fixture.session.messages();
+    let results: Vec<_> = messages.iter().filter_map(AgentMessage::as_tool_result).collect();
+    let result_for = |id: &str| {
+        results
+            .iter()
+            .copied()
+            .find(|result| result.tool_call_id == id)
+            .expect(id)
+    };
+    let sibling = result_for("echo");
+    assert!(!sibling.is_error, "echo must run successfully in the mixed batch");
+    assert!(matches!(sibling.content.as_slice(), [TextOrImageContent::Text(text)] if text.text == ECHO_TEXT));
+    let mixed_end = result_for("mixed-end");
+    assert!(mixed_end.is_error, "mixed end_turn must fail");
+    assert!(
+        mixed_end.content.iter().any(|block| {
+            matches!(block, TextOrImageContent::Text(text) if text.text.contains("Call end_turn alone"))
+        })
+    );
+    assert!(
+        !result_for("standalone-end").is_error,
+        "standalone end_turn must succeed"
+    );
+    assert_eq!(results.len(), 3);
+    assert_eq!(fixture.session.get_last_assistant_text(), Some(ECHO_TEXT.into()));
+    assert_eq!(
+        fixture.faux.get_pending_response_count(),
+        1,
+        "unexpected extra model request"
+    );
+    fixture.session.dispose();
+}
+
 /// Prompts a session whose model sends a plain reply and then `end_turn`; returns the unused responses.
 async fn unused_responses_after_plain_reply(goal: Option<&str>) -> usize {
     let fixture = fixture().await;
