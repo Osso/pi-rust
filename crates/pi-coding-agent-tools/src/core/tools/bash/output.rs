@@ -254,7 +254,7 @@ pub(super) fn append_status(text: impl Into<JsString>, status: impl Into<JsStrin
 }
 
 /// Tells the model that it need not poll a background job: many sessions did, for hours.
-pub const DETACHED_JOB_NOTICE: &str = "A message with the result arrives when the job ends. Do not poll it: do other work or wait for that message, with wait_agent if you have it (a sub-agent that ends its turn instead cancels the job).";
+pub const DETACHED_JOB_NOTICE: &str = "The result arrives by message. Do not poll. Do other work or use wait_agent if available. Ending a sub-agent turn cancels the job, except for foremen.";
 
 pub(super) fn format_detached_output(
     output: &Arc<Mutex<OutputAccumulator>>,
