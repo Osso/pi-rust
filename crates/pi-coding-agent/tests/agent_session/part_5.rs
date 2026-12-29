@@ -721,7 +721,7 @@ async fn mixed_end_turn_runs_sibling_and_requires_a_standalone_retry() {
     };
     fixture.faux.set_responses(vec![
         faux_assistant_message(
-            vec![faux_text(ECHO_TEXT), end_turn_tool_call("mixed-end"), echo],
+            vec![faux_text(ECHO_TEXT), echo, end_turn_tool_call("mixed-end")],
             tool_use.clone(),
         )
         .into(),

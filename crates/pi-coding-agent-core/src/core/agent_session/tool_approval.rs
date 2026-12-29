@@ -7,6 +7,12 @@ mod tests;
 const RESTORED_REMOTE_CALL_REASON: &str =
     "Remote execution outcome is unknown. The call was not repeated. Check the remote result before retrying.";
 
+fn is_standalone_call(context: &BeforeToolCallContext) -> bool {
+    // A restored assistant message contains only the calls without saved results.
+    let partly_saved = context.restored && matches!(context.context.messages.last(), Some(AgentMessage::ToolResult(_)));
+    !partly_saved && assistant_tool_calls(&context.assistant_message).len() == 1
+}
+
 fn block_restored_remote_call(context: &BeforeToolCallContext) -> Option<BeforeToolCallResult> {
     let name = context.tool_call.name.as_str();
     if !context.restored || !matches!(name, "pyrun_eval" | "bash") {
@@ -46,6 +52,12 @@ impl AgentSession {
         context: BeforeToolCallContext,
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         self.clear_thinking_phase_deadline();
+        if context.tool_call.name == "end_turn" && !is_standalone_call(&context) {
+            return Ok(Some(BeforeToolCallResult {
+                block: Some(true),
+                reason: Some("Turn still active. Check the other tool results. Call end_turn alone when ready.".into()),
+            }));
+        }
         if let Some(blocked) = block_restored_remote_call(&context) {
             return Ok(Some(blocked));
         }
