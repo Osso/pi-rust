@@ -84,6 +84,9 @@ fn process_in_worker_scope(pid: u32) -> bool {
 
 #[cfg(target_os = "linux")]
 fn scope_path_marks_agent(cgroup: &str) -> bool {
+    if crate::core::detached_runner_scope::worker_network_slice(cgroup).is_some() {
+        return true;
+    }
     cgroup.lines().any(|line| {
         let path = line.rsplit(':').next().unwrap_or("").trim();
         path.split('/')
@@ -514,6 +517,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn worker_and_project_scopes_are_agent_scopes_but_user_slices_are_not() {
+        assert!(scope_path_marks_agent(
+            "0::/pi.slice/piworker.slice/piworker-0123456789abcdef0123456789abcdef.slice/run-p123.scope\n"
+        ));
         assert!(scope_path_marks_agent(
             "0::/pi.slice/piworker.slice/pi-worker-abc.scope\n"
         ));

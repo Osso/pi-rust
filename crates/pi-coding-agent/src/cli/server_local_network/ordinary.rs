@@ -20,7 +20,7 @@ pub(crate) fn notify_change() {
     CHANGED.notify_one();
 }
 
-fn enabled() -> bool {
+pub(in crate::cli) fn enabled() -> bool {
     std::env::var_os(super::HELPER_COMMAND).is_some()
 }
 
@@ -79,9 +79,8 @@ fn live_scopes(state: &ServerState, db: &JsString) -> Result<BTreeMap<String, Js
         .into_iter()
         .filter_map(|(process, session)| {
             let cgroup = read_cgroup(process.pid)?;
-            let (_, name) = cgroup.trim().split_once("/piworker.slice/")?;
-            let unit = name.split('/').next()?;
-            if !unit.starts_with("pi-worker-") || !unit.ends_with(".scope") || !is_process_identity_alive(&process) {
+            let unit = crate::core::detached_runner_scope::worker_network_slice(&cgroup)?;
+            if !is_process_identity_alive(&process) {
                 return None;
             }
             Some((unit.to_owned(), session))

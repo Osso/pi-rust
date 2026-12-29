@@ -26,6 +26,7 @@ async fn ordinary_toggle_and_restore_apply_to_distinct_worker_scopes() {
     daemon_data(daemon_request(&mut client, request).await);
     assert_eq!(network_calls(&fixture).len(), 1, "only the startup clear");
     let first = last_scope(&fixture);
+    assert!(first.starts_with("piworker-") && first.ends_with(".slice"));
     assert!(!granted(&fixture, &first));
     daemon_data(daemon_request(&mut client, set_local_network(id, true)).await);
     assert!(granted(&fixture, &first));

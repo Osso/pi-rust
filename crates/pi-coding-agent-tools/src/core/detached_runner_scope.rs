@@ -20,10 +20,14 @@ pub fn runner_invocation_outside_service(invocation: RunnerInvocation, cgroup: &
     if !is_user_service_cgroup(cgroup) {
         return invocation;
     }
-    let mut args = ["--user", "--scope", "--quiet", "--collect", "--"]
+    let mut args = ["--user", "--scope", "--quiet", "--collect"]
         .into_iter()
         .map(JsString::from)
         .collect::<Vec<_>>();
+    if let Some(slice) = worker_network_slice(cgroup) {
+        args.push(format!("--slice={slice}").into());
+    }
+    args.push("--".into());
     args.push(invocation.executable);
     args.extend(invocation.args);
     RunnerInvocation {
@@ -47,7 +51,18 @@ pub fn runner_env_outside_service(
     env
 }
 
+/// The worker and its independent runner scopes share this network grant.
+pub fn worker_network_slice(cgroup: &str) -> Option<&str> {
+    let (_, nested) = cgroup.split_once("/piworker.slice/")?;
+    let slice = nested.split('/').next()?;
+    let id = slice.strip_prefix("piworker-")?.strip_suffix(".slice")?;
+    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())).then_some(slice)
+}
+
 fn is_user_service_cgroup(cgroup: &str) -> bool {
+    if worker_network_slice(cgroup).is_some() {
+        return true;
+    }
     let Some(path) = cgroup.split('\n').find_map(|line| line.strip_prefix("0::")) else {
         return false;
     };
@@ -93,6 +108,17 @@ mod tests {
             assert!(invocation.args.contains(&"--scope".into()), "{cgroup}");
             assert_eq!(invocation.args.last().unwrap(), "/tmp/launch.json");
         }
+    }
+
+    #[test]
+    fn detached_runner_keeps_the_worker_network_slice_in_a_separate_scope() {
+        let slice = "piworker-0123456789abcdef0123456789abcdef.slice";
+        let path = format!("0::/user.slice/user-1000.slice/user@1000.service/piworker.slice/{slice}");
+        let invocation = runner_invocation_outside_service(runner(), &format!("{path}/pi-worker-123.scope\n"));
+        assert_eq!(invocation.executable, "systemd-run");
+        assert!(invocation.args.contains(&"--scope".into()));
+        assert!(invocation.args.contains(&format!("--slice={slice}").into()));
+        assert_eq!(worker_network_slice(&format!("{path}/run-p123.scope\n")), Some(slice));
     }
 
     #[test]

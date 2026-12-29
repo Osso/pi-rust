@@ -10,13 +10,19 @@ fn worker_command(default: &std::path::Path, mapped: Option<&std::path::Path>) -
     #[cfg(target_os = "linux")]
     {
         let id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
+        let slice = if crate::cli::server_local_network::ordinary::enabled() {
+            // Each dash in a systemd slice name adds a cgroup level.
+            format!("piworker-{}.slice", id.replace('-', ""))
+        } else {
+            "piworker.slice".to_owned()
+        };
         let mut command = Command::new("systemd-run");
         command
             .args([
                 "--user",
                 "--quiet",
                 "--scope",
-                "--slice=piworker.slice",
+                &format!("--slice={slice}"),
                 "--expand-environment=no",
             ])
             .arg(format!("--unit=pi-worker-{id}.scope"))
