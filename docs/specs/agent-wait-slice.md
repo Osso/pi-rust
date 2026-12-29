@@ -17,6 +17,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - [x] (2026-12-28) The main session's `wait_agent` leaves the results of a sub-agent's jobs and agents to that sub-agent. A sub-agent that got a steering message and ends a turn while its job runs is recorded as completed only with the end of its last turn: a new run replaces an end that waits for descendants. Test: `main_process::child_pyrun_recovery::a_reminded_child_gets_its_job_result_and_reports_again`.
 - [x] (2026-12-28) An orderly Pi shutdown aborts a sub-agent but does not cancel its background jobs, because the sub-agent did not end: the reopened sub-agent still owns them. Before, a pi-server restart cancelled the job of each sub-agent whose turn it interrupted (World of Osso, 08:48:39Z). Test: `main_process::child_pyrun_recovery::an_orderly_shutdown_keeps_the_background_job_of_a_waiting_child_running`.
 - [x] Prefer terminal/coordination input over a simultaneous deadline wake (terminal tested; coordination shares the same pre-timeout check in `wait_runtime.rs`).
+- [x] The `wait_agent` description tells the model to wait for `pyrun_eval` to report that its job moved to the background before calling `wait_agent` for that job. Independent calls can still share a batch.
 
 ## Child inactivity warning
 
@@ -45,6 +46,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - `tests/agents_core_runtime.rs::wait_slice_ignores_child_runtime_lifecycle_events` — child-runtime model_request_start, session_start and agent_end leave the timestamp alone.
 - `wait_runtime.rs::early_steering_tests` — steering announced before the wait registers wakes it; steering cleared by the next model request, and coordination, do not wake a later wait.
 - `tests/agent_session_extension_events.rs::every_model_request_reaches_extensions_before_agent_end` — real AgentSession with faux provider forwards both model requests of a tool turn, then agent_end.
+- `crates/pi-coding-agent/tests/print_mode_wire/part_2.rs::persisted_branch_resumes_in_real_rpc_without_inference` — checks the description in both RPC fixtures.
 
 Child inactivity tests under `crates/pi-coding-agent/tests/agents_core_runtime/`:
 

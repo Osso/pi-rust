@@ -483,7 +483,7 @@ fn register_wait_agents_tool(
     pi.register_tool(tool_definition(
         "wait_agent",
         "Wait Agent",
-        "Wait until an active agent or background job ends, steering wakes the wait, persisted coordination polling finds input, or 25 minutes elapse since the latest model request started. With no active agents or background jobs, check for pending input once and return immediately without waiting for future mail. Timeout leaves work running. Terminal wakes consume pending terminal notifications.",
+        "Wait until an active agent or background job ends, steering wakes the wait, persisted coordination polling finds input, or 25 minutes elapse since the latest model request started. With no active agents or background jobs, check for pending input once and return immediately without waiting for future mail. Timeout leaves work running. Terminal wakes consume pending terminal notifications. To wait for a pyrun_eval job, call wait_agent after it reports moving to the background, not in the same batch.",
         None,
         wait_agents_schema(),
         Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
