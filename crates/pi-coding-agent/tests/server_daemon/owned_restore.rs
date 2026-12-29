@@ -261,6 +261,38 @@ async fn server_restart_is_recorded_before_continuation_and_absent_from_provider
     assert!(!body.contains(r#""reason":"server""#));
 }
 
+#[tokio::test]
+async fn daemon_restore_reports_unknown_remote_outcomes_without_replaying_commands() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let path = fixture.seed_ended_session("interrupted");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (prefix, last) = text.trim_end().rsplit_once('\n').unwrap();
+    let mut entry: serde_json::Value = serde_json::from_str(last).unwrap();
+    entry["message"]["stopReason"] = json!("toolUse");
+    entry["message"]["content"] = json!([
+        {"type":"toolCall","id":"py","name":"pyrun_eval","arguments":{"host":"remote","code":"print(42)"}},
+        {"type":"toolCall","id":"sh","name":"bash","arguments":{"host":"remote","command":"echo 42"}}
+    ]);
+    std::fs::write(path, format!("{prefix}\n{entry}\n")).unwrap();
+    let owned = json!([{"sessionId":"interrupted","cwd":fixture.path("work")}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, _client) = fixture.start().await;
+    let (request, context) = provider.request().await;
+    reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Stopped.")).await;
+    fixture.stop(&mut server).await;
+    for id in ["py", "sh"] {
+        let result = context["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["tool_call_id"] == id)
+            .unwrap();
+        assert!(result["content"].to_string().contains("outcome unknown"), "{result}");
+    }
+}
+
 pub(super) fn restart_entries(path: &Path) -> Vec<serde_json::Value> {
     std::fs::read_to_string(path)
         .unwrap()
