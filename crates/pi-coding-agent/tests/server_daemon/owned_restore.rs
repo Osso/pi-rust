@@ -273,14 +273,15 @@ async fn daemon_restart_sends_no_request_after_a_completed_supervisor_response()
     let (prefix, last) = text.trim_end().rsplit_once('\n').unwrap();
     let mut reply: serde_json::Value = serde_json::from_str(last).unwrap();
     reply["message"]["stopReason"] = json!("toolUse");
+    let decision = json!({"kind":"complete","reason":"Checks passed."});
     reply["message"]["content"] = json!([
-        {"type":"toolCall","id":"decision","name":SUPERVISOR_RESPONSE_TOOL_NAME,"arguments":{"kind":"complete"}}
+        {"type":"toolCall","id":"decision","name":SUPERVISOR_RESPONSE_TOOL_NAME,"arguments":decision}
     ]);
     let result = json!({
         "type":"message","id":"result","parentId":reply["id"],"timestamp":reply["timestamp"],
         "message":{
             "role":"toolResult","toolCallId":"decision","toolName":SUPERVISOR_RESPONSE_TOOL_NAME,
-            "content":[{"type":"text","text":"Supervisor response recorded."}],"isError":false,
+            "content":[{"type":"text","text":"Supervisor response recorded."}],"isError":false,"details":decision,
             "timestamp":reply["message"]["timestamp"]
         }
     });

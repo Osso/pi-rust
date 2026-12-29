@@ -34,7 +34,11 @@ fn end_turn_call() -> AssistantContent {
 }
 
 fn supervisor_response_call() -> AssistantContent {
-    tool_call("decision", SUPERVISOR_RESPONSE_TOOL_NAME, json!({"kind": "complete"}))
+    tool_call(
+        "decision",
+        SUPERVISOR_RESPONSE_TOOL_NAME,
+        json!({"kind": "complete", "reason": "Checks passed."}),
+    )
 }
 
 fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> AssistantContent {
