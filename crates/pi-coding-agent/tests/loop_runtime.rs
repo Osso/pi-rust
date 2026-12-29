@@ -2,8 +2,8 @@ use crate::shared_bundled as bundled;
 
 use bundled::{Harness, HarnessOptions};
 use pi_coding_agent::core::extensions::types::{
-    AgentEndEvent, AgentEndSessionContinuation, AgentSettledEvent, MessageEndEvent, NotifyType, SessionShutdownEvent,
-    SessionStartEvent, SessionStartReason,
+    AgentEndEvent, AgentEndSessionContinuation, AgentSettledEvent, ExtensionEvent, MessageEndEvent, NotifyType,
+    SessionShutdownEvent, SessionStartEvent, SessionStartReason, SessionTreeEvent,
 };
 use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, lock_session_manager};
@@ -244,6 +244,7 @@ async fn native_loop_defers_pending_and_busy_ticks_and_ignores_stale_events() {
 struct PersistedLoopHarness {
     harness: Harness,
     extension: pi_coding_agent::core::extensions::Extension,
+    manager: pi_coding_agent::core::session_manager::SharedSessionManager,
     file: JsString,
 }
 
@@ -269,8 +270,9 @@ impl PersistedLoopHarness {
         options.session_manager = manager.clone();
         let harness = Harness::new(vec![extension.clone()], runtime.clone(), options).await;
         let mut actions = runtime.actions();
+        let entries = manager.clone();
         actions.append_entry = Arc::new(move |kind, data| {
-            lock_session_manager(&manager)
+            lock_session_manager(&entries)
                 .append_custom_entry(kind, data)
                 .map(|_| ())
                 .map_err(|error| pi_coding_agent::core::extensions::HandlerError::new(error.message()))
@@ -292,6 +294,7 @@ impl PersistedLoopHarness {
         Self {
             harness,
             extension,
+            manager,
             file,
         }
     }
@@ -431,6 +434,31 @@ async fn forked_loop_does_not_restore_even_on_later_reopen() {
     let parent = reopen_loop(&file, SessionStartReason::Restart).await;
     assert_eq!(parent.tool(json!({"action":"status"})).await["active"], json!(true));
     parent.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn tree_navigation_runs_only_the_loop_of_the_selected_branch() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut manager = persisted_session(&temp);
+    let before = manager.append_custom_entry(&"mark".into(), None).unwrap();
+    let session = PersistedLoopHarness::load(manager, SessionStartReason::Startup).await;
+    session.command("2s check").await;
+    let with_loop = lock_session_manager(&session.manager).get_leaf_id().cloned().unwrap();
+    for (leaf, active) in [(before, false), (with_loop, true)] {
+        lock_session_manager(&session.manager).branch(&leaf).unwrap();
+        session
+            .harness
+            .runner
+            .emit(&mut ExtensionEvent::SessionTree(SessionTreeEvent {
+                new_leaf_id: Some(leaf),
+                old_leaf_id: None,
+                summary_entry: None,
+                from_extension: None,
+            }))
+            .await;
+        assert_eq!(session.tool(json!({"action":"status"})).await["active"], json!(active));
+    }
+    session.close().await;
 }
 
 #[tokio::test(start_paused = true)]

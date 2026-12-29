@@ -13,7 +13,7 @@ use serde_json::json;
 use crate::core::extensions::types::{
     AgentSettledEvent, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, MessageDelivery, MessageEndEvent, MessageEndEventResult, NotifyType,
-    SendMessageOptions, SessionStartEvent, ToolDefinition,
+    SendMessageOptions, SessionStartEvent, SessionTreeEvent, ToolDefinition,
 };
 
 use crate::core::readonly_session_manager::ReadonlySessionManager;
@@ -194,6 +194,16 @@ impl LoopController {
         state.active = Some(active.clone());
         state.task = Some(task);
         Ok(active)
+    }
+
+    /// Runs only the loop of the branch that the user navigated to.
+    fn follow_branch(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+        let running = self.status().map(|active| (active.interval_ms, active.prompt));
+        if running == persisted_loop(&ctx.session_manager()?)? {
+            return Ok(());
+        }
+        self.stop();
+        self.restore(ctx)
     }
 
     fn restore(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
@@ -587,6 +597,18 @@ fn register_loop_events(pi: &ExtensionApi, controller: &LoopController) -> Resul
             let controller = controller.clone();
             Box::pin(async move {
                 controller.restore(&ctx)?;
+                Ok(None)
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
+
+    pi.on_session_tree({
+        let controller = controller.clone();
+        move |_event: SessionTreeEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let controller = controller.clone();
+            Box::pin(async move {
+                controller.follow_branch(&ctx)?;
                 Ok(None)
             })
         }
