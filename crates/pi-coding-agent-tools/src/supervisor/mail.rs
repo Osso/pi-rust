@@ -15,9 +15,9 @@ use tokio::task::JoinHandle;
 use crate::core::session_control_db::mark_runtime_mailbox_signal_keepalive_installed;
 use crate::core::session_control_db::{
     ControlDbError, PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, SupervisorReplyRoute,
-    SupervisorRequestKind, cancel_supervisor_request_by_route, deliver_runtime_mailbox_message,
-    post_supervisor_request, read_question_by_route, read_runtime_mailbox_message_for_delivery,
-    take_runtime_mailbox_messages_for_delivery,
+    SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, cancel_supervisor_request_by_route,
+    deliver_runtime_mailbox_message, post_supervisor_request, read_question_by_route,
+    read_runtime_mailbox_message_for_delivery, take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::supervisor_mail as store;
 use crate::supervisor::request_evaluation::send_stored_response;
@@ -161,48 +161,58 @@ pub fn send_remote_supervisor_cancel(
     )
 }
 
-/// Queues a request for the Supervisor, locally or through the relay to another host.
+pub enum SupervisorRequestSubmission {
+    Routed,
+    /// Use the stored review state without replaying escalation mail.
+    RestoredEscalation,
+}
+
+/// Routes a request to the Supervisor, or restores a local nonblocking question's existing escalation.
 pub fn submit_supervisor_request(
     control_db_path: &JsString,
     supervisor: &SupervisorAddress,
     request: &SupervisorRequestInput,
-) -> Result<(), ControlDbError> {
+) -> Result<SupervisorRequestSubmission, ControlDbError> {
+    use SupervisorRequestSubmission::{RestoredEscalation, Routed};
+
     if is_remote_host(supervisor.host.as_ref()) {
         send_remote_supervisor_request(control_db_path, supervisor, request)?;
-        return Ok(());
+        return Ok(Routed);
     }
     let reply_to = js_json::to_value(&request.reply_to).map_err(|error| ControlDbError::new(error.to_string()))?;
-    post_routed_request(
-        control_db_path,
-        &supervisor.session_id,
-        &request.reply_to,
-        &PostSupervisorRequestInput {
-            sender_session_id: request.reply_to.session_id.clone(),
-            project_id: request.project_id.clone(),
-            kind: request.kind,
-            payload: request.payload.clone(),
-            reply_to: Some(reply_to),
-            deadline_at: request.deadline_at.clone(),
-        },
-    )
+    let input = PostSupervisorRequestInput {
+        sender_session_id: request.reply_to.session_id.clone(),
+        project_id: request.project_id.clone(),
+        kind: request.kind,
+        payload: request.payload.clone(),
+        reply_to: Some(reply_to),
+        deadline_at: request.deadline_at.clone(),
+    };
+    let Some(existing) = post_or_read_routed_request(control_db_path, &request.reply_to, &input)? else {
+        return Ok(Routed);
+    };
+    let nonblocking = request.payload.get("blocking").and_then(JsValue::as_bool) == Some(false);
+    if nonblocking && existing.status == SupervisorRequestStatus::Escalated {
+        return Ok(RestoredEscalation);
+    }
+    send_stored_response(control_db_path, existing, &supervisor.session_id)?;
+    Ok(Routed)
 }
 
-/// Stores a request for the local Supervisor. A question that its session asks again keeps its stored
-/// entry; a review or an answer that the entry already has is sent again.
-fn post_routed_request(
+/// Posts a request and wakes the Supervisor, unless this question already has a stored entry.
+fn post_or_read_routed_request(
     control_db_path: &JsString,
-    supervisor_session_id: &JsString,
     route: &SupervisorReplyRoute,
     input: &PostSupervisorRequestInput,
-) -> Result<(), ControlDbError> {
+) -> Result<Option<SupervisorRequest>, ControlDbError> {
     if input.kind == SupervisorRequestKind::Question
         && let Some(existing) = read_question_by_route(control_db_path, route)?
     {
-        return send_stored_response(control_db_path, existing, supervisor_session_id);
+        return Ok(Some(existing));
     }
     post_supervisor_request(control_db_path, input)?;
     notify_supervisor_request(control_db_path);
-    Ok(())
+    Ok(None)
 }
 
 /// Cancels a submitted request locally or sends a cancellation through the relay.
@@ -314,7 +324,9 @@ fn ingest_supervisor_request_message(
         reply_to: Some(JsValue::Object(reply_to)),
         deadline_at,
     };
-    post_routed_request(control_db_path, &message.recipient.session_id, &route, &input)?;
+    if let Some(existing) = post_or_read_routed_request(control_db_path, &route, &input)? {
+        send_stored_response(control_db_path, existing, &message.recipient.session_id)?;
+    }
     Ok(true)
 }
 

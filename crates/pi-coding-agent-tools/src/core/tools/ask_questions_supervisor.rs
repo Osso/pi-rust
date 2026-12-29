@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 use crate::core::extensions::types::{ExtensionContext, ExtensionUiContext, NotifyType};
 use crate::core::session_control_db::{SupervisorReplyRoute, SupervisorRequestKind};
 use crate::supervisor::mail::{
-    SupervisorAddress, SupervisorReply, SupervisorReplyWatcher, SupervisorRequestInput,
+    SupervisorAddress, SupervisorReply, SupervisorReplyWatcher, SupervisorRequestInput, SupervisorRequestSubmission,
     cancel_submitted_supervisor_request, mark_supervisor_question_answered_locally, submit_supervisor_request,
     watch_supervisor_replies,
 };
@@ -143,7 +143,7 @@ pub(super) fn ask_supervisor_questions(
     from_tui_session: bool,
     escalated: Arc<Notify>,
     ui: Arc<dyn ExtensionUiContext>,
-) -> Result<Option<SupervisorQuestionHandle>, CallbackError> {
+) -> Result<Option<(SupervisorQuestionHandle, SupervisorRequestSubmission)>, CallbackError> {
     let settings = read_supervisor_settings(context)?;
     let Some(target) = find_supervisor_question_target(context, request_id, &settings)? else {
         return Ok(None);
@@ -153,11 +153,11 @@ pub(super) fn ask_supervisor_questions(
     // Register the reply route before posting, so an immediate answer is not lost.
     let watcher = watch_supervisor_replies(&target.control_db_path, &target.route)
         .map_err(|error| CallbackError::new(error.message().clone()))?;
-    submit_supervisor_request(&target.control_db_path, &target.supervisor, &request)
+    let submission = submit_supervisor_request(&target.control_db_path, &target.supervisor, &request)
         .map_err(|error| CallbackError::new(error.message().clone()))?;
 
     let watcher_task = tokio::spawn(watch_question_replies(watcher, race, escalated, ui));
-    Ok(Some(SupervisorQuestionHandle {
+    let handle = SupervisorQuestionHandle {
         state: Arc::new(Mutex::new(SupervisorQuestionState {
             control_db_path: target.control_db_path,
             supervisor: target.supervisor,
@@ -165,7 +165,8 @@ pub(super) fn ask_supervisor_questions(
             watcher_task: Some(watcher_task),
             completion: None,
         })),
-    }))
+    };
+    Ok(Some((handle, submission)))
 }
 
 fn read_supervisor_settings(context: &ExtensionContext) -> Result<JsObject, CallbackError> {

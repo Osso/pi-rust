@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::io::Write;
 
 const QUESTION: &str = "Survives a deploy?";
+const ESCALATED_REQUEST: &str = "escalated-question";
 
 /// Polls `list_questions` until `toolCallId`'s question is listed as pending.
 async fn wait_for_listed_question(
@@ -123,6 +124,56 @@ fn stored_question_statuses(fixture: &RealDaemonFixture) -> Vec<String> {
     rows.map(Result::unwrap).collect()
 }
 
+// An escalation can be consumed before list_questions returns, so count inserts, not live rows.
+fn record_escalation_enqueues(fixture: &RealDaemonFixture) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(fixture.db().to_utf8().unwrap()).unwrap();
+    db.execute_batch(
+        "CREATE TABLE escalation_enqueues (message_id TEXT NOT NULL);
+         CREATE TRIGGER record_escalation_enqueue AFTER INSERT ON multi_agent_mailbox_messages
+         WHEN NEW.session_path = 'supervisor-mail' AND NEW.message_id LIKE 'supervisor_response:%:escalate'
+         BEGIN INSERT INTO escalation_enqueues VALUES (NEW.message_id); END;",
+    )
+    .unwrap();
+    db
+}
+
+fn count_escalation_enqueues(db: &rusqlite::Connection) -> i64 {
+    db.query_row("SELECT count(*) FROM escalation_enqueues", [], |row| row.get(0))
+        .unwrap()
+}
+
+async fn queue_supervisor_question(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &Value,
+    provider: &MockProvider,
+) {
+    worker_rpc(client, session, json!({"type":"prompt","message":"Queue a question."})).await;
+    reply_with_queued_question(provider, ESCALATED_REQUEST, QUESTION).await;
+    end_question_turn(provider, "queued").await;
+    daemon_event(client, |frame| frame["event"]["type"] == "agent_settled").await;
+    assert_eq!(stored_question_statuses(fixture), ["pending"]);
+}
+
+fn answer_stored_escalation(fixture: &RealDaemonFixture) {
+    let answers = pi_js_compat::js_json::JsObject::from([(QUESTION.into(), json!("Yes").into())]);
+    let supervisor = "fixture-supervisor".into();
+    let answered =
+        pi_coding_agent::core::question_answers::answer_question_as_user(&fixture.db(), &supervisor, 1, &answers, &[]);
+    assert!(answered.unwrap().is_some());
+}
+
+async fn assert_answer_reaches_model(provider: &MockProvider, client: &mut tokio::io::BufReader<UnixStream>) -> Value {
+    let (request, context) = provider.request().await;
+    assert_eq!(context.to_string().matches("Yes").count(), 1, "{context}");
+    let end = json!({"reason":"answered"});
+    reply_with_tool(request, "answered", "end_turn", end, Some("Answered.")).await;
+    daemon_event(client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let list = daemon_data(daemon_request(client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"], json!([]));
+    context
+}
+
 #[tokio::test]
 async fn an_escalated_question_keeps_one_stored_entry_across_restarts() {
     let fixture = RealDaemonFixture::new();
@@ -130,50 +181,31 @@ async fn an_escalated_question_keeps_one_stored_entry_across_restarts() {
     super::questions::configure_supervisor_fixture(&fixture, "local");
     let (mut server, mut client) = fixture.start().await;
     let session = start_controlled_session(&fixture, &mut client).await;
-    let prompt = json!({"type":"prompt","message":"Queue a question."});
-    worker_rpc(&mut client, &session, prompt).await;
-    let (request, _) = provider.request().await;
-    let arguments = json!({"blocking":false,"questions":[{"question":QUESTION}]});
-    reply_with_tool(request, "escalated-question", "ask_questions", arguments, None).await;
-    let (request, _) = provider.request().await;
-    let end = json!({"reason":"queued"});
-    reply_with_tool(request, "queued", "end_turn", end, Some("Queued.")).await;
-    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while stored_question_statuses(&fixture) != ["pending"] {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the question reaches the Supervisor's store");
+    queue_supervisor_question(&fixture, &mut client, &session, &provider).await;
+    let enqueues = record_escalation_enqueues(&fixture);
     super::questions::escalate_next_question(&fixture);
-    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+    wait_for_only_escalated_dialog(&mut client, ESCALATED_REQUEST).await;
+    assert_eq!(count_escalation_enqueues(&enqueues), 1, "the original escalation");
 
     let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
-    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+    wait_for_only_escalated_dialog(&mut client, ESCALATED_REQUEST).await;
     drop(client);
     let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &restored).await;
-    wait_for_only_escalated_dialog(&mut client, "escalated-question").await;
+    wait_for_only_escalated_dialog(&mut client, ESCALATED_REQUEST).await;
     assert_eq!(stored_question_statuses(&fixture), ["escalated"]);
+    assert_eq!(
+        count_escalation_enqueues(&enqueues),
+        1,
+        "restart must not enqueue an escalation"
+    );
 
     // The user answers the stored entry while the session is down.
     drop(client);
     fixture.stop(&mut server).await;
-    let answers = pi_js_compat::js_json::JsObject::from([(QUESTION.into(), json!("Yes").into())]);
-    let supervisor = "fixture-supervisor".into();
-    let answered =
-        pi_coding_agent::core::question_answers::answer_question_as_user(&fixture.db(), &supervisor, 1, &answers, &[]);
-    assert!(answered.unwrap().is_some());
+    answer_stored_escalation(&fixture);
     let (mut server, mut client) = fixture.start().await;
     attach_restored_session(&mut client, &restored).await;
-    let (request, context) = provider.request().await;
-    let answers = context.to_string().matches("Yes").count();
-    assert_eq!(answers, 1, "{context}");
-    let end = json!({"reason":"answered"});
-    reply_with_tool(request, "answered", "end_turn", end, Some("Answered.")).await;
-    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
-    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
-    assert_eq!(list["questions"], json!([]));
+    assert_answer_reaches_model(&provider, &mut client).await;
     assert_eq!(stored_question_statuses(&fixture), ["completed"]);
     let late = json!({"id":"late","type":"answer_question","questionId":"a1","answers":{QUESTION:"No"}});
     assert_eq!(
@@ -181,6 +213,45 @@ async fn an_escalated_question_keeps_one_stored_entry_across_restarts() {
         "already_resolved"
     );
     drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn a_restored_escalated_question_receives_waiting_mail_and_a_later_answer() {
+    use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    super::questions::configure_supervisor_fixture(&fixture, "local");
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    queue_supervisor_question(&fixture, &mut client, &session, &provider).await;
+    let enqueues = record_escalation_enqueues(&fixture);
+    let (mut server, client, restored) = restart_daemon(&fixture, &mut server, &session).await;
+    assert_eq!(stored_question_statuses(&fixture), ["pending"]);
+    drop(client);
+    fixture.stop(&mut server).await;
+    super::questions::escalate_next_question(&fixture);
+    let original_mail = list_runtime_mailbox_messages(fixture.db()).unwrap();
+    let [escalation] = original_mail.as_slice() else {
+        panic!("expected original escalation mail: {original_mail:?}");
+    };
+    assert!(escalation.store_ref.message_id.ends_with(":escalate"));
+
+    let (mut server, mut client) = fixture.start().await;
+    attach_restored_session(&mut client, &restored).await;
+    wait_for_only_escalated_dialog(&mut client, ESCALATED_REQUEST).await;
+    assert!(list_runtime_mailbox_messages(fixture.db()).unwrap().is_empty());
+    assert_eq!(count_escalation_enqueues(&enqueues), 1);
+
+    answer_stored_escalation(&fixture);
+    let context = assert_answer_reaches_model(&provider, &mut client).await;
+    assert!(
+        context
+            .to_string()
+            .contains(&format!("User answered questions (request {ESCALATED_REQUEST})")),
+        "{context}"
+    );
     fixture.stop(&mut server).await;
 }
 

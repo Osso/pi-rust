@@ -8,6 +8,7 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `e7
 - [x] Register the reply watcher before submission so an immediate Supervisor response cannot be lost.
 - [x] Keep the first local or Supervisor answer. Return `answeredBy` in tool details; add the Supervisor's reason to its answer, but do not add that reason to a user answer.
 - [x] Persist an unanswered Supervisor result as `escalated` with no `completedAt`; notify the user without closing the local panel. Deliver both `completed` and `escalated` question requests to the asker.
+- [x] On restart, restore a local nonblocking question from its stored escalation without another notification or mailbox enqueue. Keep watching for the original escalation mail if it still awaits delivery, and for the answer. If the Supervisor answered while the session was down, deliver the answer instead. A remote Supervisor still sends the stored escalation or answer again when it receives the request again.
 - [x] Stop watching after an answer. When the user answers locally, cancel the question with the frozen reason and persist the local answer map as `answeredBy: local`; for cancellation, abort, or panel failure, cancel without an answer. Mark a local answer so a late escalation is not delivered again.
 - [x] Deliver nonblocking Supervisor answers to the correlated inbox with the Supervisor title. The queued-question reader must not report that body as a user answer.
 - [x] Return optional `answeredBy` in outer tool details; keep the local panel helper result to `answers` and `cancelled`.
@@ -31,6 +32,8 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `e7
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs`
 - `crates/pi-coding-agent/tests/supervisor_mail.rs`
+- `crates/pi-coding-agent/tests/server_daemon/queued_question_restart.rs` — a restored escalation, original undelivered escalation mail, and answers recorded before or after restart.
+
 No known gaps remain in escalated question delivery, user answer/revision mail, or Supervisor answer attribution for this slice.
 
 ## Out of scope

@@ -479,7 +479,7 @@ pub async fn ask_questions_in_ui(
     let abort_subscription = subscribe_question_abort(signal.as_ref(), &race);
     let (queue, pending) = queue_questions(
         ui,
-        notification_session_manager,
+        Some(notification_session_manager),
         QuestionDialog::Inline(questions),
         Arc::clone(&race),
         None,

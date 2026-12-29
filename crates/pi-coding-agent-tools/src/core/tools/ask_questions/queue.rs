@@ -23,7 +23,7 @@ struct QuestionJob {
     // A pending panel owns its serialization boundary even if its caller is aborted.
     _queue: Arc<QuestionQueue>,
     dialog: QuestionDialog,
-    notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
+    notification_session_manager: Option<Result<ReadonlySessionManager, CallbackError>>,
     race: Arc<QuestionRace>,
     supervisor: Option<super::super::ask_questions_supervisor::SupervisorQuestionHandle>,
     _abort_subscription: Option<AbortSubscription>,
@@ -49,7 +49,7 @@ impl QuestionJob {
     }
 
     fn notify_waiting(&self) -> Option<Box<dyn DesktopNotificationHandle>> {
-        match &self.notification_session_manager {
+        match self.notification_session_manager.as_ref()? {
             Ok(session_manager) => {
                 let notifier = SystemDesktopNotifier {
                     session: desktop_notification_session_from_manager(session_manager),
@@ -132,7 +132,7 @@ fn spawn_question_queue(ui: Arc<dyn ExtensionUiContext>) -> Arc<QuestionQueue> {
 type Queues = Mutex<HashMap<usize, Weak<QuestionQueue>>>;
 pub(super) fn queue_questions(
     ui: Arc<dyn ExtensionUiContext>,
-    notification_session_manager: Result<ReadonlySessionManager, CallbackError>,
+    notification_session_manager: Option<Result<ReadonlySessionManager, CallbackError>>,
     dialog: QuestionDialog,
     race: Arc<QuestionRace>,
     supervisor: Option<super::super::ask_questions_supervisor::SupervisorQuestionHandle>,

@@ -2,6 +2,7 @@
 
 use super::manage::{forget_queued_request, remember_queued_request};
 use super::*;
+use crate::supervisor::mail::SupervisorRequestSubmission;
 
 fn find_question_ui(
     context: &ExtensionContext,
@@ -152,7 +153,7 @@ fn start_question_request(
     let abort_subscription = subscribe_question_abort(signal.filter(|_| parsed.blocking), &race);
     let escalated = Arc::new(Notify::new());
     let from_tui_session = mode == ExtensionMode::Tui;
-    let supervisor = super::super::ask_questions_supervisor::ask_supervisor_questions(
+    let (supervisor, submission) = super::super::ask_questions_supervisor::ask_supervisor_questions(
         context,
         request,
         params,
@@ -160,7 +161,12 @@ fn start_question_request(
         from_tui_session,
         Arc::clone(&escalated),
         Arc::clone(ui),
-    )?;
+    )?
+    .unzip();
+    let restored_escalation = matches!(submission, Some(SupervisorRequestSubmission::RestoredEscalation));
+    if restored_escalation {
+        escalated.notify_one();
+    }
     let dialog = if from_tui_session {
         QuestionDialog::Inline(parsed.questions)
     } else {
@@ -169,9 +175,11 @@ fn start_question_request(
     };
     let (queue, pending) = queue_questions(
         Arc::clone(ui),
-        context
-            .session_manager()
-            .map_err(|error| CallbackError::new(error.message)),
+        (!restored_escalation).then(|| {
+            context
+                .session_manager()
+                .map_err(|error| CallbackError::new(error.message))
+        }),
         dialog,
         Arc::clone(&race),
         supervisor.clone(),
