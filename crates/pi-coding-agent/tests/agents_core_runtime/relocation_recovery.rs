@@ -5,16 +5,21 @@
 
 use super::question_reopen::register_parent_listener;
 use super::*;
+use pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles;
 use pi_coding_agent::bundled_extensions::agents_core::shared::AttachedSessionFactory;
 use pi_coding_agent::bundled_extensions::agents_core::spawn_attach_runtime::{RecoverAgentsInput, recover_agents};
 use pi_coding_agent::core::extensions::emit_session_shutdown_event;
 use pi_coding_agent::core::extensions::types::{SessionShutdownEvent, SessionShutdownReason};
 
 /// Main's runtime with agents-core loaded, as the session that relocates.
-async fn main_runtime(test: &TestDir, store: &Arc<MultiAgentStore>) -> (ExtensionRunner, ExtensionContext) {
+async fn main_runtime_with_handles(
+    test: &TestDir,
+    store: &Arc<MultiAgentStore>,
+    handles: MultiAgentRuntimeHandles,
+) -> (ExtensionRunner, ExtensionContext) {
     let options = MultiAgentExtensionOptions {
         store: Some(Arc::clone(store)),
-        runtime_handles: Some(create_multi_agent_runtime_handles()),
+        runtime_handles: Some(handles),
         ..Default::default()
     };
     let extension = load_extension_from_factory(
@@ -56,16 +61,14 @@ async fn emit_relocation_shutdown(runner: &ExtensionRunner) {
     assert!(emit_session_shutdown_event(runner, event).await);
 }
 
-fn recover_in_same_process(
+fn recover_with_handles(
     store: &Arc<MultiAgentStore>,
     ctx: &ExtensionContext,
-) -> pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles {
-    let handles = create_multi_agent_runtime_handles();
+    handles: &MultiAgentRuntimeHandles,
+    factory: AttachedSessionFactory,
+) {
     recover_agents(&RecoverAgentsInput {
-        create_attached_session: Some(AttachedSessionFactory::new(|_input| {
-            let session = FakeSession::new("recovered", None);
-            Box::pin(async { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
-        })),
+        create_attached_session: Some(factory),
         ctx: ctx.clone(),
         desktop_notifier: Arc::new(RecordingNotifier::default()),
         dispatches: Arc::clone(&handles.dispatches),
@@ -75,13 +78,9 @@ fn recover_in_same_process(
         waiting_desktop_notifications: Default::default(),
     })
     .unwrap();
-    handles
 }
 
-async fn settled(
-    handles: &pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles,
-    agent_id: &str,
-) -> AgentLifecycle {
+fn settled(handles: &MultiAgentRuntimeHandles, agent_id: &str) -> impl Future<Output = AgentLifecycle> {
     let dispatch = handles
         .dispatches
         .lock()
@@ -89,11 +88,14 @@ async fn settled(
         .get(&JsString::from(agent_id))
         .cloned();
     let dispatch = dispatch.unwrap_or_else(|| panic!("recovery dispatches {agent_id} again"));
-    tokio::time::timeout(std::time::Duration::from_secs(5), dispatch)
-        .await
-        .unwrap_or_else(|_| panic!("{agent_id} settles"))
-        .unwrap()
-        .lifecycle
+    let agent_id = agent_id.to_owned();
+    async move {
+        tokio::time::timeout(std::time::Duration::from_secs(5), dispatch)
+            .await
+            .unwrap_or_else(|_| panic!("{agent_id} settles"))
+            .unwrap()
+            .lifecycle
+    }
 }
 
 #[tokio::test]
@@ -102,15 +104,128 @@ async fn relocation_recovers_a_nested_consultation_owned_by_the_child_session() 
     let store = store_with_persistence(&test);
     seed_child_named(&store, &test, "worker", "worker-session", "Worker");
     seed_consultation(&store, &test, "consultation", "consultation-session", "worker".into());
-    let (runner, ctx) = main_runtime(&test, &store).await;
+    let (runner, ctx) = main_runtime_with_handles(&test, &store, create_multi_agent_runtime_handles()).await;
     let main_session = ctx.session_manager().unwrap().get_session_id();
     register_parent_listener(&test, &ctx);
     set_owner(&test, "worker", &main_session, None);
     set_owner(&test, "consultation", &"worker-session".into(), Some("worker"));
 
     emit_relocation_shutdown(&runner).await;
-    let handles = recover_in_same_process(&store, &ctx);
+    let handles = create_multi_agent_runtime_handles();
+    let factory = AttachedSessionFactory::new(|_input| {
+        let session = FakeSession::new("recovered", None);
+        Box::pin(async { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
+    });
+    recover_with_handles(&store, &ctx, &handles, factory);
 
     assert_eq!(settled(&handles, "consultation").await, AgentLifecycle::Completed);
     assert_eq!(settled(&handles, "worker").await, AgentLifecycle::Completed);
+}
+
+/// The first attached session of a relocation: its prompt ends only on abort, and its cleanup
+/// then waits for `release_cleanup`.
+#[derive(Default)]
+struct SlowCleanupSession {
+    prompting: tokio::sync::Notify,
+    aborted: tokio::sync::Notify,
+    release_cleanup: Arc<tokio::sync::Notify>,
+}
+
+struct SlowCleanupChild(Arc<SlowCleanupSession>);
+
+impl ChildAgentSession for SlowCleanupChild {
+    fn abort(&self) {
+        self.0.aborted.notify_one();
+    }
+
+    fn dispose(&self) -> pi_coding_agent::core::extensions::types::BoxFuture<'static, Result<(), JsString>> {
+        let release = Arc::clone(&self.0.release_cleanup);
+        Box::pin(async move {
+            release.notified().await;
+            Ok(())
+        })
+    }
+
+    fn messages(&self) -> Vec<Arc<AgentMessage>> {
+        Vec::new()
+    }
+
+    fn prompt(
+        &self,
+        _text: JsString,
+        _expand_prompt_templates: bool,
+    ) -> pi_coding_agent::core::extensions::types::BoxFuture<'static, Result<(), JsString>> {
+        let state = Arc::clone(&self.0);
+        Box::pin(async move {
+            state.prompting.notify_one();
+            state.aborted.notified().await;
+            Ok(())
+        })
+    }
+
+    fn transcript(&self) -> Option<pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata> {
+        FakeSession::new("", Some("worker-session")).transcript
+    }
+}
+
+#[tokio::test]
+async fn relocation_ends_the_old_dispatch_before_recovery_replaces_it() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child_named(&store, &test, "worker", "worker-session", "Worker");
+    let handles = create_multi_agent_runtime_handles();
+    let (runner, ctx) = main_runtime_with_handles(&test, &store, handles.clone()).await;
+    register_parent_listener(&test, &ctx);
+    set_owner(&test, "worker", &ctx.session_manager().unwrap().get_session_id(), None);
+
+    let old = Arc::new(SlowCleanupSession::default());
+    let replacement_prompting = Arc::new(tokio::sync::Notify::new());
+    let replacement_release = Arc::new(tokio::sync::Notify::new());
+    let mut replacement = FakeSession::new("replacement report", Some("worker-session"));
+    replacement.prompt_gate = Some(Arc::clone(&replacement_release));
+    replacement.on_prompt = Some(Arc::new({
+        let prompting = Arc::clone(&replacement_prompting);
+        move || prompting.notify_one()
+    }));
+    let replacement: Arc<dyn ChildAgentSession> = Arc::new(replacement);
+    let attached = Mutex::new(std::collections::VecDeque::from([
+        Arc::new(SlowCleanupChild(Arc::clone(&old))) as Arc<dyn ChildAgentSession>,
+        Arc::clone(&replacement),
+    ]));
+    let factory = AttachedSessionFactory::new(move |_input| {
+        let session = attached.lock().unwrap().pop_front().expect("one session per recovery");
+        Box::pin(async move { Ok(session) })
+    });
+    let wait = std::time::Duration::from_secs(5);
+
+    recover_with_handles(&store, &ctx, &handles, factory.clone());
+    let old_dispatch = handles.dispatches.lock().unwrap()[&JsString::from("worker")].clone();
+    tokio::time::timeout(wait, old.prompting.notified())
+        .await
+        .expect("old dispatch is active");
+
+    let shutdown = emit_relocation_shutdown(&runner);
+    tokio::pin!(shutdown);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut shutdown)
+            .await
+            .is_err(),
+        "shutdown returned while the aborted dispatch was still cleaning up"
+    );
+    old.release_cleanup.notify_one();
+    tokio::time::timeout(wait, shutdown).await.expect("shutdown completes");
+    assert!(old_dispatch.peek().is_some(), "old dispatch ends before recovery");
+
+    recover_with_handles(&store, &ctx, &handles, factory);
+    tokio::time::timeout(wait, replacement_prompting.notified())
+        .await
+        .expect("replacement is dispatched");
+    let registered = handles.sessions.lock().unwrap()[&JsString::from("worker")].clone();
+    assert!(
+        Arc::ptr_eq(&registered, &replacement),
+        "replacement keeps its session handle"
+    );
+    let replacement_dispatch = settled(&handles, "worker");
+    replacement_release.notify_one();
+    assert_eq!(replacement_dispatch.await, AgentLifecycle::Completed);
 }
