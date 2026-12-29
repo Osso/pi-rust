@@ -7,7 +7,7 @@ This spec covers the frozen `packages/coding-agent/src/core/agent-session-compac
 - [x] Persist an edited compaction summary and rebuild the active message context from the session branch. A failed write must leave the active messages unchanged.
 - [x] Discard and abort background compaction prepared from the old summary before the updated context is installed.
 - [x] For materialization, reject missing entries, non-compaction entries, missing checkpoints, and provider/API mismatches before a provider request.
-- [x] Materialize a matching provider-native checkpoint to plaintext without changing the stored compaction entry. Forward the active session ID, and reject token-cap-truncated output instead of returning partial text.
+- [x] Materialize a matching provider-native checkpoint to plaintext without changing the stored compaction entry. Ask for constraints with their source: the words of the user or an instruction file. Forward the active session ID, and reject token-cap-truncated output instead of returning partial text.
 - [x] Abort an active materialization through its request signal, return the aborted result, and clear the busy state. After an authentication failure, a later request must reach authentication again instead of reporting that materialization is already running.
 
 ## How it works
