@@ -113,6 +113,8 @@ class NewestCopyReportsTest(unittest.TestCase):
             'main-delegation': [
                 "project model sessions 1 {'spawn explore': 1, 'other': 1}",
                 "agents started per day: {'2026-12-29': 1}",
+                "archive None sessions 1 {'other': 1}",
+                "agents started per day: {'2026-12-29': 0}",
             ],
             'browser-cli-failures': ['calls 1, failed 1', '1 1 snapshot Error: timeout [12-29..12-29]'],
         }
