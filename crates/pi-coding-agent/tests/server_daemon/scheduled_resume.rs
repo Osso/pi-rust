@@ -259,9 +259,34 @@ fn assert_reminder_result(context: &serde_json::Value) {
     );
 }
 
+async fn continue_idle_goal(fixture: &RealDaemonFixture) {
+    use pi_coding_agent::core::session_control_db::{
+        SupervisorRequestKind, claim_next_supervisor_request, complete_supervisor_request,
+    };
+    use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+    let db = fixture.db();
+    let claim = "reminder-review".into();
+    let request = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(request) = claim_next_supervisor_request(&db, &claim).unwrap() {
+                return request;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("pending reminder must allow the idle review");
+    assert_eq!(request.kind, SupervisorRequestKind::GoalIdleReview);
+    let decision =
+        json!({"kind":"continue","reason":"independent work","instructions":"Verify the registrar now."}).into();
+    complete_supervisor_request(&db, request.id, &claim, &decision).unwrap();
+    reply_to_finished_supervisor_request(&db, request.id, &"fixture-supervisor".into()).unwrap();
+}
+
 #[tokio::test]
 async fn an_approved_reminder_does_not_defer_an_active_goal() {
     let fixture = RealDaemonFixture::new();
+    crate::questions::configure_supervisor_fixture(&fixture, "local");
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
     let session = start_controlled_session(&fixture, &mut client).await;
@@ -280,9 +305,10 @@ async fn an_approved_reminder_does_not_defer_an_active_goal() {
     )
     .await;
 
+    continue_idle_goal(&fixture).await;
     let (continuing, context) = provider.request().await;
     assert_eq!(
-        count_user_text(&context, "Continue working toward the active goal."),
+        count_user_text(&context, "Verify the registrar now."),
         1,
         "{}",
         context["messages"]
