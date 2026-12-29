@@ -70,7 +70,8 @@ class Totals:
         self.poll_requests, self.poll_cost = 0, 0.0
         self.repeated, self.repeated_cost = 0, 0.0
         self.targets = collections.defaultdict(list)
-        self.seen = set()
+        self.seen_requests = set()
+        self.seen_waits = set()
         self.wait_results = collections.Counter()
         self.empty_wait_results = collections.Counter()
 
@@ -80,14 +81,16 @@ class Totals:
             message = entry["message"]
             role = message.get("role")
             if role == "assistant":
+                request_key = (entry["id"], timestamp)
                 calls = tool_calls(message)
                 batch = "standalone" if len(calls) == 1 else "multi-call"
                 waits.update(
-                    (call["id"], batch) for call in calls if call.get("name") == "wait_agent" and call.get("id")
+                    (call["id"], (request_key, batch))
+                    for call in calls if call.get("name") == "wait_agent" and call.get("id")
                 )
-                if entry["id"] in self.seen:
+                if request_key in self.seen_requests:
                     continue
-                self.seen.add(entry["id"])
+                self.seen_requests.add(request_key)
                 polls = [call for call in calls if is_poll(call)]
                 self.add_request(request_cost(message.get("usage") or {}), bool(polls), previous_was_poll)
                 previous_was_poll = bool(polls)
@@ -100,9 +103,15 @@ class Totals:
                 self.add_wait_result(message, waits)
 
     def add_wait_result(self, message, waits):
-        batch = waits.pop(message.get("toolCallId"), None)
-        if batch is None or message.get("isError") is not False:
+        call_id = message.get("toolCallId")
+        wait = waits.pop(call_id, None)
+        if wait is None or message.get("isError") is not False:
             return
+        request_key, batch = wait
+        wait_key = (request_key, call_id)
+        if wait_key in self.seen_waits:
+            return
+        self.seen_waits.add(wait_key)
         self.wait_results[batch] += 1
         if message.get("content") == [] and message.get("details", {}) == {}:
             self.empty_wait_results[batch] += 1

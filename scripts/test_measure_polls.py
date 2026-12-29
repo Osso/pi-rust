@@ -26,11 +26,12 @@ def result(call_id, **fields):
             "isError": False, "content": [], **fields}
 
 
-def write_session(path, entries):
+def write_session(path, entries, *, id_prefix=None):
+    id_prefix = path.stem if id_prefix is None else id_prefix
     with path.open("w", encoding="utf-8") as log:
         for index, (offset, message) in enumerate(entries):
             print(json.dumps({
-                "type": "message", "id": f"{path.stem}-{index}",
+                "type": "message", "id": f"{id_prefix}-{index}",
                 "timestamp": (START + timedelta(seconds=offset)).isoformat(),
                 "message": message,
             }), file=log)
@@ -68,6 +69,27 @@ class MeasurePollsTest(unittest.TestCase):
             "wait_agent standalone: 1 successful, 1 empty",
             "wait_agent multi-call: 2 successful, 1 empty",
         ])
+
+    def test_counts_copied_waits_once_even_if_one_fork_has_no_result(self):
+        request = assistant(call("shared"), call("original-only"), call("fork-only"))
+        write_session(self.root / "original.jsonl", [
+            (0, request), (1, result("shared")), (2, result("original-only")),
+        ], id_prefix="copied")
+        write_session(self.root / "fork.jsonl", [
+            (0, request), (1, result("shared")), (3, result("fork-only", content=[PRIVATE_TEXT])),
+        ], id_prefix="copied")
+
+        lines = self.report("2026-12-28")
+        self.assertEqual(lines[0], f"{self.root}: 1 requests, 0.0M token equivalents")
+        self.assertEqual(lines[-1], "  wait_agent multi-call: 3 successful, 2 empty")
+
+    def test_counts_distinct_requests_with_the_same_short_entry_id(self):
+        for offset in (0, 1):
+            write_session(self.root / f"session-{offset}.jsonl", [
+                (offset, assistant(PRIVATE_TEXT)),
+            ], id_prefix="short")
+
+        self.assertEqual(self.report("2026-12-28")[0], f"{self.root}: 2 requests, 0.0M token equivalents")
 
     def test_rejects_unmatched_results_and_requires_an_exact_empty_payload(self):
         write_session(self.root / "one.jsonl", enumerate([
