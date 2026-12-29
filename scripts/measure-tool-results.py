@@ -19,6 +19,8 @@ import json
 import pathlib
 import re
 
+from session_paths import newest_session_paths
+
 MISSING_NAME = re.compile(
     r"(NameError: name|No module named|ImportError: cannot import name|AttributeError: .* has no attribute) '([A-Za-z_][\w.]*)'"
 )
@@ -116,9 +118,8 @@ def main():
     failures = collections.defaultdict(list)
     missing = collections.Counter()
     attributes = collections.Counter()
-    for root in options.roots:
-        for path in root.rglob("*.jsonl"):
-            measure(path, options.since, tools, failures, missing, attributes)
+    for path in newest_session_paths(options.roots):
+        measure(path, options.since, tools, failures, missing, attributes)
 
     print(f"{'tool':34}{'calls':>7}{'failed':>7}{'cut':>6}{'hours':>8}{'kchars':>8}{'cap':>6}")
     for name, counts in sorted(tools.items(), key=lambda item: -item[1]["calls"]):

@@ -12,6 +12,8 @@ import pathlib
 import re
 import statistics
 
+from session_paths import newest_session_pairs
+
 KINDS = [
     ("cargo test", r"cargo\b.{0,300}?['\"\s](test|nextest)\b"),
     ("cargo other", r"cargo\b.{0,300}?['\"\s](clippy|check|build|run|rustc|doc)\b"),
@@ -80,20 +82,19 @@ def main():
     since = parse_time(options.since + "T00:00:00+00:00")
     kinds, folders, programs = (collections.defaultdict(list) for _ in range(3))
     seen = set()
-    for root in options.roots:
-        for path in root.rglob("*.jsonl"):
-            if path.stat().st_mtime < since.timestamp():
+    for root, path in newest_session_pairs(options.roots):
+        if path.stat().st_mtime < since.timestamp():
+            continue
+        folder = path.relative_to(root).parts[0]
+        for call_id, code, seconds in pyrun_calls(path, since):
+            if call_id in seen:
                 continue
-            folder = path.relative_to(root).parts[0]
-            for call_id, code, seconds in pyrun_calls(path, since):
-                if call_id in seen:
-                    continue
-                seen.add(call_id)
-                kind = kind_of(code)
-                kinds[kind].append(seconds)
-                folders[f"{folder[-24:]} {kind}"].append(seconds)
-                if kind in ("other program", "sleep or poll"):
-                    programs[f"{kind}: {program_of(code)}"].append(seconds)
+            seen.add(call_id)
+            kind = kind_of(code)
+            kinds[kind].append(seconds)
+            folders[f"{folder[-24:]} {kind}"].append(seconds)
+            if kind in ("other program", "sleep or poll"):
+                programs[f"{kind}: {program_of(code)}"].append(seconds)
     print_table("kind", kinds, options.top)
     print_table("folder and kind", folders, options.top)
     print_table("first program", programs, options.top)

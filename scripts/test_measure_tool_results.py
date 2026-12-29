@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).with_name('measure-tool-results.py')
+SCRIPT = Path(__file__).resolve().with_name('measure-tool-results.py')
 
 
 def write_transcript(path, messages, day=29):
@@ -25,7 +25,11 @@ def write_transcript(path, messages, day=29):
 
 def run_report(*args):
     output = io.StringIO()
-    with patch.object(sys, 'argv', [str(SCRIPT), *args]), redirect_stdout(output):
+    with (
+        patch.object(sys, 'argv', [str(SCRIPT), *args]),
+        patch.object(sys, 'path', [str(SCRIPT.parent), *sys.path]),
+        redirect_stdout(output),
+    ):
         runpy.run_path(str(SCRIPT), run_name='__main__')
     return output.getvalue()
 

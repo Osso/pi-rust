@@ -13,6 +13,8 @@ import pathlib
 import re
 import statistics
 
+from session_paths import newest_session_pairs
+
 POLL = re.compile(r"\bsleep\s*\(|\bsleep\s+[\d$]|['\"]sleep['\"]")
 TARGETS = [
     ("detached job log", r"detached-jobs|pi-pyrun-|output\.log"),
@@ -111,9 +113,12 @@ def main():
     parser.add_argument("--since", required=True, help="first day, YYYY-MM-DD (UTC)")
     options = parser.parse_args()
     since = parse_time(options.since + "T00:00:00+00:00")
-    for root in options.roots:
+    paths_by_root = {root: [] for root in options.roots}
+    for root, path in newest_session_pairs(options.roots):
+        paths_by_root[root].append(path)
+    for root, paths in paths_by_root.items():
         totals = Totals()
-        for path in root.rglob("*.jsonl"):
+        for path in paths:
             if path.stat().st_mtime >= since.timestamp():
                 totals.add_session(path, since)
         if totals.requests:

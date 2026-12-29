@@ -16,8 +16,8 @@ def session_key(path):
     return match[1].lower() if match else path.stem
 
 
-def newest_session_paths(roots):
-    """Keep the newest copy of each Pi UUID or arbitrary filename stem across all roots."""
+def newest_session_pairs(roots):
+    """Keep each newest transcript's (root, path) pair in scan order."""
     newest = {}
     for root in roots:
         for path in root.rglob("*.jsonl"):
@@ -25,5 +25,11 @@ def newest_session_paths(roots):
             mtime = path.stat().st_mtime_ns
             previous = newest.get(key)
             if previous is None or mtime >= previous[0]:
-                newest[key] = (mtime, path)
-    return [path for _, path in newest.values()]
+                newest.pop(key, None)
+                newest[key] = (mtime, root, path)
+    return [(root, path) for _, root, path in newest.values()]
+
+
+def newest_session_paths(roots):
+    """Keep the newest copy of each Pi UUID or arbitrary filename stem across all roots."""
+    return [path for _, path in newest_session_pairs(roots)]
