@@ -135,13 +135,10 @@ fn normalize_frame(normalizer: &Normalizer, line: &str) -> String {
 
     static MODIFIED: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r#""modified":"\d{4}-\d\d-\d\dT[^\"]+""#).unwrap());
-    static MISSING_ENTRY: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#""error":"Entry [0-9a-f]{8} not found""#).unwrap());
     static SESSION_PATH: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_<uuid>\.jsonl").unwrap());
     let line = normalizer.normalize(line).replace(":<duration>", ":\"<duration>\"");
     let line = MODIFIED.replace_all(&line, r#""modified":"<modified>""#);
-    let line = MISSING_ENTRY.replace_all(&line, r#""error":"Entry <entryId> not found""#);
     SESSION_PATH.replace_all(&line, "<sessionFileName>").into_owned()
 }
 

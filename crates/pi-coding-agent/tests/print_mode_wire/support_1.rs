@@ -561,15 +561,10 @@ pub(super) fn assert_rpc_client_response_golden(log: &Path, name: &str) {
     let root = log.parent().unwrap();
     let normalizer = Normalizer::default().path(root.to_str().unwrap(), "<tmp>");
     let wire = std::fs::read_to_string(log).unwrap();
-    let entry_id = regex::Regex::new(r#""(entryId|firstKeptEntryId)":"[0-9a-f]{8}""#).unwrap();
     let lines = wire
         .lines()
         .filter(|line| js_json::parse_lossless(*line).unwrap()["type"] == JsValue::String("response".into()))
-        .map(|line| {
-            entry_id
-                .replace_all(&normalizer.normalize(line), r#""$1":"<entryId>""#)
-                .into_owned()
-        })
+        .map(|line| normalizer.normalize(line))
         .collect::<Vec<_>>();
     mode_harness::assert_golden(&format!("print_mode_wire/rpc_client_{name}"), &lines);
 }

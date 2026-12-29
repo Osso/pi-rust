@@ -241,10 +241,10 @@ impl Normalizer {
             line = line.replace(path, placeholder);
         }
         line = replace_timestamps(&line);
+        line = replace_entry_ids(&line);
         line = replace_uuids(&line);
         line = replace_session_file(&line);
         line = replace_export_path(&line);
-        line = replace_entry_ids(&line);
         line
     }
 }
@@ -303,9 +303,36 @@ fn replace_export_path(line: &str) -> String {
 }
 
 fn replace_entry_ids(line: &str) -> String {
+    const ENTRY_ID: &str = r"[0-9a-f]{8}(?:-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?";
     static ENTRY: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#""(id|parentId|leafId)":"[0-9a-f]{8}""#).expect("entry id regex"));
-    ENTRY.replace_all(line, r#""$1":"<entryId>""#).into_owned()
+        LazyLock::new(|| regex::Regex::new(&format!(r#""id":"{ENTRY_ID}","parentId":"#)).expect("entry id regex"));
+    static REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(r#""(parentId|leafId|entryId|firstKeptEntryId)":"{ENTRY_ID}""#))
+            .expect("entry reference regex")
+    });
+    static MISSING_ENTRY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(r#""error":"Entry {ENTRY_ID} not found""#)).expect("missing entry regex")
+    });
+    let line = ENTRY.replace_all(line, r#""id":"<entryId>","parentId":"#);
+    let line = REFERENCE.replace_all(&line, r#""$1":"<entryId>""#);
+    MISSING_ENTRY
+        .replace_all(&line, r#""error":"Entry <entryId> not found""#)
+        .into_owned()
+}
+
+#[test]
+fn normalizes_entry_ids_without_relabeling_request_or_session_ids() {
+    let line = concat!(
+        r#"{"id":"aaaaaaaa-0000-4000-8000-000000000001","sessionId":"bbbbbbbb-0000-7000-8000-000000000002","#,
+        r#""entries":[{"id":"cccccccc","parentId":null},{"id":"dddddddd-0000-4000-8000-000000000003","parentId":"cccccccc"}],"#,
+        r#""leafId":"dddddddd-0000-4000-8000-000000000003"}"#,
+    );
+    let expected = concat!(
+        r#"{"id":"<uuid>","sessionId":"<uuid>","#,
+        r#""entries":[{"id":"<entryId>","parentId":null},{"id":"<entryId>","parentId":"<entryId>"}],"#,
+        r#""leafId":"<entryId>"}"#,
+    );
+    assert_eq!(Normalizer::default().normalize(line), expected);
 }
 
 /// Creates a package directory of a fixed path length so documentation paths,
