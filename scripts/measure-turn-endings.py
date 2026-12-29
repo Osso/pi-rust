@@ -17,6 +17,7 @@ first_plain_*      same plain categories, first observed plain reply per user or
 import argparse
 import base64
 import collections
+from datetime import datetime, timezone
 import json
 import pathlib
 import re
@@ -35,7 +36,12 @@ def is_narration(block):
         return False
 
 
-def read_messages(path, since):
+def iso_time(text):
+    value = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def read_messages(path, since, until):
     """Yields each message with its entry ID and the kind of session it belongs to at that point."""
     kind = "main"
     with path.open(errors="replace") as lines:
@@ -48,8 +54,12 @@ def read_messages(path, since):
                 kind = "child"
             elif kind != "child" and entry.get("customType") in GOAL_KINDS:
                 kind = GOAL_KINDS[entry["customType"]]
-            if entry.get("timestamp", "") < since:
-                continue
+            if since or until:
+                if not entry.get("timestamp"):
+                    continue
+                timestamp = iso_time(entry["timestamp"])
+                if (since and timestamp < since) or (until and timestamp >= until):
+                    continue
             if entry.get("type") == "message":
                 yield entry["id"], entry["message"], kind
             elif entry.get("type") == "custom_message" and entry.get("customType") == "supervisor":
@@ -97,8 +107,8 @@ def classify_end(message):
     return "end_narrated" if any(map(is_narration, message["content"])) else None
 
 
-def measure(path, since, counts, works_on):
-    messages = list(read_messages(path, since))
+def measure(path, since, counts, works_on, until=None):
+    messages = list(read_messages(path, since, until))
     first_plain = True
     for index, (entry_id, message, session_kind) in enumerate(messages):
         if message["role"] in ("user", "supervisor"):
@@ -130,14 +140,15 @@ def measure(path, since, counts, works_on):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("sessions", type=pathlib.Path, nargs="+", help="session directories, searched recursively")
-    parser.add_argument("--since", default="", help="ignore entries before this ISO time")
+    parser.add_argument("--since", type=iso_time, help="include entries from this ISO time (default zone UTC)")
+    parser.add_argument("--until", type=iso_time, help="exclude entries at or after this ISO time (default zone UTC)")
     parser.add_argument("--list", action="store_true", help="also list the plain_then_work entries with their number of later tool calls")
     arguments = parser.parse_args()
     counts = collections.defaultdict(collections.Counter)
     works_on = []
     files = newest_session_paths(arguments.sessions)
     for path in files:
-        measure(path, arguments.since, counts, works_on)
+        measure(path, arguments.since, counts, works_on, arguments.until)
     print(f"{len(files)} files")
     for (session_kind, model), numbers in sorted(counts.items()):
         print(session_kind, model, dict(sorted(numbers.items())))

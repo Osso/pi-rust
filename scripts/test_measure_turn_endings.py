@@ -62,6 +62,24 @@ class TurnEndings(unittest.TestCase):
         self.assertEqual(messages.splitlines()[1::2], ['    Message from newest.', '    Message from notes.'])
         self.assertEqual(messages.splitlines()[-1], '2 messages in 2 files')
 
+    def test_adjacent_windows_split_at_exact_millisecond(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'session.jsonl'
+            entries = [
+                {'id': model, 'timestamp': f'2026-12-27T12:{minute}Z', 'type': 'message',
+                 'message': {'role': 'assistant', 'model': model, 'stopReason': 'stop',
+                             'content': [{'type': 'text', 'text': 'Done.'}]}}
+                for model, minute in [('before', '27:59.999'), ('after', '28:00.000')]
+            ]
+            path.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+            for flag, expected in [('--until', 'before'), ('--since', 'after')]:
+                output = subprocess.check_output([
+                    sys.executable, SCRIPTS / 'measure-turn-endings.py', directory, flag, '2026-12-27T12:28:00Z',
+                ], text=True)
+                self.assertEqual(output.splitlines(), [
+                    '1 files', f"main {expected} {{'first_plain_ends': 1, 'plain_ends': 1}}",
+                ])
+
     def test_supervisor_starts_another_turn(self):
         reply = {'type': 'message', 'message': {'role': 'assistant', 'model': 'opus', 'stopReason': 'stop',
                                                'content': [{'type': 'text', 'text': 'Done.'}]}}
