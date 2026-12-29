@@ -58,6 +58,9 @@ impl ResourceLoader for FailAtResourceDisplay {
     fn get_rules_content(&self) -> Option<JsString> {
         None
     }
+    fn refresh_rules(&self) -> Result<(), JsString> {
+        self.inner.refresh_rules()
+    }
     fn get_system_prompt(&self) -> Option<JsString> {
         self.inner.get_system_prompt()
     }

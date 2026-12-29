@@ -55,6 +55,10 @@ impl ResourceLoader for StaticResourceLoader {
         self.rules_content.clone()
     }
 
+    fn refresh_rules(&self) -> Result<(), JsString> {
+        Ok(())
+    }
+
     fn get_system_prompt(&self) -> Option<JsString> {
         self.system_prompt.clone()
     }

@@ -190,6 +190,8 @@ pub trait ResourceLoader: Send + Sync {
     fn get_agents_files(&self) -> LoadedAgentsFiles;
     fn get_rules_files(&self) -> LoadedRulesFiles;
     fn get_rules_content(&self) -> Option<JsString>;
+    /// Updates only the loaded rules, using the current scope and project trust.
+    fn refresh_rules(&self) -> Result<(), JsString>;
     fn get_system_prompt(&self) -> Option<JsString>;
     fn get_append_system_prompt(&self) -> Vec<JsString>;
     fn extend_resources(&self, paths: ResourceExtensionPaths) -> Result<(), JsString>;
@@ -301,6 +303,12 @@ pub struct DefaultResourceLoaderOptions {
     pub append_system_prompt_override: Option<AppendSystemPromptOverride>,
 }
 
+#[derive(Clone, Default)]
+struct LoadedRules {
+    files: Vec<RuleFile>,
+    content: Option<JsString>,
+}
+
 #[derive(Clone)]
 struct ResourceLoaderState {
     extensions_result: LoadExtensionsResult,
@@ -311,8 +319,7 @@ struct ResourceLoaderState {
     themes: Vec<Theme>,
     theme_diagnostics: Vec<ResourceDiagnostic>,
     agents_files: Vec<ContextFile>,
-    rules_files: Vec<RuleFile>,
-    rules_content: Option<JsString>,
+    rules: LoadedRules,
     system_prompt: Option<JsString>,
     append_system_prompt: Vec<JsString>,
     last_skill_paths: Vec<JsString>,
@@ -340,8 +347,7 @@ impl Default for ResourceLoaderState {
             themes: Vec::new(),
             theme_diagnostics: Vec::new(),
             agents_files: Vec::new(),
-            rules_files: Vec::new(),
-            rules_content: None,
+            rules: LoadedRules::default(),
             system_prompt: None,
             append_system_prompt: Vec::new(),
             last_skill_paths: Vec::new(),
@@ -629,12 +635,19 @@ impl ResourceLoader for DefaultResourceLoader {
 
     fn get_rules_files(&self) -> LoadedRulesFiles {
         LoadedRulesFiles {
-            rules_files: self.state().rules_files.clone(),
+            rules_files: self.state().rules.files.clone(),
         }
     }
 
     fn get_rules_content(&self) -> Option<JsString> {
-        self.state().rules_content.clone()
+        self.state().rules.content.clone()
+    }
+
+    fn refresh_rules(&self) -> Result<(), JsString> {
+        let mut rules = LoadedRules::default();
+        self.load_rules_into(&mut rules)?;
+        self.state().rules = rules;
+        Ok(())
     }
 
     fn get_system_prompt(&self) -> Option<JsString> {

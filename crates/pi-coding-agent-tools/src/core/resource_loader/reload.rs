@@ -42,7 +42,7 @@ impl DefaultResourceLoader {
         self.publish_reload_step(self.load_prompts_into(&mut state, &resource_sets), &state)?;
         self.publish_reload_step(self.load_themes_into(&mut state, &resource_sets), &state)?;
         self.publish_reload_step(self.load_agents_files_into(&mut state), &state)?;
-        self.publish_reload_step(self.load_rules_into(&mut state), &state)?;
+        self.publish_reload_step(self.load_rules_into(&mut state.rules), &state)?;
         self.load_system_prompts_into(&mut state);
 
         state.loaded = true;
@@ -300,16 +300,19 @@ impl DefaultResourceLoader {
         Ok(())
     }
 
-    fn load_rules_into(&self, state: &mut ResourceLoaderState) -> Result<(), JsString> {
+    pub(super) fn load_rules_into(&self, rules: &mut LoadedRules) -> Result<(), JsString> {
         let global_rules_dir = node_join(&self.agent_dir, "rules");
         let mut rules_files = load_rule_scope_files(&global_rules_dir, self.rules_scope)?;
         if self.settings().is_project_trusted() {
             let project_rules_dir = node_join(node_join(&self.cwd, &package_config().config_dir_name), "rules");
             rules_files.extend(load_rule_scope_files(&project_rules_dir, self.rules_scope)?);
         }
-        state.rules_content = (!rules_files.is_empty())
+        let content = (!rules_files.is_empty())
             .then(|| JsString::join(rules_files.iter().map(|file| file.content.clone()), "\n\n"));
-        state.rules_files = rules_files;
+        *rules = LoadedRules {
+            files: rules_files,
+            content,
+        };
         Ok(())
     }
 

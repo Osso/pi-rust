@@ -135,26 +135,36 @@ async fn project_rules_load_only_when_trusted() {
 }
 
 #[tokio::test]
-async fn rules_reload_from_disk() {
+async fn rules_refresh_from_disk_without_reloading_other_resources() {
     let temp = TempDir::new().unwrap();
     let agent_dir = temp.path().join("agent");
     let cwd = temp.path().join("project");
+    let rule_path = agent_dir.join("rules/rule.md");
+    let system_prompt_path = agent_dir.join("SYSTEM.md");
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(agent_dir.join("rules")).unwrap();
-    std::fs::write(agent_dir.join("rules/rule.md"), "First rule.").unwrap();
+    std::fs::write(&rule_path, "First rule.").unwrap();
+    std::fs::write(&system_prompt_path, "Original system prompt.").unwrap();
 
     let resource_loader = loader(&cwd, &agent_dir, true);
     resource_loader.reload().await.unwrap();
-    assert_eq!(
-        resource_loader.get_rules_content().as_ref(),
-        Some(&JsString::from("First rule."))
-    );
+    assert_eq!(resource_loader.get_rules_content(), Some("First rule.".into()));
 
-    std::fs::write(agent_dir.join("rules/rule.md"), "Updated rule.").unwrap();
-    resource_loader.reload().await.unwrap();
+    std::fs::write(&rule_path, "Updated rule.").unwrap();
+    std::fs::write(&system_prompt_path, "Updated system prompt.").unwrap();
+    resource_loader.refresh_rules().unwrap();
+    assert_eq!(resource_loader.get_rules_content(), Some("Updated rule.".into()));
+    let rules = resource_loader.get_rules_files();
+    assert_eq!(rules.rules_files.len(), 1);
+    assert_eq!(rules.rules_files[0].content, JsString::from("Updated rule."));
+
+    std::fs::remove_file(&rule_path).unwrap();
+    resource_loader.refresh_rules().unwrap();
+    assert_eq!(resource_loader.get_rules_content(), None);
+    assert!(resource_loader.get_rules_files().rules_files.is_empty());
     assert_eq!(
-        resource_loader.get_rules_content().as_ref(),
-        Some(&JsString::from("Updated rule."))
+        resource_loader.get_system_prompt(),
+        Some("Original system prompt.".into())
     );
 }
 
