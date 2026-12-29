@@ -208,7 +208,9 @@ fn has_scheduled_resume(session_id: Option<&JsString>) -> Result<bool, JsString>
     let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
     let schedules =
         crate::core::session_control_db::list_scheduled_resumes(&db).map_err(|error| error.message().clone())?;
-    Ok(schedules.iter().any(|row| &row.session_id == session_id))
+    Ok(schedules
+        .iter()
+        .any(|row| &row.session_id == session_id && !row.reminder))
 }
 
 pub(super) async fn verify_worker_start(

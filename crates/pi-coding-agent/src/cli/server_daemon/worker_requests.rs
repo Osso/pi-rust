@@ -232,7 +232,8 @@ fn schedule_request(
         .clone()
         .ok_or_else(|| io::Error::other("Missing session path"))?;
     let reply = super::scheduled_resume::request(sender.session_id, path, method, payload)?;
-    source.lock().expect("worker lock").waits_for_schedule = method == "schedule_resume";
+    source.lock().expect("worker lock").waits_for_schedule =
+        method == "schedule_resume" && payload["reminder"].as_bool() != Some(true);
     Ok(reply)
 }
 

@@ -13,6 +13,8 @@ use std::{collections::HashMap, io};
 struct Schedule {
     at: String,
     prompt: JsString,
+    #[serde(default)]
+    reminder: bool,
 }
 
 pub(super) fn request(
@@ -24,13 +26,17 @@ pub(super) fn request(
     let db = control_db_path().map_err(io::Error::other)?;
     if method == "has_scheduled_resume" {
         let schedules = list_scheduled_resumes(&db).map_err(io::Error::other)?;
-        return Ok(JsValue::Bool(schedules.iter().any(|row| row.session_id == session_id)));
+        return Ok(JsValue::Bool(
+            schedules
+                .iter()
+                .any(|row| row.session_id == session_id && !row.reminder),
+        ));
     }
     if method == "cancel_scheduled_resume" {
         cancel_scheduled_resume(&db, &session_id).map_err(io::Error::other)?;
         return Ok(JsValue::Null);
     }
-    let Schedule { at, prompt } = js_json::from_value(payload).map_err(io::Error::other)?;
+    let Schedule { at, prompt, reminder } = js_json::from_value(payload).map_err(io::Error::other)?;
     let due_ms = at
         .parse::<jiff::Timestamp>()
         .map_err(|_| io::Error::other("Expected a timestamp with Z or a UTC offset"))?
@@ -45,6 +51,7 @@ pub(super) fn request(
         session_path,
         due_ms,
         prompt,
+        reminder,
     };
     schedule_resume(&db, &row).map_err(io::Error::other)?;
     Ok(JsValue::Null)
@@ -56,7 +63,9 @@ pub(super) async fn tick(state: &ServerState) -> io::Result<HashMap<JsString, Js
     let now = jiff::Timestamp::now().as_millisecond();
     for row in list_scheduled_resumes(&db).map_err(io::Error::other)? {
         if row.due_ms > now {
-            waiting.insert(row.session_id, row.session_path);
+            if !row.reminder {
+                waiting.insert(row.session_id, row.session_path);
+            }
         } else if let Err(error) = deliver(state, &db, &row).await {
             eprintln!(
                 "pi server: scheduled resume {}: {error}",

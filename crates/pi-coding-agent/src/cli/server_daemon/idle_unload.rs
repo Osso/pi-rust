@@ -13,10 +13,10 @@ use crate::cli::server_session_agents::read_active_session_agents;
 use crate::cli::server_stall_log::{watch_call, watch_polls};
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_idle_unload_on_start,
-    has_pending_supervisor_requests, list_idle_unloaded_session_ids, list_pending_runtime_mailbox_session_ids,
-    list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
-    write_session_stop_reason,
+    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, ScheduledResume, SessionCapability,
+    clear_idle_unload_on_start, has_pending_supervisor_requests, list_idle_unloaded_session_ids,
+    list_pending_runtime_mailbox_session_ids, list_resume_session_metadata, list_session_capability,
+    read_session_capability, read_session_metadata, write_session_stop_reason,
 };
 use crate::core::session_manager::is_running_goal;
 
@@ -470,7 +470,7 @@ async fn stop_if_idle(
     // Never hold the daemon-wide activity lock while waiting on a worker RPC.
     check_worker_loop(worker).await?;
     still_idle(worker, path, id, db, mode)?;
-    let wake_at_ms = scheduled_wake(db, id, path)?;
+    let wake_at_ms = scheduled_wake(db, id, path)?.map(|row| row.due_ms);
     crate::cli::server_command_handlers::compact_before_stop(worker, wake_at_ms).await;
     let _activity = lock_session_activity().await;
     if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
@@ -492,12 +492,11 @@ async fn stop_if_idle(
     Ok(())
 }
 
-fn scheduled_wake(db: &JsString, id: &JsString, path: &JsString) -> Result<Option<i64>, String> {
+fn scheduled_wake(db: &JsString, id: &JsString, path: &JsString) -> Result<Option<ScheduledResume>, String> {
     let pending = crate::core::session_control_db::list_scheduled_resumes(db).map_err(|error| error.to_string())?;
     Ok(pending
         .into_iter()
-        .find(|row| &row.session_id == id && &row.session_path == path)
-        .map(|row| row.due_ms))
+        .find(|row| &row.session_id == id && &row.session_path == path))
 }
 
 /// Re-read the same blockers under the activity lock before stopping a worker.
@@ -517,7 +516,7 @@ fn still_idle(
         }
         Unload::Automatic { .. } => Unload::Automatic { keep_open: false },
         Unload::Scheduled { .. } => {
-            if scheduled_wake(db, id, path)?.is_none() {
+            if scheduled_wake(db, id, path)?.is_none_or(|row| row.reminder) {
                 return Err("schedule cancelled".into());
             }
             mode
