@@ -40,15 +40,16 @@ def read_agent_types(path):
     return types
 
 
-def read_child(path):
-    """First spawn position, requests and input tokens of a sub-agent transcript; None for a main session."""
+def read_child(path, since):
+    """Read requests only for children started on or after the cutoff day."""
     with path.open(errors="replace") as lines:
         entries = read_entries(lines)
         header = next(entries, {})
-        if not header.get("parentSession"):
+        day = header.get("timestamp", "")[:10]
+        if not header.get("parentSession") or day < since:
             return None
         child = {
-            "day": header.get("timestamp", "")[:10],
+            "day": day,
             "parent": session_key(Path(header["parentSession"])),
             "calls": 0,
             "first_spawn": None,
@@ -88,8 +89,8 @@ def main():
     types = {}
     groups = collections.defaultdict(list)
     for path in paths.values():
-        child = read_child(path)
-        if child and child["requests"] and child["day"] >= options.since:
+        child = read_child(path, options.since)
+        if child and child["requests"]:
             parent = child["parent"]
             if parent in paths and parent not in types:
                 types[parent] = read_agent_types(paths[parent])

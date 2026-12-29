@@ -12,8 +12,8 @@ DAY = "2026-12-29"
 PARENT_ID = "01a28a75-50a2-7982-a9f3-b64623353831"
 
 
-def write_session(path, *entries, session_id, parent=None):
-    header = {"type": "session", "id": session_id, "timestamp": f"{DAY}T00:00:00Z"}
+def write_session(path, *entries, session_id, parent=None, day=DAY):
+    header = {"type": "session", "id": session_id, "timestamp": f"{day}T00:00:00Z"}
     if parent is not None:
         header["parentSession"] = str(parent)
     with path.open("w", encoding="utf-8") as lines:
@@ -72,6 +72,10 @@ class NestedExploreReport(unittest.TestCase):
                     session_id=session_id,
                     parent=root / "old-project" / original,
                 )
+            write_session(
+                project / 'earlier.jsonl', message('assistant', model='earlier', content=[]),
+                session_id='earlier', parent=original, day='2026-12-28',
+            )
             output = subprocess.check_output(
                 [sys.executable, "-B", str(SCRIPT), str(project), str(archive), "--since", DAY], text=True,
             )
