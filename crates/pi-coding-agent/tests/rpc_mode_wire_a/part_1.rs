@@ -613,8 +613,8 @@ fn daemon_worker_only_empty_schedule_resume_cancels() {
         json!({"reminder":false}),
         json!({"at":"2099-01-01T14:00:00-06:00","reminder":true}),
         json!({"prompt":"Check the result","reminder":true}),
-        json!({"at":"2099-01-01T14:00:00-06:00","prompt":"Check the result","reminder":"true"}),
-        json!({"at":null,"prompt":null}),
+        json!({"at":"2099-01-01T14:00:00-06:00","prompt":"Check the result","reminder":"sometimes"}),
+        json!({"at":null}),
     ];
     let mut responses = invalid
         .iter()
