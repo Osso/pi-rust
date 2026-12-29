@@ -524,14 +524,11 @@ const RESUME_TOOL_ALLOWLIST: (&str, &str) = ("PI_HARNESS_TOOLS_JSON", r#"["sched
 fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
     let params = json!({"at":"2099-01-01T14:00:00-06:00", "prompt":"Continue the task"});
     let responses = json!([
-        {"tool":{"name":"schedule_resume","id":"schedule-call","arguments":params}},
+        resume_tool_call("schedule-call", &params),
         {"text":"I will resume later.","endTurn":"Scheduled","toolId":"end-scheduled"},
         {"text":"Working now.","endTurn":"Answered","toolId":"end-resident"}
     ]);
-    let (mut session, _root) = Session::start_with_responses(
-        &[("PI_SERVER_WORKER", "1"), RESUME_TOOL_ALLOWLIST],
-        &responses.to_string(),
-    );
+    let (mut session, _root) = start_schedule_resume_fixture(responses);
     assert_success(&session.command(json!({"id":"first", "type":"prompt", "message":"Resume later"})));
     let schedule = respond_to_resume_request(&mut session, "schedule_resume");
     assert_eq!(schedule["payload"], params);
@@ -553,12 +550,116 @@ fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
 }
 
 #[test]
+fn daemon_worker_reminder_replaces_deferral_without_pausing() {
+    let at = "2099-01-01T14:00:00-06:00";
+    let deferral = json!({"at":at,"prompt":"Continue the task","reminder":false});
+    let reminder = json!({"at":at,"prompt":"Check the result","reminder":true});
+    let responses = json!([
+        resume_tool_call("deferral", &deferral),
+        resume_tool_call("reminder", &reminder),
+        {"text":"Reminder set.","endTurn":"Scheduled","toolId":"end-reminder"},
+        {"text":"Still working.","endTurn":"Answered","toolId":"end-resident"}
+    ]);
+    let (mut session, _root) = start_schedule_resume_fixture(responses);
+    assert_success(&session.command(json!({"id":"first","type":"prompt","message":"Set a reminder"})));
+    let request = respond_to_resume_request(&mut session, "schedule_resume");
+    assert_eq!(request["payload"], json!({"at":at,"prompt":"Continue the task"}));
+    let request = respond_to_resume_request(&mut session, "schedule_resume");
+    assert_eq!(request["payload"], reminder);
+    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    assert_persisted_reminder_does_not_defer(&mut session);
+
+    session.send(r#"{"id":"next","type":"prompt","message":"Keep working"}"#);
+    let next = session
+        .rust
+        .wait_for(|line| line.contains("\"id\":\"next\"") || line.contains("\"type\":\"worker_request\""));
+    assert_success(&next);
+    session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_end\"") && line.contains("Still working."));
+    finish_schedule_resume_fixture(session);
+}
+
+fn assert_persisted_reminder_does_not_defer(session: &mut Session) {
+    use pi_agent_core::agent::types::AgentMessage;
+    use pi_ai::types::ToolResultContent;
+    use pi_coding_agent::core::extensions::types::last_turn_scheduled_resume;
+    use pi_coding_agent::core::session_manager::SessionManager;
+
+    let state = session.command(json!({"id":"state","type":"get_state"}));
+    assert_success(&state);
+    let state: Value = serde_json::from_str(&state).unwrap();
+    let path = state["data"]["sessionFile"].as_str().expect("transcript path");
+    let transcript = SessionManager::open_read_only(&path.into(), None).unwrap();
+    let context = transcript.build_session_context();
+    let reminder = context.messages.iter().find_map(|message| match message {
+        AgentMessage::ToolResult(result) if result.tool_call_id == "reminder" => Some(result),
+        _ => None,
+    });
+    let reminder = reminder.expect("persisted reminder result");
+    assert!(!reminder.is_error);
+    assert_eq!(reminder.details, Some(pi_js_compat::js_json!({"reminder":true})));
+    let [ToolResultContent::Text(text)] = reminder.content.as_slice() else {
+        panic!("Expected one text result: {reminder:?}");
+    };
+    assert!(text.text.to_utf8_lossy().starts_with("Reminder scheduled."));
+    assert!(!last_turn_scheduled_resume(context.messages.iter().rev()));
+}
+
+#[test]
+fn daemon_worker_only_empty_schedule_resume_cancels() {
+    let invalid = [
+        json!({"reminder":true}),
+        json!({"reminder":false}),
+        json!({"at":"2099-01-01T14:00:00-06:00","reminder":true}),
+        json!({"prompt":"Check the result","reminder":true}),
+        json!({"at":"2099-01-01T14:00:00-06:00","prompt":"Check the result","reminder":"true"}),
+        json!({"at":null,"prompt":null}),
+    ];
+    let mut responses = invalid
+        .iter()
+        .enumerate()
+        .map(|(index, args)| resume_tool_call(&format!("invalid-{index}"), args))
+        .collect::<Vec<_>>();
+    responses.extend([
+        resume_tool_call("cancel", &json!({})),
+        json!({"text":"No follow-up needed.","endTurn":"Done","toolId":"end-cancel"}),
+    ]);
+    let (mut session, _root) = start_schedule_resume_fixture(json!(responses));
+    assert_success(&session.command(json!({"id":"first","type":"prompt","message":"Cancel the follow-up"})));
+    for index in 0..invalid.len() {
+        let line = session.rust.wait_for(|line| {
+            line.contains("\"type\":\"tool_execution_end\"") || line.contains("\"type\":\"worker_request\"")
+        });
+        let event: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(event["toolCallId"], format!("invalid-{index}"), "{event}");
+        assert_eq!(event["isError"], true, "{event}");
+    }
+    let cancel = respond_to_resume_request(&mut session, "cancel_scheduled_resume");
+    assert_eq!(cancel["payload"], json!({}));
+    session.rust.wait_for(|line| line.contains("No schedule waits now."));
+    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    finish_schedule_resume_fixture(session);
+}
+
+fn resume_tool_call(id: &str, arguments: &Value) -> Value {
+    json!({"tool":{"name":"schedule_resume","id":id,"arguments":arguments}})
+}
+
+#[test]
 fn schedule_resume_is_absent_without_the_daemon_worker_pipe() {
     let (mut session, _root) = Session::start_with(&[RESUME_TOOL_ALLOWLIST]);
     let tools = session.command(json!({"id":"tools", "type":"get_tools"}));
     assert_success(&tools);
     assert!(!tools.contains("schedule_resume"), "{tools}");
     finish_schedule_resume_fixture(session);
+}
+
+fn start_schedule_resume_fixture(responses: Value) -> (Session, TempDir) {
+    Session::start_with_responses(
+        &[("PI_SERVER_WORKER", "1"), RESUME_TOOL_ALLOWLIST],
+        &responses.to_string(),
+    )
 }
 
 fn finish_schedule_resume_fixture(session: Session) {

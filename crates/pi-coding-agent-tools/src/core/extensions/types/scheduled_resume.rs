@@ -61,14 +61,14 @@ pub async fn refresh_worker_resume_schedule(session_id: &JsString) -> Result<(),
     Ok(())
 }
 
-/// A schedule that the last user turn made and did not cancel suppresses startup continuation. The
-/// daemon delivers the next prompt, even if the previous worker exited before calling `end_turn`.
+/// Only a deferral from the last user turn suppresses startup continuation. A reminder or
+/// cancellation replaces that deferral, even if the worker exited before calling `end_turn`.
 pub fn last_turn_scheduled_resume<'a>(messages: impl Iterator<Item = &'a AgentMessage>) -> bool {
     messages
         .take_while(|message| !matches!(message, AgentMessage::User(_)))
         .find_map(|message| match message {
             AgentMessage::ToolResult(result) if result.tool_name == SCHEDULE_RESUME_TOOL && !result.is_error => {
-                Some(!is_cancellation(result))
+                Some(!(is_cancellation(result) || is_reminder(result)))
             }
             _ => None,
         })
@@ -79,59 +79,82 @@ fn is_cancellation(result: &ToolResultMessage) -> bool {
     matches!(result.content.as_slice(), [ToolResultContent::Text(text)] if text.text == CANCELLED_TEXT)
 }
 
+fn is_reminder(result: &ToolResultMessage) -> bool {
+    result.details.as_ref().and_then(|details| details.get("reminder")) == Some(&JsValue::Bool(true))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScheduleResumeParams {
-    at: Option<JsString>,
-    prompt: Option<JsString>,
+    at: JsString,
+    prompt: JsString,
+    #[serde(default)]
+    reminder: bool,
+}
+
+impl ScheduleResumeParams {
+    fn payload(&self) -> JsValue {
+        let Self { at, prompt, reminder } = self;
+        if *reminder {
+            pi_js_compat::js_json!({"at":at,"prompt":prompt,"reminder":true})
+        } else {
+            pi_js_compat::js_json!({"at":at,"prompt":prompt})
+        }
+    }
 }
 
 async fn schedule_resume(session_id: JsString, params: JsValue) -> Result<AgentToolResult, HandlerError> {
-    let params: ScheduleResumeParams = pi_js_compat::js_json::from_value(&params)
-        .map_err(|error| HandlerError::new(format!("Invalid schedule_resume arguments: {error}")))?;
     let pipe = WORKER_PIPE
         .get()
         .ok_or_else(|| HandlerError::new("schedule_resume requires a daemon worker"))?;
     let resume = &pipe.scheduled_resume;
     let _request = resume.request.lock().await;
-    let (at, prompt) = match (params.at, params.prompt) {
-        (Some(at), Some(prompt)) => (at, prompt),
-        (None, None) => {
-            pipe.rpc
-                .request("cancel_scheduled_resume", pi_js_compat::js_json!({}))
-                .await
-                .map_err(HandlerError::new)?;
-            *resume.paused_session() = None;
-            return Ok(crate::core::tools::result::text_result(CANCELLED_TEXT, JsValue::Null));
-        }
-        _ => {
-            return Err(HandlerError::new(
-                "schedule_resume needs both at and prompt, or neither to cancel",
-            ));
-        }
-    };
-    let payload = pi_js_compat::js_json!({"at":at,"prompt":prompt});
+    if params.as_object().is_some_and(|args| args.is_empty()) {
+        return cancel_schedule_resume(pipe).await;
+    }
+    let params: ScheduleResumeParams = pi_js_compat::js_json::from_value(&params)
+        .map_err(|error| HandlerError::new(format!("Invalid schedule_resume arguments: {error}")))?;
     pipe.rpc
-        .request(SCHEDULE_RESUME_TOOL, payload)
+        .request(SCHEDULE_RESUME_TOOL, params.payload())
         .await
         .map_err(HandlerError::new)?;
-    *resume.paused_session() = Some(session_id);
-    Ok(crate::core::tools::result::text_result(
+    *resume.paused_session() = (!params.reminder).then_some(session_id);
+    Ok(schedule_resume_result(params.reminder))
+}
+
+async fn cancel_schedule_resume(pipe: &WorkerPipe) -> Result<AgentToolResult, HandlerError> {
+    pipe.rpc
+        .request("cancel_scheduled_resume", pi_js_compat::js_json!({}))
+        .await
+        .map_err(HandlerError::new)?;
+    *pipe.scheduled_resume.paused_session() = None;
+    Ok(crate::core::tools::result::text_result(CANCELLED_TEXT, JsValue::Null))
+}
+
+fn schedule_resume_result(reminder: bool) -> AgentToolResult {
+    if reminder {
+        return crate::core::tools::result::text_result(
+            "Reminder scheduled. Work and automatic goal continuation can continue while it waits.",
+            pi_js_compat::js_json!({"reminder":true}),
+        );
+    }
+    crate::core::tools::result::text_result(
         "Scheduled. Only the work that needs this time waits. Do all other work of the request or goal now, in this turn: the goal does not continue by itself while the schedule waits. When no such work remains, tell the user what waits and end the turn. A message that arrives before that time does not change this schedule. If the follow-up becomes unnecessary, call schedule_resume without arguments to cancel.",
         JsValue::Null,
-    ))
+    )
 }
 
 pub fn worker_resume_tool(session_id: JsString) -> ToolDefinition {
     ToolDefinition {
         name: SCHEDULE_RESUME_TOOL.to_owned(),
         label: "Schedule Resume".into(),
-        description: "Schedule this session to resume at an absolute RFC3339 date and time with an offset. Supply the prompt for that turn. Use it only for work that must wait for that time, after all other work is done: an active goal does not continue by itself while a schedule waits. A new call replaces the waiting schedule; a call without arguments cancels it.".into(),
+        description: "Schedule a follow-up prompt. By default, only work that needs the scheduled time waits; finish other work now. The goal does not continue automatically while it waits. Use reminder: true to keep the goal running. A new schedule replaces the previous one; {} cancels.".into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
                 "at": {"type": "string", "format": "date-time", "description": "Absolute RFC3339 date and time, including offset"},
-                "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank prompt to deliver when this session resumes"}
+                "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank follow-up prompt"},
+                "reminder": {"type": "boolean", "default": false, "description": "Do not defer the goal. Requires at and prompt."}
             },
             "additionalProperties": false
         }),
