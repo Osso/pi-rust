@@ -241,12 +241,26 @@ impl Normalizer {
             line = line.replace(path, placeholder);
         }
         line = replace_timestamps(&line);
+        line = replace_prompt_inputs(&line);
         line = replace_entry_ids(&line);
         line = replace_uuids(&line);
         line = replace_session_file(&line);
         line = replace_export_path(&line);
         line
     }
+}
+
+// The session date and temporary checkout path also affect the provider prefix hash.
+fn replace_prompt_inputs(line: &str) -> String {
+    static DATE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"("childAgent":(?:true|false),"date":")\d{4}-\d{2}-\d{2}""#).expect("prompt date regex")
+    });
+    static PREFIX: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#""requestPrefixHash":"[0-9a-f]{64}""#).expect("request prefix regex"));
+    let line = DATE.replace_all(line, r#"${1}<date>""#);
+    PREFIX
+        .replace_all(&line, r#""requestPrefixHash":"<hash>""#)
+        .into_owned()
 }
 
 fn replace_timestamps(line: &str) -> String {
