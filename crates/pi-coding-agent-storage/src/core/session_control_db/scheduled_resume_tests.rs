@@ -92,7 +92,7 @@ fn scheduled_resume_migrates_v15_without_changing_prompt_json() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);
     let mut row = resume();
-    let legacy = Connection::open(db.to_string()).unwrap();
+    let legacy = Connection::open(db.to_utf8().unwrap()).unwrap();
     legacy
         .execute_batch(
             "PRAGMA user_version = 15;
