@@ -263,7 +263,18 @@ async fn a_silent_hub_link_is_closed_and_relinked() {
 
     let frozen = spoke.freeze_hub_connectors();
     assert!(!frozen.is_empty(), "the spoke daemon runs no hub connector");
-    watcher.wait_machine_status(SPOKE, "offline").await;
+    let mut directory_client = hub_machine.connect().await;
+    let cwd = spoke_machine.path("work");
+    let (start, directory, ()) = tokio::join!(
+        hub_client.request("start_session", json!({"hostId":SPOKE,"cwd":cwd})),
+        directory_client.request("list_directory", json!({"hostId":SPOKE,"path":cwd})),
+        watcher.wait_machine_status(SPOKE, "offline"),
+    );
+    for response in [start, directory] {
+        assert_eq!(response["error"]["code"], "machine_offline", "{response}");
+        assert_eq!(response["error"]["message"], format!("Machine {SPOKE} disconnected"));
+    }
+    drop(directory_client);
     watcher.wait_machine_status(SPOKE, "online").await;
     let replaced = spoke.hub_connectors();
     assert!(
