@@ -148,6 +148,7 @@ const ADDITION_ENTRY: &str = "system_prompt_addition";
 fn cached_prompt_session_options(directory: &std::path::Path) -> CreateAgentSessionOptions {
     let settings = serde_json::json!({"keepRecentMessages": 1});
     let (mut options, _) = compaction_session_options(directory, settings, 4096.0, None);
+    options.no_supervisor = None;
     options.model.as_mut().expect("fixture model").context_window = 1_000_000.0;
     options
 }
@@ -155,6 +156,12 @@ fn cached_prompt_session_options(directory: &std::path::Path) -> CreateAgentSess
 async fn persisted_prompt_session(directory: &std::path::Path) -> AgentSession {
     let mut options = cached_prompt_session_options(directory);
     let cwd = options.cwd.as_ref().expect("fixture cwd");
+    options.resource_loader = Some(prompt_suffix_loader(cwd).await);
+    options.session_manager = Some(SessionManager::create(cwd, Some(cwd), None).expect("persisted manager"));
+    create_agent_session(options).await.expect("persisted session").session
+}
+
+async fn prompt_suffix_loader(cwd: &JsString) -> Arc<StaticResourceLoader> {
     let runtime = create_extension_runtime();
     let extension = load_extension_from_factory(
         Arc::new(|api| {
@@ -181,16 +188,14 @@ async fn persisted_prompt_session(directory: &std::path::Path) -> AgentSession {
     )
     .await
     .expect("prompt extension");
-    options.resource_loader = Some(Arc::new(StaticResourceLoader {
+    Arc::new(StaticResourceLoader {
         extensions: Some(crate::core::extensions::types::LoadExtensionsResult {
             extensions: vec![extension],
             errors: Vec::new(),
             runtime,
         }),
         ..Default::default()
-    }));
-    options.session_manager = Some(SessionManager::create(cwd, Some(cwd), None).expect("persisted manager"));
-    create_agent_session(options).await.expect("persisted session").session
+    })
 }
 
 fn addition_entries(manager: &SessionManager) -> Vec<SessionEntry> {
