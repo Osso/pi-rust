@@ -75,7 +75,7 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
 mod idle_unload;
-mod scheduled_resume;
+pub(in crate::cli) mod scheduled_resume;
 #[cfg(target_os = "linux")]
 pub(crate) use idle_unload::wakeable_main;
 pub(crate) use idle_unload::{ensure_session_loaded, idle_unloaded_main, lock_session_activity, unload_manual};

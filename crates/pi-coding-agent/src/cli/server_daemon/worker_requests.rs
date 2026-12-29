@@ -40,6 +40,7 @@ async fn reply(state: Arc<ServerState>, request: WorkerRequest) {
 
 /// The sender's registration: whether the live registered worker sent it, and its kind.
 struct WorkerSender {
+    reserved: bool,
     registered: bool,
     project: bool,
     tool_session: bool,
@@ -53,9 +54,10 @@ fn read_sender(state: &ServerState, source: &SharedWorker) -> WorkerSender {
     let worker = source.lock().expect("worker lock");
     let id = &worker.session_id;
     let current = workers.get(id).is_some_and(|entry| Arc::ptr_eq(entry, source));
-    let ready = !id.is_empty() && worker.session_path.is_some() && worker.pid.is_some() && worker.stdin.is_some();
+    let reserved = current && !id.is_empty() && worker.pid.is_some() && worker.stdin.is_some();
     WorkerSender {
-        registered: current && ready,
+        reserved,
+        registered: reserved && worker.session_path.is_some(),
         project: worker.project_worker,
         tool_session: worker.tool_session,
         session_id: id.clone(),
@@ -222,6 +224,12 @@ fn schedule_request(
     method: &str,
     payload: &JsValue,
 ) -> io::Result<JsValue> {
+    // Mail can arrive during pipe binding, before get_state supplies the session path.
+    if method == "has_scheduled_resume" && sender.reserved && !sender.tool_session {
+        let waits = super::scheduled_resume::has_deferral(&sender.session_id)?;
+        source.lock().expect("worker lock").waits_for_schedule = false;
+        return Ok(JsValue::Bool(waits));
+    }
     if !sender.registered || sender.tool_session {
         return Err(io::Error::other("Only a registered main can schedule its own resume"));
     }

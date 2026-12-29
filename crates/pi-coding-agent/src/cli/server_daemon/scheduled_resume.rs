@@ -17,6 +17,14 @@ struct Schedule {
     reminder: bool,
 }
 
+pub(in crate::cli) fn has_deferral(session_id: &JsString) -> io::Result<bool> {
+    let db = control_db_path().map_err(io::Error::other)?;
+    let schedules = list_scheduled_resumes(&db).map_err(io::Error::other)?;
+    Ok(schedules
+        .iter()
+        .any(|row| &row.session_id == session_id && !row.reminder))
+}
+
 pub(super) fn request(
     session_id: JsString,
     session_path: JsString,
@@ -24,14 +32,6 @@ pub(super) fn request(
     payload: &JsValue,
 ) -> io::Result<JsValue> {
     let db = control_db_path().map_err(io::Error::other)?;
-    if method == "has_scheduled_resume" {
-        let schedules = list_scheduled_resumes(&db).map_err(io::Error::other)?;
-        return Ok(JsValue::Bool(
-            schedules
-                .iter()
-                .any(|row| row.session_id == session_id && !row.reminder),
-        ));
-    }
     if method == "cancel_scheduled_resume" {
         cancel_scheduled_resume(&db, &session_id).map_err(io::Error::other)?;
         return Ok(JsValue::Null);

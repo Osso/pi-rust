@@ -205,12 +205,7 @@ fn has_scheduled_resume(session_id: Option<&JsString>) -> Result<bool, JsString>
     let Some(session_id) = session_id else {
         return Ok(false);
     };
-    let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-    let schedules =
-        crate::core::session_control_db::list_scheduled_resumes(&db).map_err(|error| error.message().clone())?;
-    Ok(schedules
-        .iter()
-        .any(|row| &row.session_id == session_id && !row.reminder))
+    crate::cli::server_daemon::scheduled_resume::has_deferral(session_id).map_err(|error| error.to_string().into())
 }
 
 pub(super) async fn verify_worker_start(
