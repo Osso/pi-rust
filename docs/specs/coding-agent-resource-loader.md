@@ -66,6 +66,7 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/resource_loader.rs`, including `reload_replaces_extension_event_listeners_and_preserves_host_listeners` and `rules_refresh_from_disk_without_reloading_other_resources`.
+- [`live_compaction_rejects_rule_stat_failure_and_can_retry`](../../crates/pi-coding-agent/tests/agent_session/prompt_rules_compaction.rs) — a denied rule metadata lookup reports `EACCES` and names the affected rule. It leaves the saved prompt basis unchanged and writes no compaction entry. After permissions are restored, a retry succeeds and saves both the edited rule and the linked rule.
 - `crates/pi-coding-agent/tests/skills.rs`
 - `crates/pi-coding-agent/tests/skill_metadata_memory.rs` — retained metadata and memory across repeated loads.
 - `crates/pi-coding-agent/tests/package_manager.rs`
