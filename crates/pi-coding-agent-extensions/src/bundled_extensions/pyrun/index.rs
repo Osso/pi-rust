@@ -27,7 +27,7 @@ use crate::core::extensions::types::{
     ToolResultRenderer, UserMessageContent, UserMessageDelivery, infallible_render_result,
 };
 use crate::core::permissions::presets::SandboxProfileName;
-use crate::core::remote_host::{RemoteToolDetach, run_detachable_remote_tool};
+use crate::core::remote_host::{RemoteToolDetach, remote_host_target, run_detachable_remote_tool};
 use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
@@ -582,10 +582,12 @@ fn child_observer(dispatch: PyrunPiRequestDispatcher, options: PyrunExtensionOpt
                 let Some(execution) = call.execution else {
                     return Ok(None);
                 };
-                let params = parse_pyrun_eval_params(&Value::Object(call.arguments));
-                if params.host.is_some() {
+                let arguments = Value::Object(call.arguments);
+                let host = arguments.get("host").filter(|host| !host.is_null());
+                if !matches!(remote_host_target(host, "pyrun_eval"), Ok(None)) {
                     return Ok(None);
                 }
+                let params = parse_pyrun_eval_params(&arguments);
                 ctx.tool_execution_agent_id = Some(execution.agent_id);
                 let call = ForegroundCall {
                     params,

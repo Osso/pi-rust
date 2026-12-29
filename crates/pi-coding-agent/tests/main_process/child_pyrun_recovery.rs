@@ -27,7 +27,7 @@ fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
 #[test]
 fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
     let fixture = fixture();
-    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, crash);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, crash, None);
     wait_for_observer(&mut rpc, &child);
     rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
     assert_eq!(rpc.response("detach")["success"], true);
@@ -54,7 +54,7 @@ fn a_child_that_ends_its_turn_with_a_running_job_is_told_once() {
 fn an_orderly_shutdown_keeps_the_background_job_of_a_waiting_child_running() {
     let fixture = fixture();
     let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
-    let (_rpc, _child, requests) = reopen_after(&fixture, vec![wait], None, detach_then_shut_down);
+    let (_rpc, _child, requests) = reopen_after(&fixture, vec![wait], None, detach_then_shut_down, None);
     let deadline = std::time::Instant::now() + RPC_RESPONSE_TIMEOUT;
     // Only a job that still runs and is not cancelled gives this reminder.
     while !has_user_text(
@@ -73,7 +73,7 @@ fn a_reminded_child_gets_its_job_result_and_reports_again() {
     let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
     let text = |text: &str| support_1::completion_sse(json!({"role":"assistant","content":text}), "stop");
     let replies = vec![text("first report"), text("steer report"), wait, text("final report")];
-    let (mut rpc, child, requests) = reopen_after(&fixture, replies, None, crash);
+    let (mut rpc, child, requests) = reopen_after(&fixture, replies, None, crash, None);
     wait_for_observer(&mut rpc, &child);
     rpc.send(json!({"id":"steer","type":"call_tool","toolName":"steer_agent",
         "params":{"agentId":child["id"],"message":"steer probe"}}));
@@ -237,8 +237,12 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
     );
 }
 
-fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess, Value, Receiver<Value>) {
-    let (mut reopened, child, requests) = reopen_after(fixture, vec![], finish, crash);
+fn reopen_child(
+    fixture: &Fixture,
+    finish: Option<Receiver<()>>,
+    host: Option<&str>,
+) -> (RpcProcess, Value, Receiver<Value>) {
+    let (mut reopened, child, requests) = reopen_after(fixture, vec![], finish, crash, host);
     wait_for_observer(&mut reopened, &child);
     (reopened, child["id"].clone(), requests)
 }
@@ -248,10 +252,15 @@ fn reopen_after(
     replies: Vec<String>,
     finish: Option<Receiver<()>>,
     stop: fn(&mut RpcProcess),
+    host: Option<&str>,
 ) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
-    let first_call = pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display()));
+    let mut arguments = json!({"code": format!("wait:{}", release.display())});
+    if let Some(host) = host {
+        arguments["host"] = json!(host);
+    }
+    let first_call = pyrun_params_call_sse("jobprobe", &arguments);
     let (port, requests) = child_provider(first_call, replies, finish);
     write_child_fixture(fixture, port);
     let session = interrupt_child(fixture, &started, stop);
@@ -280,7 +289,7 @@ fn write_child_fixture(fixture: &Fixture, port: u16) {
 #[test]
 fn an_orderly_shutdown_keeps_the_evaluation_of_a_child_running() {
     let fixture = fixture();
-    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, shut_down);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![], None, shut_down, None);
     wait_for_observer(&mut rpc, &child);
     std::fs::write(fixture.work.join("release"), "").unwrap();
     let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
@@ -301,7 +310,7 @@ fn an_orderly_shutdown_keeps_the_evaluation_of_a_child_running() {
 fn rpc_detaches_the_original_child_evaluation_after_reopen() {
     let fixture = fixture();
     let (finish, hold) = channel();
-    let (mut rpc, child_id, requests) = reopen_child(&fixture, Some(hold));
+    let (mut rpc, child_id, requests) = reopen_child(&fixture, Some(hold), None);
     let detach = |call: &str| json!({"id":"detach","type":"detach_agent_tool","agentId":child_id,"toolCallId":call});
     rpc.send(detach("other"));
     assert_eq!(rpc.response("detach")["error"], "No active detachable tool call: other");
@@ -350,10 +359,20 @@ fn rpc_detaches_the_original_child_evaluation_after_reopen() {
 
 #[test]
 fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
+    assert_foreground_result_once(None);
+}
+
+#[test]
+fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once_with_explicit_local_host() {
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    assert_foreground_result_once(Some(&host));
+}
+
+fn assert_foreground_result_once(host: Option<&str>) {
     let fixture = fixture();
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
-    let (mut reopened, child_id, requests) = reopen_child(&fixture, None);
+    let (mut reopened, child_id, requests) = reopen_child(&fixture, None, host);
     reopened.send(json!({"id":"steer","type":"steer_agent","agentId":child_id,"message":STEERING}));
     let steer = reopened.response("steer");
     assert_eq!(steer["success"], true, "{steer}");
@@ -402,7 +421,7 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
 fn a_child_waits_for_its_own_background_job_within_its_turn() {
     let fixture = fixture();
     let wait = restart_batches::tool_batch_sse(&[("jobwait", "wait_agent", json!({}))]);
-    let (mut rpc, child, requests) = reopen_after(&fixture, vec![wait], None, crash);
+    let (mut rpc, child, requests) = reopen_after(&fixture, vec![wait], None, crash, None);
     wait_for_observer(&mut rpc, &child);
     rpc.send(json!({"id":"detach","type":"detach_agent_tool","agentId":child["id"],"toolCallId":"jobprobe"}));
     assert_eq!(rpc.response("detach")["success"], true);
