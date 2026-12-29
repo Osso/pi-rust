@@ -198,7 +198,7 @@ fn read_output(fields: &serde_json::Map<String, Value>) -> JsString {
     parts.join("\n").into()
 }
 
-fn describe_content(content: &Value) -> String {
+pub(super) fn describe_content(content: &Value) -> String {
     match content["type"].as_str() {
         Some("diff") => format!("Changed {}", content["path"].as_str().unwrap_or("a file")),
         _ => match content["content"]["text"].as_str() {

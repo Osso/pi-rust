@@ -1,6 +1,7 @@
 //! Child agents that run in an external program through the Agent Client Protocol.
 
 use super::*;
+use pi_coding_agent::bundled_extensions::agents_core::shared::ChildAgentSessionFactory;
 use pi_coding_agent::core::extensions::types::{ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions};
 use pi_js_compat::callback_error::CallbackError;
 
@@ -33,7 +34,7 @@ for line in sys.stdin:
             update(sessionUpdate="tool_call_update", toolCallId="t1", status="in_progress")
             continue
         update(sessionUpdate="tool_call_update", toolCallId="t1", status="completed", content=[{"type": "content", "content": {"type": "text", "text": "file text"}}])
-        call = {"toolCallId": "t2", "title": "edit_file", "kind": "edit", "status": "pending", "rawInput": {"path": "b.txt"}}
+        call = {"toolCallId": "t2", "title": "edit_file", "kind": "edit", "status": "pending", "rawInput": {"path": "b.txt", "new": "tea", "mode": "fast"}, "content": [{"type": "diff", "path": "b.txt", "oldText": "coffee", "newText": "tea"}]}
         options = [{"optionId": "always", "name": "Always", "kind": "allow_always"}, {"optionId": "once", "name": "Once", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]
         send({"id": "p1", "method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": call, "options": options}})
     elif message.get("id") == "p1":
@@ -67,6 +68,14 @@ async fn acp_env() -> TestEnv {
 
 async fn start(env: &TestEnv, ui: Option<Arc<dyn ExtensionUiContext>>) -> Result<Arc<dyn ChildAgentSession>, JsString> {
     let factory = create_production_child_agent_session_factory(child_options(env, Default::default(), None, None));
+    start_with(&factory, env, ui).await
+}
+
+async fn start_with(
+    factory: &ChildAgentSessionFactory,
+    env: &TestEnv,
+    ui: Option<Arc<dyn ExtensionUiContext>>,
+) -> Result<Arc<dyn ChildAgentSession>, JsString> {
     let mut agent = child_agent(env, "agent_1", "Reader");
     agent.agent_type = "agy".into();
     agent.model = Some(AgentModel {
@@ -150,7 +159,9 @@ async fn acp_agent_records_its_tools_and_edits_only_with_the_users_permission() 
         );
         let title = titles.lock().expect("titles")[0].to_utf8_lossy();
         assert!(
-            title.starts_with("Approve edit_file for agent Reader?") && title.contains("b.txt"),
+            title.starts_with(
+                "Approve edit_file for agent Reader?\n\nEdit b.txt\n\nOld text:\ncoffee\n\nNew text:\ntea\n\nmode: fast\n\n"
+            ),
             "{title}"
         );
 
@@ -162,6 +173,31 @@ async fn acp_agent_records_its_tools_and_edits_only_with_the_users_permission() 
         assert!(saved.contains("file text") && saved.contains(&format!("Permission: {chosen}")));
         session.dispose().await.expect("dispose");
         assert_stopped(process_ids(&env)).await;
+    }
+}
+
+#[tokio::test]
+async fn allowing_an_acp_program_for_the_session_covers_its_later_agents_in_that_session_only() {
+    let env = acp_env().await;
+    let factory = create_production_child_agent_session_factory(child_options(&env, Default::default(), None, None));
+    let titles = Arc::new(Mutex::new(Vec::new()));
+    let ui: Arc<dyn ExtensionUiContext> = Arc::new(AnsweringUi {
+        answer: "Allow for this pi session",
+        titles: Arc::clone(&titles),
+    });
+    let other_env = acp_env().await;
+    for (env, dialogs) in [(&env, 1), (&env, 1), (&other_env, 2)] {
+        let session = start_with(&factory, env, Some(Arc::clone(&ui)))
+            .await
+            .expect("ACP session");
+        session.prompt("edit it".into(), false).await.expect("turn");
+        // The program still gets its one-time option, so it stores no lasting permission.
+        assert_eq!(
+            outline(&session.messages()).last().expect("report"),
+            "assistant Permission: once"
+        );
+        assert_eq!(titles.lock().expect("titles").len(), dialogs);
+        session.dispose().await.expect("dispose");
     }
 }
 

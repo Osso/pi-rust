@@ -3,6 +3,7 @@
 //! The program runs its own agent loop. Pi gives it one task and takes the final text as the report.
 
 mod client;
+mod permission;
 mod transcript;
 
 use std::sync::{Arc, Mutex};
@@ -10,17 +11,19 @@ use std::time::Duration;
 
 use pi_agent_core::agent::types::AgentMessage;
 use pi_ai::request::BoxFuture;
-use pi_js_compat::abort::{AbortController, AbortSignal};
+use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use serde_json::{Value, json};
 
 use super::shared::{ChildAgentDispatchInput, ChildAgentSession};
-use crate::core::extensions::types::{ExtensionContext, ExtensionUiDialogOptions, HandlerError};
+use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{AgentModel, AgentSnapshot, AgentTranscriptMetadata};
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::session_manager::SessionManager;
 use client::{AcpClient, Incoming};
+pub(super) use permission::SessionGrants;
+use permission::{Grant, PermissionDialog, permission_outcome};
 use transcript::AcpTranscript;
 
 /// The provider name of an ACP child's model; no Pi model provider has it.
@@ -93,11 +96,17 @@ pub(super) struct AcpChildSession {
     cancel: AbortController,
     ctx: ExtensionContext,
     agent_name: JsString,
+    grant: Grant,
 }
 
 impl AcpChildSession {
-    pub(super) async fn start(input: ChildAgentDispatchInput, manager: SessionManager) -> Result<Self, JsString> {
+    pub(super) async fn start(
+        input: ChildAgentDispatchInput,
+        manager: SessionManager,
+        grants: SessionGrants,
+    ) -> Result<Self, JsString> {
         let command = read_configured_command(&input)?;
+        let parent = input.ctx.session_manager().map_err(|error| error.message)?;
         let mut client = AcpClient::spawn(&command, &input.agent.cwd)?;
         let session_id = tokio::time::timeout(START_TIMEOUT, open_session(&mut client, &input.agent.cwd))
             .await
@@ -120,6 +129,7 @@ impl AcpChildSession {
             cancel: AbortController::new(),
             ctx: input.ctx,
             agent_name: input.agent.display_name,
+            grant: Grant::new(grants, parent.get_session_id(), command),
         })
     }
 }
@@ -185,6 +195,7 @@ impl ChildAgentSession for AcpChildSession {
             ctx: self.ctx.clone(),
             agent_name: self.agent_name.clone(),
             signal: self.cancel.signal(),
+            grant: self.grant.clone(),
         };
         Box::pin(async move { turn.lock().await.run(text, &permissions).await })
     }
@@ -273,58 +284,4 @@ fn read_completed_turn(reply: &Value) -> Result<Value, JsString> {
             reason.unwrap_or("no stop reason")
         )),
     }
-}
-
-/// Selects an answer for this one call. A program that offers no such answer gets a cancellation.
-fn permission_outcome(options: &Value, allowed: bool) -> Value {
-    let wanted = if allowed { "allow_once" } else { "reject_once" };
-    let option = options
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|option| option["kind"] == wanted);
-    match option {
-        Some(option) => json!({"outcome":"selected","optionId":option["optionId"]}),
-        None => json!({"outcome":"cancelled"}),
-    }
-}
-
-/// Asks the user, whatever the approval preset is: Pi's reviewers do not know the program's tools.
-struct PermissionDialog {
-    ctx: ExtensionContext,
-    agent_name: JsString,
-    signal: AbortSignal,
-}
-
-impl PermissionDialog {
-    async fn ask(&self, call: &Value) -> Result<bool, JsString> {
-        if !self.ctx.has_ui().map_err(|error| error.message)? {
-            return Ok(false);
-        }
-        let ui = self.ctx.ui().map_err(|error| error.message)?;
-        let title = js_format!(
-            "Approve {} for agent {}?\n{}",
-            call["title"].as_str().unwrap_or("a tool call"),
-            self.agent_name,
-            describe_call(call)
-        );
-        let options = ExtensionUiDialogOptions {
-            signal: Some(self.signal.clone()),
-            ..Default::default()
-        };
-        let choice = ui
-            .select(&title, &["Allow once".into(), "Deny".into()], Some(&options))
-            .await
-            .map_err(|error| HandlerError::from(error).message)?;
-        Ok(choice.is_some_and(|choice| choice == "Allow once"))
-    }
-}
-
-/// The input and the content, which holds the new text of a file edit.
-fn describe_call(call: &Value) -> String {
-    let shown: serde_json::Map<String, Value> = ["kind", "rawInput", "content", "locations"]
-        .into_iter()
-        .filter_map(|key| Some((key.to_owned(), call.get(key)?.clone())))
-        .collect();
-    format!("{:#}", Value::Object(shown))
 }

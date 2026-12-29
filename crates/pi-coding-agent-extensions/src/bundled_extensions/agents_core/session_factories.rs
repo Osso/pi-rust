@@ -30,7 +30,7 @@ use crate::core::tool_capabilities::{CHILD_DISABLED_AGENT_TOOL_NAMES, SUPERVISOR
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, has_trust_requiring_project_resources};
 use pi_js_compat::node_fs::exists_sync;
 
-use super::acp_session::{ACP_RESTART_ERROR, AcpChildSession, is_acp_agent};
+use super::acp_session::{ACP_RESTART_ERROR, AcpChildSession, SessionGrants, is_acp_agent};
 use super::remote_child_session::grant_store_in_agent_dir;
 use super::shared::{
     AttachedSessionDispatchInput, AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession,
@@ -180,9 +180,11 @@ pub fn create_production_child_agent_session_factory(
     options: ProductionChildAgentSessionFactoryOptions,
 ) -> ChildAgentSessionFactory {
     super::runtime::remember_store_artifact_root(options.multi_agent_store.as_ref(), options.agent_dir.as_ref());
+    let acp_grants = SessionGrants::default();
     ChildAgentSessionFactory::production(move |input| {
         let options = options.clone();
-        Box::pin(async move { create_production_child_session(input, &options).await })
+        let acp_grants = acp_grants.clone();
+        Box::pin(async move { create_production_child_session(input, &options, acp_grants).await })
     })
 }
 
@@ -426,6 +428,7 @@ async fn create_bound_child_session(
 async fn create_production_child_session(
     input: ChildAgentDispatchInput,
     options: &ProductionChildAgentSessionFactoryOptions,
+    acp_grants: SessionGrants,
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
     let validation = validate_goal_objective(&input.prompt);
     if !validation.ok {
@@ -433,7 +436,9 @@ async fn create_production_child_session(
     }
     let (parent_session_file, session_manager) = create_child_session_manager(&input, options)?;
     if is_acp_agent(&input.agent) {
-        return Ok(Arc::new(AcpChildSession::start(input, session_manager).await?));
+        return Ok(Arc::new(
+            AcpChildSession::start(input, session_manager, acp_grants).await?,
+        ));
     }
     create_bound_child_session(CreateBoundChildSessionInput {
         agent: input.agent,

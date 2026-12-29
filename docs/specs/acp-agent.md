@@ -26,8 +26,13 @@ Without the key nothing changes. `spawn_agent` with that `agentType` selects the
 
 ## Permissions
 
-- Each `session/request_permission` asks the user with `Allow once` and `Deny`, whatever the approval
-  preset is. Pi selects only the program's one-time options, never an "always" option.
+- Each `session/request_permission` asks the user with `Allow once`, `Allow for this pi session` and
+  `Deny`, whatever the approval preset is. Pi selects only the program's one-time options, never an
+  "always" option, so the program stores no lasting permission.
+- (2026-12-29) `Allow for this pi session` allows every later request of the same program command in this
+  Pi session without a dialog, also from other agents. It is kept in memory only: a Pi restart or another
+  session asks again. The dialog states what it covers.
+- (2026-12-29) The dialog shows a file change as path, old text and new text, then the other inputs.
 - Without a user interface, or when the dialog is dismissed, the answer is a denial.
 - The program itself decides which calls need a permission.
 - Pi's sandbox does not contain the program. A session with a sandbox profile other than `full-access`,
