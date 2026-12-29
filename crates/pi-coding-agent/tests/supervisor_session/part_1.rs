@@ -14,7 +14,7 @@ async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> 
     let path = JsString::from(cwd);
     let manager = SessionManager::create(&path, Some(&path), None).unwrap();
     let mut settings = supervisor_settings(manager.get_session_id().clone(), None, None);
-    settings.insert("approvalPolicy".into(), "auto-approve".into());
+    settings.insert("approvalPolicy".into(), JsValue::String("auto-approve".into()));
     let model_registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
         serde_json::Map::new(),
     ))
@@ -126,14 +126,14 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     assert_supervisor_tool_result(&session, "goal-continue", true);
     assert_supervisor_tool_result(&session, "goal-escalate", true);
     assert_supervisor_tool_result(&session, "goal-complete", false);
-    assert_eq!(goal.response.as_ref(), complete.as_object());
+    assert_eq!(goal.response.as_ref(), Some(&complete));
 
     faux.set_responses(vec![scripted_supervisor_response("question-escalate", &escalate)]);
     let question_id = post_path_question_request(&db, "escalation-control");
     notify_supervisor_request(&db);
     let question = wait_for_request_status(&db, question_id, SupervisorRequestStatus::Escalated).await;
     assert_supervisor_tool_result(&session, "question-escalate", false);
-    assert_eq!(question.response.as_ref(), escalate.as_object());
+    assert_eq!(question.response.as_ref(), Some(&escalate));
 
     let approve = js_json!({"kind":"approve", "reason":"A bounded read."});
     faux.set_responses(vec![scripted_supervisor_response("approval-approve", &approve)]);
@@ -144,7 +144,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     );
     let approval = wait_for_completed_request(&db, approval_id).await;
     assert_supervisor_tool_result(&session, "approval-approve", false);
-    assert_eq!(approval.response.as_ref(), approve.as_object());
+    assert_eq!(approval.response.as_ref(), Some(&approve));
 
     let advisory = js_json!({"kind":"advisory", "answer":"The build passed."});
     faux.set_responses(vec![scripted_supervisor_response("advisory-answer", &advisory)]);
@@ -155,7 +155,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     );
     let answered = wait_for_completed_request(&db, advisory_id).await;
     assert_supervisor_tool_result(&session, "advisory-answer", false);
-    assert_eq!(answered.response.as_ref(), advisory.as_object());
+    assert_eq!(answered.response.as_ref(), Some(&advisory));
 
     emit_session_shutdown_event(
         &session.extension_runner(),
