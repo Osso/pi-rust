@@ -10,6 +10,7 @@ import datetime
 import json
 import pathlib
 import re
+import statistics
 
 KINDS = [
     ("cargo test", r"cargo\b.{0,300}?['\"\s](test|nextest)\b"),
@@ -66,9 +67,8 @@ def pyrun_calls(path, since):
 def print_table(title, rows, limit):
     print(f"\n{title:42}{'calls':>8}{'hours':>9}{'median s':>10}{'over 60 s':>10}")
     for name, times in sorted(rows.items(), key=lambda row: -sum(row[1]))[:limit]:
-        times.sort()
         long_calls = sum(seconds > 60 for seconds in times)
-        print(f"{name[-41:]:42}{len(times):8}{sum(times) / 3600:9.1f}{times[len(times) // 2]:10.1f}{long_calls:10}")
+        print(f"{name[-41:]:42}{len(times):8}{sum(times) / 3600:9.1f}{statistics.median(times):10.1f}{long_calls:10}")
 
 
 def main():

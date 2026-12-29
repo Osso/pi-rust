@@ -80,13 +80,16 @@ class SupervisorReport(unittest.TestCase):
             start(),
             status("Waiting: No agent wake", scheduled=True),
         ]
+        user_message = {"type": "message", "message": {"role": "user", "content": "PRIVATE user message"}}
         other_entries = [
             assistant("opus"),
             assistant("opus"),
             assistant("opus"),
             start("other-wait"),
             status("Waiting: PRIVATE other folder", "other-wait", scheduled=True),
-            {"type": "message", "message": {"role": "user", "content": "PRIVATE user message"}},
+            user_message,
+            assistant("opus"),
+            user_message,
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -114,7 +117,7 @@ class SupervisorReport(unittest.TestCase):
             [
                 "project opus supervisor 1 3 3 1",
                 "project sonnet supervisor 1 9 9 1",
-                "other opus message 1 3 3 0",
+                "other opus message 2 2 3 0",
             ],
         )
         self.assertEqual(

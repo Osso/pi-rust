@@ -6,6 +6,7 @@ Prints counts and times per project folder and model, no message text.
 import argparse
 import collections
 import json
+import statistics
 from datetime import datetime
 from pathlib import Path
 
@@ -138,7 +139,7 @@ def main():
     print(f"{'folder':24} {'model':22} {'next':10} {'count':>5} {'median s':>8} {'p90 s':>7} {'<3 calls':>8}")
     for key, values in sorted(times.items(), key=lambda item: -len(item[1])):
         values.sort()
-        print(f"{key[0]:24} {key[1][:22]:22} {key[2]:10} {len(values):5} {values[len(values) // 2]:8.0f} {values[int(len(values) * 0.9)]:7.0f} {few[key]:8}")
+        print(f"{key[0]:24} {key[1][:22]:22} {key[2]:10} {len(values):5} {statistics.median(values):8.0f} {values[int(len(values) * 0.9)]:7.0f} {few[key]:8}")
     print_reviews(reviews)
 
 

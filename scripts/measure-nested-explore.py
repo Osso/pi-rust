@@ -5,6 +5,7 @@ import argparse
 import collections
 import json
 import re
+import statistics
 from pathlib import Path
 
 
@@ -69,14 +70,13 @@ def main():
     print("agents spawned first requests Mtokens start-median last-start-day last-spawn-day folder type model")
     for (folder, kind, model), children in sorted(groups.items(), key=lambda item: -len(item[1])):
         spawners = [child for child in children if child["first_spawn"] is not None]
-        starts = sorted(child["start"] for child in children)
         print(
             len(children),
             len(spawners),
             sum(child["first_spawn"] == 0 for child in spawners),
             sum(child["requests"] for child in children),
             round(sum(child["tokens"] for child in children) / 1e6, 1),
-            starts[len(starts) // 2],
+            statistics.median(child["start"] for child in children),
             max(child["day"] for child in children),
             max((child["day"] for child in spawners), default="-"),
             folder,

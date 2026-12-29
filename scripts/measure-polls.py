@@ -11,6 +11,7 @@ import datetime
 import json
 import pathlib
 import re
+import statistics
 
 POLL = re.compile(r"\bsleep\s*\(|\bsleep\s+[\d$]|['\"]sleep['\"]")
 TARGETS = [
@@ -101,8 +102,7 @@ class Totals:
         print(f"  with a poll: {self.poll_requests} requests, {self.poll_cost / 1e6:.1f}M ({share:.1f} %), "
               f"directly after another poll: {self.repeated}, {self.repeated_cost / 1e6:.1f}M")
         for target, times in sorted(self.targets.items(), key=lambda row: -sum(row[1])):
-            times.sort()
-            print(f"  {target:22}{len(times):7} calls{sum(times) / 3600:8.1f} h, median {times[len(times) // 2]:6.0f} s")
+            print(f"  {target:22}{len(times):7} calls{sum(times) / 3600:8.1f} h, median {statistics.median(times):6.0f} s")
 
 
 def main():
