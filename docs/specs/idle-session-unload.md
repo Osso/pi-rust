@@ -34,7 +34,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 - [x] `send_session_message` to an idle-unloaded resumable main session starts it through the same server-internal resume path, then prompts it as a follow-up. Unknown, explicitly stopped or non-main sessions keep `not_managed`.
 - [x] A pending Supervisor request wakes the configured Supervisor session when no worker runs it, so the resident Supervisor request path works while the Supervisor is down.
 - [x] The wake path never calls the client-facing `start_session`/`resume_session` control surface, so senders need no `server_control` capability. The existing stop+resume path is used, including for project records marked `stopped:true` (wake looks them up through the saved project record).
-- [x] A woken session rebuilds the same recorded system prompt and tool definitions, so the provider cache prefix is byte-identical to the pre-unload request.
+- [x] On wake, the session restores the saved base system prompt and ordered model-facing tool declarations if they still meet the [request prefix pinning rules](coding-agent-system-prompt.md#request-prefix-pinning).
 
 ### Scheduled self-resume
 - [x] Offer the `schedule_resume {at, prompt}` model tool only to a registered main session. It schedules only that session on its host daemon. It does not offer Desktop scheduling or use model polling while waiting.
