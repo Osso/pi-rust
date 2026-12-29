@@ -12,8 +12,9 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Ignore blank lines, accept CRLF, and report malformed or non-object frames.
 - [x] Reject an incoming frame above 64 MiB with the frozen error text.
 - [x] Resolve `$XDG_RUNTIME_DIR/pi/server.sock` and host identity from the configured environment.
+- [ ] On macOS, resolve the same socket path for the launchd service and Terminal clients: `pi/server.sock` below a nonempty `XDG_RUNTIME_DIR`, otherwise below `~/.local/state/pi-runtime`. Native Mac verification is pending.
 - [x] Reject an output frame above 64 MiB with the frozen error text; include pending output bytes in the aggregate queue limit.
-- [x] Fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
+- [x] On Linux, fail with the frozen error when `XDG_RUNTIME_DIR` is missing or empty.
 - [x] Create the socket directory with mode `0700`. Create the socket with mode `0600` even if the inherited umask removes owner permissions. Do not change the socket mode after binding.
 - [x] Leave the daemon's umask unchanged throughout a successful or failed bind, including for concurrent file creation. Report bind startup failures without retrying with a shared umask.
 - [x] Start listening on the newly bound socket before the bind worker reports success. Do not reopen or listen again on the socket during handoff.
