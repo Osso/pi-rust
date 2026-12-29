@@ -337,6 +337,13 @@ fn missing_text_error_shows_the_only_lines_that_differ_in_whitespace_or_commas()
         "Could not find the exact text in f.rs. The old text must match exactly including all whitespace and newlines.\n\nLines 2-5 have this text with other whitespace or commas:\n    call(\n        first,\n        second,\n    );"
     );
 
+    let other_spaces = apply_edits_to_normalized_content("key\u{a0}\u{a0}=1\n", &edits(&[("key =1", "x")]), "f.rs")
+        .expect_err("no exact match");
+    assert!(
+        other_spaces.to_string().contains("Lines 1-1 have") || other_spaces.to_string().contains("Line 1 has"),
+        "{other_spaces}"
+    );
+
     let ambiguous = apply_edits_to_normalized_content("a( b)\na(  b)\n", &edits(&[("a(b)", "x")]), "f.rs")
         .expect_err("no exact match");
     assert!(!ambiguous.to_string().contains("other whitespace"), "{ambiguous}");

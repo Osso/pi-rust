@@ -1,6 +1,7 @@
 //! Edit failure messages: empty old text, not found, duplicate matches with line contexts, and no change.
 
 use super::*;
+use pi_js_compat::string::is_js_whitespace_unit;
 use pi_js_compat::unicode::LINE_FEED;
 
 pub fn empty_old_text_error(path: impl Into<JsString>, edit_index: usize, total_edits: usize) -> EditError {
@@ -39,7 +40,7 @@ fn units_kept_by_formatters(text: &JsString) -> (Vec<usize>, Vec<u16>) {
     text.units()
         .iter()
         .enumerate()
-        .filter(|(_, unit)| !matches!(**unit, 0x09 | 0x0A | 0x0D | 0x20 | 0x2C))
+        .filter(|(_, unit)| !is_js_whitespace_unit(**unit) && **unit != u16::from(b','))
         .map(|(offset, unit)| (offset, *unit))
         .unzip()
 }
