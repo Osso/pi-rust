@@ -11,7 +11,18 @@ fn parent_context(test: &TestDir, settings: Value) -> (ExtensionRunner, Extensio
     let session_manager = Arc::new(Mutex::new(
         SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).expect("session"),
     ));
-    let settings = SettingsManager::in_memory(settings.as_object().expect("settings").clone(), Default::default());
+    let agent_dir = test._dir.path();
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        pi_js_compat::js_json::stringify_lossless(&settings),
+    )
+    .unwrap();
+    let settings = SettingsManager::create(
+        &test.cwd.clone().into(),
+        Some(&agent_dir.to_str().unwrap().into()),
+        Default::default(),
+    )
+    .unwrap();
     let storage = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(pi_js_compat::js_json::JsObject::new());
     let registry = Arc::new(pi_coding_agent::core::model_registry::ModelRegistry::in_memory(storage).unwrap());
     let mut runner = ExtensionRunner::new(
@@ -35,7 +46,12 @@ async fn spawn_agent_fails_when_the_profile_model_is_not_registered() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let profiles = json!({"agents": {"hungerg": {"model": "opencode-go/hungerg-free"}}});
-    let (_runner, ctx) = parent_context(&test, profiles);
+    let (_runner, ctx) = parent_context(&test, json!({"agents":{"hungerg":{"model":"demo/old"}}}));
+    std::fs::write(
+        test._dir.path().join("settings.json"),
+        pi_js_compat::js_json::stringify_lossless(&profiles),
+    )
+    .unwrap();
     let created = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&created);
     let factory = ChildAgentSessionFactory::production(move |_input| {

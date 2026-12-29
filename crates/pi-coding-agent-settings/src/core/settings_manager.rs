@@ -209,6 +209,7 @@ struct PendingSettingsWrite {
 /// Loaded global and project settings with typed accessors.
 pub struct SettingsManager {
     storage: Box<dyn SettingsStorage>,
+    host_preferences: Option<PathBuf>,
     global_settings: Settings,
     project_settings: Settings,
     session_sandbox_profile: Option<SandboxProfileName>,
@@ -260,15 +261,28 @@ impl SettingsManager {
     }
 
     #[cfg(target_os = "linux")]
-    fn with_host_preferences(self, path: &Path) -> Result<Self, SettingsFailure> {
-        let text = fs::read_to_string(path).map_err(|e| SettingsFailure::new(format!("{}: {e}", path.display())))?;
-        self.with_project_preferences(&text)
+    fn with_host_preferences(mut self, path: &Path) -> Result<Self, SettingsFailure> {
+        self.apply_overrides(&Self::read_host_preferences(path)?);
+        self.host_preferences = Some(path.to_owned());
+        Ok(self)
     }
 
-    #[cfg(target_os = "linux")]
-    fn with_project_preferences(mut self, text: &str) -> Result<Self, SettingsFailure> {
-        self.apply_overrides(&parse_migrated_settings(Some(text))?);
-        Ok(self)
+    fn read_host_preferences(path: &Path) -> Result<Settings, SettingsFailure> {
+        let text = fs::read_to_string(path).map_err(|e| SettingsFailure::new(format!("{}: {e}", path.display())))?;
+        parse_migrated_settings(Some(&text))
+    }
+
+    /// A new child uses current profiles without reloading the parent's model or permissions.
+    pub fn refresh_agent_profiles(&mut self) -> Result<(), SettingsFailure> {
+        let global = Self::load_from_storage(self.storage.as_mut(), SettingsScope::Global, true)?;
+        let project = Self::load_from_storage(self.storage.as_mut(), SettingsScope::Project, self.project_trusted)?;
+        if let Some(path) = &self.host_preferences {
+            replace_profiles(&mut self.overrides, Self::read_host_preferences(path)?);
+        }
+        replace_profiles(&mut self.global_settings, global);
+        replace_profiles(&mut self.project_settings, project);
+        self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
+        Ok(())
     }
 
     /// Creates a manager from an arbitrary storage backend.
@@ -282,6 +296,7 @@ impl SettingsManager {
 
         let mut manager = Self {
             storage,
+            host_preferences: None,
             global_settings: Settings::new(),
             project_settings: Settings::new(),
             session_sandbox_profile: None,
@@ -586,19 +601,43 @@ impl SettingsManager {
     }
 }
 
+fn replace_profiles(target: &mut Settings, mut source: Settings) {
+    match source.shift_remove("agents") {
+        Some(profiles) => {
+            target.insert("agents".into(), profiles);
+        }
+        None => {
+            target.shift_remove("agents");
+        }
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn managed_agent_profiles_survive_reload_without_changing_private_settings() {
     let manager = SettingsManager::in_memory(Settings::new(), Default::default());
-    let mut managed = manager
-        .with_project_preferences(r#"{"agents":{"explore":{"model":"proxy/muse-ember-1.1"}}}"#)
-        .unwrap();
+    let path = std::env::temp_dir().join(random_uuid().unwrap());
+    fs::write(
+        &path,
+        r#"{"agents":{"explore":{"model":"proxy/old","thinkingLevel":"high"}}}"#,
+    )
+    .unwrap();
+    let mut managed = manager.with_host_preferences(&path).unwrap();
+    fs::write(
+        &path,
+        r#"{"agents":{"explore":{"model":"proxy/muse-ember-1.1"}},"defaultModel":"new"}"#,
+    )
+    .unwrap();
+    managed.refresh_agent_profiles().unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(!managed.get_merged_settings().contains_key("defaultModel"));
     managed.reload();
     let profile = managed.get_agent_profile(&"explore".into()).unwrap();
     assert_eq!(
         profile.get("model").and_then(Value::as_string),
         Some(&JsString::from("proxy/muse-ember-1.1"))
     );
+    assert!(profile.get("thinkingLevel").is_none());
     assert!(!managed.get_global_settings().contains_key("agents"));
 }
 

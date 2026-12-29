@@ -609,7 +609,13 @@ fn resolve_configured_agent_profile(
     let Some(settings) = ctx.settings_manager()? else {
         return Ok(None);
     };
-    let profile = settings.lock().expect("settings").get_agent_profile(agent_type);
+    let profile = {
+        let mut settings = settings.lock().expect("settings");
+        settings
+            .refresh_agent_profiles()
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        settings.get_agent_profile(agent_type)
+    };
     let Some(profile) = profile.filter(pi_js_compat::js_json::is_truthy) else {
         return Ok(None);
     };
