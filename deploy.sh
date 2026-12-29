@@ -1,8 +1,14 @@
 #!/bin/sh
 set -eu
 
+usage='usage: ./deploy.sh /absolute/install/prefix | --broker | --broker-aso'
+if [ "$#" -eq 1 ] && [ "$1" = --help ]; then
+    echo "$usage"
+    exit 0
+fi
 windows=false
-case "$(uname -s)" in
+platform=$(uname -s)
+case "$platform" in
     MINGW*|MSYS*) windows=true ;;
 esac
 if [ "$#" -eq 1 ] && [ "$windows" = true ]; then
@@ -61,7 +67,7 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     exit
 fi
 if [ "$#" -ne 1 ] || [ "${1#/}" = "$1" ]; then
-    echo 'usage: ./deploy.sh /absolute/install/prefix | --broker | --broker-aso' >&2
+    echo "$usage" >&2
     exit 2
 fi
 bindir=$1/bin
@@ -78,10 +84,22 @@ if [ "$windows" = true ]; then
 fi
 cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
 
+if [ "$platform" = Darwin ]; then
+    # Terminal and launchd both use bin/pi, a link to share/pi/pi.
+    bindir=$1/share/pi
+    if [ -d "$bindir/pi" ]; then
+        echo "Cannot replace directory $bindir/pi" >&2
+        exit 1
+    fi
+fi
 mkdir -p "$bindir"
 staged=$(mktemp "$bindir/.pi-rust.XXXXXXXX")
 trap 'rm -f "$staged"' EXIT
 install -m 755 target/release/pi "$staged"
+if [ "$platform" = Darwin ]; then
+    mv -f "$staged" "$bindir/pi"
+    exit 0
+fi
 mv -fT "$staged" "$bindir/pi-rust"
 # The shared server checks the worker's argv[0] basename for "pi".
 mkdir -p "$1/libexec/pi-rust"
