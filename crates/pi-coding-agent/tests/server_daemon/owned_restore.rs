@@ -289,7 +289,12 @@ async fn daemon_restore_reports_unknown_remote_outcomes_without_replaying_comman
             .iter()
             .find(|m| m["tool_call_id"] == id)
             .unwrap();
-        assert!(result["content"].to_string().contains("outcome unknown"), "{result}");
+        assert!(
+            result["content"]
+                .to_string()
+                .contains("Remote execution outcome is unknown. The call was not repeated."),
+            "{result}"
+        );
     }
 }
 
