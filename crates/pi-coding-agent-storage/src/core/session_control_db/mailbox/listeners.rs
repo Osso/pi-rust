@@ -125,6 +125,7 @@ fn insert_temporary_runtime_mailbox_listener(
                 registration.runtime_instance_id,
                 Option::<String>::None,
                 Option::<String>::None,
+                Option::<String>::None,
                 now_iso
             ],
         )?;
@@ -211,6 +212,10 @@ fn register_runtime_mailbox_listener_in_transaction(
     if recipient.agent_id.is_none() {
         retire_superseded_main_runtime_mailbox_listeners(db, registration, now_iso)?;
     }
+    let question_relay_instance_id = registration
+        .options
+        .remote_child_questions
+        .then_some(runtime_instance_id);
     db.execute(
         UPSERT_RUNTIME_MAILBOX_LISTENER_SQL,
         params![
@@ -220,6 +225,7 @@ fn register_runtime_mailbox_listener_in_transaction(
             runtime_instance_id,
             session_path,
             session_path.as_ref().filter(|path| !path.is_empty()).map(|_| now_iso),
+            question_relay_instance_id,
             now_iso
         ],
     )?;
@@ -464,6 +470,25 @@ pub struct RuntimeMailboxListenerRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_path: Option<String>,
     pub updated_at: String,
+}
+
+/// The parent runtime, not only its daemon, must know how to answer relayed questions.
+pub fn supports_remote_child_questions(db: &JsString, session_id: &JsString) -> Result<bool, ControlDbError> {
+    with_control_db(db, |db| {
+        let instance: Option<JsString> = db
+            .query_row(
+                "SELECT runtime_instance_id FROM runtime_mailbox_listeners
+             WHERE recipient_session_id = ? AND recipient_agent_id_key = ''
+               AND question_relay_instance_id = runtime_instance_id",
+                [session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match instance {
+            Some(instance) => runtime_mailbox_claimant_is_live(db, &instance),
+            None => Ok(false),
+        }
+    })
 }
 
 /// `readLiveRuntimeMailboxSessionAgentIds`.

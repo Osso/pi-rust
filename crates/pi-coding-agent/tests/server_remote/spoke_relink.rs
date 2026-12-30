@@ -295,6 +295,60 @@ async fn a_remote_child_gets_its_blocking_answer_after_a_spoke_restart() {
     pair.finish().await;
 }
 
+#[tokio::test]
+async fn a_remote_child_can_list_its_nonblocking_question_until_the_answer_arrives() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (parent, child) = pair.spawn_remote_child().await;
+    let id = spawned_agent_id(&parent);
+    parent
+        .respond(Some("Waiting for child."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    child
+        .respond(
+            None,
+            "ask_questions",
+            json!({"blocking":false,"questions":[{"question":ASK_TEXT}]}),
+        )
+        .await;
+    let (parent, child) = parent_and_child(&mut pair.model).await;
+    assert_parent_question_once(&parent, &id);
+    assert!(last_message(&child).contains("queued for relay to parent"));
+    child.respond(None, "manage_questions", json!({"action":"list"})).await;
+    let child = pair.model.next().await;
+    assert!(last_message(&child).contains(ASK_TEXT) && last_message(&child).contains(REQUEST_ID));
+    child
+        .respond(
+            None,
+            "manage_questions",
+            json!({"action":"withdraw","requestId":REQUEST_ID}),
+        )
+        .await;
+    let child = pair.model.next().await;
+    assert!(last_message(&child).contains("Cannot withdraw a question sent to a remote parent"));
+
+    answer_child(parent, &id).await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent) && last_message(&parent).contains("Queued answer"));
+    parent
+        .respond(Some("Answer sent."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    pair.wait_for_child_mail(ANSWER_TEXT).await;
+    child.respond(None, "manage_questions", json!({"action":"list"})).await;
+    let child = pair.model.next().await;
+    let messages = child.body["messages"].as_array().unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["role"] == "tool" && message["content"] == "No open questions.")
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["role"] == "user" && message["content"].to_string().contains(ANSWER_TEXT))
+    );
+    pair.finish_child_and_parent(child).await;
+}
+
 fn last_message(request: &ModelRequest) -> String {
     request.body["messages"]
         .as_array()

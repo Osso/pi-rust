@@ -160,7 +160,8 @@ pub use mailbox::{
     read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims,
     register_runtime_mailbox_listener, register_temporary_runtime_mailbox_waiter,
     release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    retire_runtime_mailbox_listener, route_remote_parent_request, take_runtime_mailbox_messages_for_delivery,
+    retire_runtime_mailbox_listener, route_remote_parent_request, supports_remote_child_questions,
+    take_runtime_mailbox_messages_for_delivery,
 };
 pub(crate) use mailbox::{
     enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text, record_relay_question,
@@ -514,6 +515,7 @@ pub type RuntimeMailboxAcceptanceCheck = dyn Fn(&RuntimeMailboxStoreRef) -> Resu
 
 #[derive(Clone, Default)]
 pub struct RuntimeMailboxRegistrationOptions {
+    pub remote_child_questions: bool,
     pub is_mailbox_store_ref_accepted: Option<Arc<RuntimeMailboxAcceptanceCheck>>,
     pub is_runtime_process_alive: Option<Arc<RuntimeProcessAliveProbe>>,
     pub reconcile_runtime_replacement: Option<bool>,

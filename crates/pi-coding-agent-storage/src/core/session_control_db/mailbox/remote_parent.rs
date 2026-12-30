@@ -9,7 +9,9 @@ use super::super::{
     ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, list_active_session_metadata_by_id,
     notify_runtime_mailbox_recipient, read_multi_agent_agent, with_control_db, with_immediate_transaction,
 };
-use super::{enqueue_stored_runtime_mailbox_message_in_transaction, record_relay_question};
+use super::{
+    enqueue_stored_runtime_mailbox_message_in_transaction, record_relay_question, supports_remote_child_questions,
+};
 use crate::core::multi_agent_store::{AgentSnapshot, is_active_lifecycle};
 
 /// A relayed parent request from a remote child agent to its owner main.
@@ -31,6 +33,13 @@ pub fn route_remote_parent_request(
     sender: &RuntimeMailboxAddress,
     message: &mut JsValue,
 ) -> Result<Result<JsString, JsString>, ControlDbError> {
+    if message.get("remoteQuestion").is_some()
+        && !supports_remote_child_questions(control_db_path, &recipient.session_id)?
+    {
+        return Ok(Err(
+            "the parent runtime does not support question relay or is not running".into(),
+        ));
+    }
     let sender_host = message["senderHost"].as_string().cloned().unwrap_or_default();
     let (parent_store, parent) =
         match resolve_direct_parent(control_db_path, &recipient.session_id, sender, &sender_host)? {

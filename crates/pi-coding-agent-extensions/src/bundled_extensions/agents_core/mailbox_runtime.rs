@@ -203,7 +203,12 @@ fn unreachable_direct_child_message_result(
         JsString::from("agent is closed; use attach_session_agent.")
     } else if is_acp_agent(&recipient) {
         ACP_STEERING_ERROR.into()
-    } else if let Some(question) = blocking_open_question(store, &recipient.id)? {
+    } else if recipient
+        .transcript
+        .as_ref()
+        .is_none_or(|transcript| transcript.host.is_none())
+        && let Some(question) = blocking_open_question(store, &recipient.id)?
+    {
         js_format!(
             "agent is waiting on ask_questions requestId {}; use answer_question with agentId \"{}\" and requestId \"{}\".",
             question.request_id,

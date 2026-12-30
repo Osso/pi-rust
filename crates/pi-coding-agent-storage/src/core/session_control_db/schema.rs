@@ -59,6 +59,7 @@ const CREATE_SCHEMA_SQL: &str = "
 			runtime_instance_id TEXT,
 			session_path TEXT,
 			session_path_asserted_at TEXT,
+			question_relay_instance_id TEXT,
 			updated_at TEXT NOT NULL,
 			PRIMARY KEY (recipient_session_id, recipient_agent_id_key)
 		);
@@ -655,6 +656,7 @@ fn add_missing_runtime_mailbox_listener_columns(db: &Connection) -> Result<(), C
             ("runtime_instance_id", "TEXT"),
             ("session_path", "TEXT"),
             ("session_path_asserted_at", "TEXT"),
+            ("question_relay_instance_id", "TEXT"),
         ],
         &[],
     )

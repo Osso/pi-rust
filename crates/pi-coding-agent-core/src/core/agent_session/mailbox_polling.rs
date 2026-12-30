@@ -178,6 +178,7 @@ impl AgentSession {
         let is_accepted =
             crate::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance(&lock(&self.inner.session_manager));
         let options = RuntimeMailboxRegistrationOptions {
+            remote_child_questions: true,
             is_mailbox_store_ref_accepted: Some(is_accepted),
             ..Default::default()
         };

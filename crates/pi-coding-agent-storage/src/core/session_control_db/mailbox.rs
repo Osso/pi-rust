@@ -61,7 +61,7 @@ pub use listeners::{
     list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session,
     read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener, register_runtime_mailbox_listener,
     register_temporary_runtime_mailbox_waiter, resolve_own_main_runtime_coordination_recipient,
-    retire_runtime_mailbox_listener,
+    retire_runtime_mailbox_listener, supports_remote_child_questions,
 };
 pub(super) use session_health::decode_session_health_row;
 pub(crate) use session_health::{
@@ -76,14 +76,16 @@ const UPSERT_RUNTIME_MAILBOX_LISTENER_SQL: &str = "
 		runtime_instance_id,
 		session_path,
 		session_path_asserted_at,
+		question_relay_instance_id,
 		updated_at
 	)
-	VALUES (?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(recipient_session_id, recipient_agent_id_key) DO UPDATE SET
 		pid = excluded.pid,
 		runtime_instance_id = excluded.runtime_instance_id,
 		session_path = excluded.session_path,
 		session_path_asserted_at = excluded.session_path_asserted_at,
+		question_relay_instance_id = excluded.question_relay_instance_id,
 		updated_at = excluded.updated_at
 ";
 
