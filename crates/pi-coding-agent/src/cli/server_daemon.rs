@@ -221,7 +221,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     #[cfg(target_os = "linux")]
     let _project_relays = start_project_relays(&path, &state)?;
     #[cfg(target_os = "linux")]
-    let _capability = super::server_capability::launch(&path, &state, &daemon.host_id);
+    let host_id = daemon.host_id.clone();
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon
         .start_tasks(
@@ -230,6 +230,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
             device_socket,
         )
         .await?;
+    // After the owned sessions are marked as restoring: a job of one of them waits instead of failing.
+    #[cfg(target_os = "linux")]
+    let _capability = super::server_capability::launch(&path, &state, &host_id);
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let stopping = std::time::Instant::now();
     let _ = shutdown_sender.send(true);

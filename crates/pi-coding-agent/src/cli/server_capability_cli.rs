@@ -21,6 +21,9 @@ fn socket_path() -> Result<PathBuf, JsString> {
         .map_err(|error| error.to_string().into())
 }
 
+/// How long a request waits for a pi server that restarts.
+const RESTART_WAIT: Duration = Duration::from_secs(10);
+
 const SIGN_USAGE: &str =
     "Usage: pi server capability sign --verifier <niri|browser|enpass|deploy> --op <key>=<value>...";
 
@@ -49,13 +52,40 @@ pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     )
 }
 
-/// One request line to the capability socket at `path`, one reply line back.
+/// One request to the capability socket at `path`. A server restart closes the socket for a moment;
+/// asking again is safe, because a token that did not arrive was never used.
 pub(super) async fn call(path: &Path, frame: &Value) -> io::Result<Value> {
+    let restart_deadline = tokio::time::Instant::now() + RESTART_WAIT;
+    loop {
+        match exchange_once(path, frame).await {
+            Err(error) if is_server_restart(&error) && tokio::time::Instant::now() < restart_deadline => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            result => return result,
+        }
+    }
+}
+
+fn is_server_restart(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound
+            | io::ErrorKind::ConnectionRefused
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+    )
+}
+
+/// One request line, one reply line back.
+async fn exchange_once(path: &Path, frame: &Value) -> io::Result<Value> {
     let exchange = async {
         let mut stream = UnixStream::connect(path).await?;
         stream.write_all(format!("{frame}\n").as_bytes()).await?;
         let mut line = String::new();
-        BufReader::new(&mut stream).read_line(&mut line).await?;
+        if BufReader::new(&mut stream).read_line(&mut line).await? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
         serde_json::from_str(&line).map_err(io::Error::other)
     };
     tokio::time::timeout(LEASE_WAIT + Duration::from_secs(5), exchange)

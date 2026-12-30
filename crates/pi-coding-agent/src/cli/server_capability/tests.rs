@@ -880,3 +880,35 @@ async fn cli_prints_the_fingerprint_lines_and_a_token() {
     assert!(parse_sign_args(&["--op".into(), "action".into()]).is_err());
     assert!(parse_sign_args(&["--op".into(), "action=x".into()]).is_err());
 }
+
+#[tokio::test]
+async fn a_job_that_asks_while_its_session_reopens_is_signed_after_the_restore() {
+    let fixture = fixture(false);
+    let places = Arc::new(tokio::sync::Semaphore::new(1));
+    let place = places.acquire_owned().await.unwrap();
+    fixture.state.restoring.begin(&"root".into(), place);
+    let reopen = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        register_fixture_worker(&fixture.state, "root", std::process::id(), false);
+        fixture.state.restoring.finish(&"root".into());
+    };
+    let (reply, ()) = tokio::join!(sign(&fixture, "browser", browser_op()), reopen);
+    assert_eq!(reply["status"], "ok", "{reply}");
+}
+
+#[tokio::test]
+async fn a_sign_request_waits_for_a_restarting_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SOCKET);
+    let server = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        // The stopping server accepts the request and closes it without a reply.
+        drop(listener.accept().await.unwrap());
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(b"{\"status\":\"ok\"}\n").await.unwrap();
+    };
+    let frame = json!({"type":"sign"});
+    let (reply, ()) = tokio::join!(crate::cli::server_capability_cli::call(&path, &frame), server);
+    assert_eq!(reply.unwrap()["status"], "ok");
+}

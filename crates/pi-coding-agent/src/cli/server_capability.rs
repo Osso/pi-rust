@@ -213,7 +213,7 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
         Ok(capability) => capability,
         Err(message) => return error("invalid_request", message),
     };
-    let session = match attest(signer, pid, project_uid, verifier == "deploy").await {
+    let session = match attest_restored(signer, pid, project_uid, verifier == "deploy").await {
         Ok(Some(session)) => session,
         Ok(None) => return error("unknown_session", "The requester is not a process of an active session"),
         Err(message) => return error("unavailable", message),
@@ -292,6 +292,27 @@ fn signed(
         Ok(payload) => json!({"status":"ok","token":signer.key.sign_token(&payload)}),
         Err(message) => error("unavailable", message),
     }
+}
+
+/// A job can ask while its session is still reopening after a server start: check again after each
+/// finished restore before refusing.
+async fn attest_restored(
+    signer: &Signer,
+    pid: u32,
+    project_uid: Option<u32>,
+    deploy: bool,
+) -> Result<Option<AttestedSession>, String> {
+    let found = async {
+        loop {
+            let next_restore = signer.state.restoring.next_finish();
+            let session = attest(signer, pid, project_uid, deploy).await?;
+            match next_restore {
+                Some(finished) if session.is_none() => finished.await,
+                _ => return Ok(session),
+            }
+        }
+    };
+    tokio::time::timeout(LEASE_WAIT, found).await.unwrap_or(Ok(None))
 }
 
 /// The active session that `pid` belongs to, by the attestation ancestry rule.

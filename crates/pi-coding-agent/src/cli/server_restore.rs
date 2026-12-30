@@ -262,6 +262,14 @@ impl RestoringSessions {
         self.finished.notify_waiters();
     }
 
+    /// The end of the next restore; `None` when no session is pending. Take it before the check that
+    /// it repeats, so a restore that finishes in between still wakes the waiter.
+    pub fn next_finish(&self) -> Option<tokio::sync::futures::Notified<'_>> {
+        let finished = self.finished.notified();
+        let pending = self.pending.lock().expect("restoring sessions lock");
+        (!pending.is_empty()).then_some(finished)
+    }
+
     /// Waits until `session_id` is not pending; true if it was.
     pub async fn wait_for(&self, session_id: &JsString) -> bool {
         let mut waited = false;
