@@ -151,9 +151,14 @@ fn remap_cwd(line: String, cwd: &JsString) -> Result<String, JsString> {
         return Ok(line);
     }
     if let JsValue::Object(ref mut entry) = value {
+        let instructions = entry
+            .get("content")
+            .and_then(JsValue::as_string)
+            .and_then(|content| content.find("\n\n").map(|start| content.slice(start, content.len())))
+            .unwrap_or_default();
         entry.insert(
             "content".into(),
-            JsValue::String(js_format!("Working directory changed to {}.", cwd)),
+            JsValue::String(js_format!("Working directory changed to {}.{}", cwd, instructions)),
         );
         if let Some(JsValue::Object(details)) = entry.get_mut("details") {
             details.insert("cwd".into(), JsValue::String(cwd.clone()));
@@ -314,6 +319,23 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&main_path).unwrap(), main_text);
         assert_eq!(fs::read_to_string(&child_path).unwrap(), child_text);
+    }
+
+    #[test]
+    fn moved_directory_note_keeps_its_project_instructions() {
+        let line = serde_json::json!({
+            "type": "custom_message",
+            "customType": "cwd_changed",
+            "content": "Working directory changed from /a to /old.\n\nProject rules:\n\nUse tabs.",
+            "details": {"previousCwd": "/a", "cwd": "/old"},
+        });
+
+        let moved = parse_lossless(remap_cwd(line.to_string(), &"/new".into()).unwrap()).unwrap();
+
+        assert_eq!(
+            moved.get("content").and_then(JsValue::as_string),
+            Some(&"Working directory changed to /new.\n\nProject rules:\n\nUse tabs.".into())
+        );
     }
 
     #[test]
