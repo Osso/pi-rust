@@ -26,7 +26,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] A managed project session is described by its own running worker (private `describe_session` worker command), never from the host record, which keeps the directory and goal from before a project move. If it is not running or its worker does not answer, `inspect_session` returns an error that names the session and the reason. The daemon answers only the configured Supervisor. Without a pi server daemon the tool reads only the host database. Over the relay the reply says that a managed session cannot be read from another host. Tests: `file_manager_pilot::the_supervisor_inspects_a_managed_session_live_or_gets_an_error`, `host_relay_store::inspection_tests::a_managed_session_is_not_described_from_the_host_record`.
 - [x] Route remote `inspect_session` calls through the relay and propagate cancellation (`inspect_session_tool_dispatches_remote_host_requests_through_the_relay`).
 - [x] Render request messages as readable summaries while hiding `objective` and `userMessages` from the display.
-- [x] Poll configured due-task URLs through the existing Fetch boundary, deliver reminders as follow-up turns, acknowledge written reminders, accept stale `409` acknowledgements, and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.
+- [x] While `supervisor.tasksUrl` is not empty, read due tasks with `/usr/local/bin/lt` (see [lt-watch](lt-watch.md); the address itself is not used), deliver reminders as follow-up turns, acknowledge written reminders, accept a stale acknowledgement (`lt` exit code 3), and release unwritten reminders after a run settles. If one acknowledgement fails, keep only that reminder pending, report the error, and continue other acknowledgements and later due polls.
 
 ## How it works
 
@@ -43,7 +43,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - `crates/pi-coding-agent-storage/src/core/session_inspection.rs`: local metadata lookup and bounded transcript-tail description.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/interrupt_session_tool.rs`: local and relay-routed Supervisor interrupt tool.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs`: due-task polling and delivery through `pi_ai::request::Fetch`.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs`: due-task polling and delivery through `lt`.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/mod.rs` and `crates/pi-coding-agent/src/main_runner/first_party_extensions.rs`: first-party factory registration.
 
 ## Tests asserting this spec
@@ -57,8 +57,6 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Task tracker TLS
 
-Supervisor polling, acknowledgements and lt-watch requests to `https://tasks.localdomain:443` trust `/etc/ssl/osso/nas-ca.pem` in addition to platform roots. These requests connect directly, verify the hostname and certificate, and do not follow redirects. Other origins use the standard client without this root.
-
 ## Known gaps (current cycle)
 
 - Memory use still depends on the largest JSONL record and the sizes of the 30 retained messages.
@@ -67,4 +65,4 @@ Supervisor polling, acknowledgements and lt-watch requests to `https://tasks.loc
 
 - A detached Supervisor resident and `supervisor` CLI entrypoint: the pinned source deletes `src/supervisor/main.ts`. The Architect resident console remains.
 - Legacy Supervisor session IDs and directories in resident-session filtering: the pinned source still classifies those sessions as resident for listing and cleanup.
-- Live `tasks.localdomain` requests: due-task tests use a local HTTP server.
+- Live tracker calls: due-task tests answer the `lt` calls themselves.

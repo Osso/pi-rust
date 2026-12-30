@@ -234,159 +234,83 @@ pub(super) async fn ask_and_read_mailbox_sender(
         .session_id
 }
 
-pub(super) fn due_options(interval_ms: u64) -> DueTaskOptions {
-    let fetch = fetch_with_options(FetchClientOptions {
-        http1_only: true,
-        idle_timeout: Some(Duration::from_secs(2)),
-    })
-    .unwrap();
-    DueTaskOptions {
-        interval_ms,
-        fetch,
-        read_token: Arc::new(|| Ok("local-test-token".into())),
-    }
+/// Answers `lt` calls and records each as one line of arguments.
+pub(super) struct LtStub {
+    pub(super) calls: Arc<Mutex<Vec<String>>>,
+    lt: LtRunner,
 }
 
-pub(super) struct TasksStub {
-    pub(super) url: JsString,
-    pub(super) requests: Arc<Mutex<Vec<String>>>,
-    pub(super) server: tokio::task::JoinHandle<()>,
-}
-
-impl TasksStub {
-    pub(super) async fn start(due_tasks: &str, ack_status: u16) -> Self {
-        Self::start_with_responses(
-            vec![due_tasks.to_owned()],
-            std::collections::HashMap::from([("*".to_owned(), ack_status)]),
-            Some(due_tasks.to_owned()),
-        )
-        .await
-    }
-
-    pub(super) async fn start_with_plan(
-        due_responses: Vec<String>,
-        ack_statuses: std::collections::HashMap<String, u16>,
-    ) -> Self {
-        Self::start_with_responses(due_responses, ack_statuses, None).await
-    }
-
-    pub(super) async fn start_with_responses(
-        due_responses: Vec<String>,
-        ack_statuses: std::collections::HashMap<String, u16>,
-        repeat_due_until_ack: Option<String>,
-    ) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&requests);
-        let response_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(due_responses)));
-        let queued_responses = Arc::clone(&response_queue);
-        let delivered = Arc::new(AtomicBool::new(false));
-        let delivered_state = Arc::clone(&delivered);
-        let server = tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    return;
-                };
-                let request = read_http_request(&mut stream).await;
-                let is_due_read = request.starts_with("GET /tasks/due ");
-                recorded.lock().unwrap().push(request.clone());
-                let response = if is_due_read {
-                    let body = queued_responses
-                        .lock()
-                        .unwrap()
-                        .pop_front()
-                        .or_else(|| {
-                            repeat_due_until_ack
-                                .as_ref()
-                                .filter(|_| !delivered_state.load(Ordering::SeqCst))
-                                .cloned()
-                        })
-                        .unwrap_or_else(|| "[]".to_owned());
-                    http_response(200, "OK", &body)
-                } else {
-                    delivered_state.store(true, Ordering::SeqCst);
-                    let path = request.split_whitespace().nth(1).unwrap_or_default();
-                    let status = ack_statuses
-                        .get(path)
-                        .or_else(|| ack_statuses.get("*"))
-                        .copied()
-                        .unwrap_or(204);
-                    match status {
-                        204 => http_response(204, "No Content", ""),
-                        409 => http_response(409, "Conflict", "{\"error\":\"stale\"}"),
-                        _ => http_response(status, "Service Unavailable", "{\"error\":\"temporary failure\"}"),
-                    }
-                };
-                if stream.write_all(&response).await.is_err() {
-                    return;
-                }
+impl LtStub {
+    /// Returns `due_tasks` until the first acknowledgement, which ends with `ack_exit_code`.
+    pub(super) fn start(due_tasks: &str, ack_exit_code: i32) -> Self {
+        let due_tasks = due_tasks.to_owned();
+        let mut acknowledged = false;
+        Self::answering(move |call| match call {
+            "--json due" if acknowledged => (0, "[]".to_owned()),
+            "--json due" => (0, due_tasks.clone()),
+            _ => {
+                acknowledged = true;
+                (ack_exit_code, String::new())
             }
+        })
+    }
+
+    /// Returns each of `due_responses` once. Acknowledgements of `failing_id` fail.
+    pub(super) fn start_with_plan(due_responses: Vec<String>, failing_id: &'static str) -> Self {
+        let mut due_responses = due_responses.into_iter();
+        Self::answering(move |call| match call {
+            "--json due" => (0, due_responses.next().unwrap_or_else(|| "[]".to_owned())),
+            _ => (
+                i32::from(call.contains(&format!(" delivered {failing_id} "))),
+                String::new(),
+            ),
+        })
+    }
+
+    fn answering(mut answer: impl FnMut(&str) -> (i32, String) + Send + 'static) -> Self {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&calls);
+        let answer = Mutex::new(move |call: &str| answer(call));
+        let lt: LtRunner = Arc::new(move |args| {
+            let call = args.join(" ");
+            let (exit_code, stdout) = (answer.lock().unwrap())(&call);
+            recorded.lock().unwrap().push(call);
+            let stderr = if exit_code == 0 { "" } else { "Error: temporary failure" };
+            Box::pin(async move {
+                Ok(LtOutput {
+                    exit_code: Some(exit_code),
+                    stdout,
+                    stderr: stderr.to_owned(),
+                })
+            })
         });
-        Self {
-            url: format!("http://{address}/").into(),
-            requests,
-            server,
+        Self { calls, lt }
+    }
+
+    pub(super) fn options(&self, interval_ms: u64) -> DueTaskOptions {
+        DueTaskOptions {
+            interval_ms,
+            lt: Arc::clone(&self.lt),
         }
     }
 
-    pub(super) async fn wait_for_acknowledgement(&self) {
-        self.wait_for_acknowledgement_path("*").await;
+    pub(super) fn acknowledgements(&self) -> Vec<String> {
+        let calls = self.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|call| call.contains(" delivered "))
+            .cloned()
+            .collect()
     }
 
-    pub(super) async fn wait_for_acknowledgement_path(&self, path: &str) {
+    pub(super) async fn wait_for_acknowledgement(&self, id: &str) {
+        let delivered = format!(" delivered {id} ");
         tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let acknowledged = self.requests.lock().unwrap().iter().any(|request| {
-                    request
-                        .lines()
-                        .next()
-                        .is_some_and(|line| (path == "*" && line.starts_with("POST ")) || line.contains(path))
-                });
-                if acknowledged {
-                    return;
-                }
+            while !self.acknowledgements().iter().any(|call| call.contains(&delivered)) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
-        .expect("due task acknowledgement reaches local server");
+        .expect("the due task is acknowledged");
     }
-
-    pub(super) fn stop(self) {
-        self.server.abort();
-    }
-}
-
-pub(super) async fn read_http_request(stream: &mut TcpStream) -> String {
-    let mut bytes = Vec::new();
-    let mut chunk = [0; 1024];
-    loop {
-        let count = stream.read(&mut chunk).await.unwrap();
-        assert_ne!(count, 0);
-        bytes.extend_from_slice(&chunk[..count]);
-        let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") else {
-            continue;
-        };
-        let headers = String::from_utf8(bytes[..header_end].to_vec()).unwrap();
-        let content_length = headers
-            .lines()
-            .find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("content-length")
-                    .then(|| value.trim().parse::<usize>().unwrap())
-            })
-            .unwrap_or(0);
-        if bytes.len() >= header_end + 4 + content_length {
-            return String::from_utf8(bytes).unwrap();
-        }
-    }
-}
-
-pub(super) fn http_response(status: u16, reason: &str, body: &str) -> Vec<u8> {
-    format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
-    .into_bytes()
 }

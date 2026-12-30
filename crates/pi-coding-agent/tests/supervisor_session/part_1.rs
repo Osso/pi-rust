@@ -426,10 +426,9 @@ async fn approval_request_interrupts_chat_and_resumes_after_the_queue_drains() {
 }
 
 #[tokio::test]
-async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
-    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
-    let options = due_options(20);
-    let mut harness = build_harness(true, Some(stub.url.clone()), options).await;
+async fn due_tasks_are_delivered_and_acknowledged_through_lt() {
+    let stub = LtStub::start(DUE_TASK_JSON, 0);
+    let mut harness = build_harness(true, Some("on".into()), stub.options(20)).await;
     harness.start().await;
     let reminder = harness.receive_message("reminder").await;
     let CustomMessageContent::Text(content) = reminder.content else {
@@ -440,11 +439,10 @@ async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
     assert!(content.contains("context, not authorization"));
 
     harness.settle().await;
-    stub.wait_for_acknowledgement().await;
+    stub.wait_for_acknowledgement("lt-7ccc").await;
     tokio::time::sleep(Duration::from_millis(60)).await;
     {
-        let requests = stub.requests.lock().unwrap();
-        let acknowledgements = requests.iter().filter(|request| request.starts_with("POST ")).count();
+        let acknowledgements = stub.acknowledgements();
         let reminders = harness
             .messages
             .lock()
@@ -452,29 +450,23 @@ async fn due_tasks_are_delivered_and_acknowledged_through_a_local_server() {
             .iter()
             .filter(|message| message.custom_type == "reminder")
             .count();
-        assert_eq!(acknowledgements, 1);
+        assert_eq!(acknowledgements.len(), 1);
+        let hostname = gethostname::gethostname().into_string().unwrap();
+        assert_eq!(
+            acknowledgements[0],
+            format!("--actor {hostname}-supervisor delivered lt-7ccc 2026-11-15T02:00:00Z")
+        );
         assert_eq!(reminders, 1);
-        assert!(requests.iter().any(|request| {
-            request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer local-test-token")
-        }));
         assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"inspect_session"));
         assert!(SUPERVISOR_SESSION_TOOL_NAMES.contains(&"interrupt_session"));
-        assert!(
-            requests
-                .iter()
-                .any(|request| request.ends_with("{\"due_at\":\"2026-11-15T02:00:00Z\"}"))
-        );
     }
     harness.shutdown().await;
-    stub.stop();
 }
 
 #[tokio::test]
 async fn dropped_reminder_is_released_at_settle_and_delivered_again() {
-    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
-    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(20)).await;
+    let stub = LtStub::start(DUE_TASK_JSON, 0);
+    let mut harness = build_harness(true, Some("on".into()), stub.options(20)).await;
     harness.persist_reminders.store(false, Ordering::SeqCst);
     harness.start().await;
     let _dropped = harness.receive_message("reminder").await;
@@ -483,7 +475,7 @@ async fn dropped_reminder_is_released_at_settle_and_delivered_again() {
     harness.settle().await;
     let _redelivered = harness.receive_message("reminder").await;
     harness.settle().await;
-    stub.wait_for_acknowledgement().await;
+    stub.wait_for_acknowledgement("lt-7ccc").await;
 
     let reminder_count = harness
         .messages
@@ -494,30 +486,21 @@ async fn dropped_reminder_is_released_at_settle_and_delivered_again() {
         .count();
     assert_eq!(reminder_count, 2);
     harness.shutdown().await;
-    stub.stop();
 }
 
 #[tokio::test]
 async fn stale_due_task_acknowledgement_is_accepted_without_retry_or_error() {
-    let stub = TasksStub::start(DUE_TASK_JSON, 409).await;
-    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(20)).await;
+    let stub = LtStub::start(DUE_TASK_JSON, 3);
+    let mut harness = build_harness(true, Some("on".into()), stub.options(20)).await;
     harness.start().await;
     let _reminder = harness.receive_message("reminder").await;
     harness.settle().await;
-    stub.wait_for_acknowledgement().await;
+    stub.wait_for_acknowledgement("lt-7ccc").await;
     tokio::time::sleep(Duration::from_millis(60)).await;
 
-    let acknowledgements = stub
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|request| request.starts_with("POST "))
-        .count();
-    assert_eq!(acknowledgements, 1);
+    assert_eq!(stub.acknowledgements().len(), 1);
     assert!(harness.notifications.lock().unwrap().is_empty());
     harness.shutdown().await;
-    stub.stop();
 }
 
 #[tokio::test]
@@ -525,21 +508,20 @@ async fn failed_reminder_ack_does_not_block_other_acks_or_due_polls() {
     let failing = serde_json::json!({"id":"lt-a","title":"Failing acknowledgement","due_at":"2026-11-15T02:00:00Z"});
     let healthy = serde_json::json!({"id":"lt-b","title":"Healthy acknowledgement","due_at":"2026-11-15T02:00:00Z"});
     let later = serde_json::json!({"id":"lt-c","title":"Due later","due_at":"2026-11-15T02:00:00Z"});
-    let stub = TasksStub::start_with_plan(
+    let stub = LtStub::start_with_plan(
         vec![
             serde_json::json!([failing, healthy]).to_string(),
             serde_json::json!([later]).to_string(),
         ],
-        std::collections::HashMap::from([("/tasks/lt-a/delivered".to_owned(), 503)]),
-    )
-    .await;
-    let mut harness = build_harness(true, Some(stub.url.clone()), due_options(100)).await;
+        "lt-a",
+    );
+    let mut harness = build_harness(true, Some("on".into()), stub.options(100)).await;
     harness.start().await;
     let _failing = harness.receive_message("reminder").await;
     let _healthy = harness.receive_message("reminder").await;
 
     harness.settle().await;
-    stub.wait_for_acknowledgement_path("/tasks/lt-b/delivered").await;
+    stub.wait_for_acknowledgement("lt-b").await;
     let later_reminder = harness.receive_message("reminder").await;
     let CustomMessageContent::Text(later_content) = later_reminder.content else {
         panic!("reminder content is text");
@@ -547,42 +529,29 @@ async fn failed_reminder_ack_does_not_block_other_acks_or_due_polls() {
     assert!(later_content.contains("Reminder due: lt-c"));
 
     harness.settle().await;
-    stub.wait_for_acknowledgement_path("/tasks/lt-c/delivered").await;
-    {
-        let requests = stub.requests.lock().unwrap();
-        assert!(
-            requests
-                .iter()
-                .filter(|request| request.contains("GET /tasks/due "))
-                .count()
-                >= 2
-        );
-        assert!(
-            requests
-                .iter()
-                .any(|request| request.contains("POST /tasks/lt-a/delivered "))
-        );
-        assert!(
-            requests
-                .iter()
-                .any(|request| request.contains("POST /tasks/lt-b/delivered "))
-        );
-        assert!(
-            requests
-                .iter()
-                .any(|request| request.contains("POST /tasks/lt-c/delivered "))
-        );
-    }
+    stub.wait_for_acknowledgement("lt-c").await;
+    let due_polls = stub
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|call| *call == "--json due")
+        .count();
+    assert!(due_polls >= 2, "{due_polls}");
+    assert!(
+        stub.acknowledgements()
+            .iter()
+            .any(|call| call.contains(" delivered lt-a "))
+    );
     assert!(
         harness
             .notifications
             .lock()
             .unwrap()
             .iter()
-            .any(|notice| notice.contains("Acknowledging reminder lt-a returned 503"))
+            .any(|notice| notice.contains("Acknowledging reminder lt-a failed: Error: temporary failure"))
     );
     harness.shutdown().await;
-    stub.stop();
 }
 
 #[tokio::test]

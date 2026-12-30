@@ -62,7 +62,7 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
     register_approval_and_claude_extensions(registry);
     register_codex_extensions(registry, options);
     register_interface_extensions(registry, options);
-    register_session_extensions(registry, options);
+    register_session_extensions(registry);
 }
 
 /// Wraps a synchronous installer as an extension factory that resolves immediately.
@@ -183,11 +183,8 @@ fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &Sma
     );
 }
 
-fn register_session_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
-    let mut supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions::default();
-    if let Some(fetch) = &options.fetch {
-        supervisor_due_tasks.fetch = Arc::clone(fetch);
-    }
+fn register_session_extensions(registry: &mut ExtensionRegistry) {
+    let supervisor_due_tasks = supervisor_session::due_tasks::DueTaskOptions::default();
     registry.register("<first-party:supervisor-session>", {
         installer_factory(move |pi| supervisor_session::supervisor_session_extension(pi, supervisor_due_tasks.clone()))
     });

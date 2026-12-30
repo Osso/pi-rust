@@ -1,9 +1,7 @@
 //! Bundled native extensions, layered above the coding-agent core.
 
-const TASKS_ORIGIN: &str = "https://tasks.localdomain";
-const TASKS_CA: &str = "/etc/ssl/osso/nas-ca.pem";
-
 pub mod bundled_extensions;
+mod lt_cli;
 pub mod native_user_extensions;
 #[path = "native_user_extensions/tps/mod.rs"]
 pub mod tps;

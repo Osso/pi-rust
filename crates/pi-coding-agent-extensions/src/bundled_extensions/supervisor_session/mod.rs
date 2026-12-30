@@ -83,12 +83,8 @@ fn register_session_start(
             let server = Arc::clone(&start_server);
             let due_tasks = Arc::clone(&start_due_tasks);
             Box::pin(async move {
-                let tasks_url = if server::is_supervisor_session(&context)? {
-                    server::supervisor_tasks_url(&context)?
-                } else {
-                    None
-                };
-                due_tasks.start(context.clone(), tasks_url);
+                let enabled = server::is_supervisor_session(&context)? && server::delivers_due_tasks(&context)?;
+                due_tasks.start(context.clone(), enabled);
                 server.start(context).await?;
                 Ok(None)
             })

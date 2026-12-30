@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pi_ai::request::{HttpRequest, header_value, read_body_text, request_url};
-use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::{decode_node_path, node_fs_error, node_read_error};
@@ -15,13 +13,15 @@ use pi_js_compat::string::js_trim;
 use serde::Deserialize;
 use tokio::task::JoinHandle;
 
+use crate::lt_cli::{LtRunner, lt_runner};
+
 use crate::core::extensions::{
     BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionContext, ExtensionRegistry,
     HandlerError, MessageDelivery, NotifyType, SendMessageOptions,
 };
 
 const MAX_LISTED: usize = 20;
-const FETCH_TIMEOUT_MS: f64 = 15_000.0;
+const LT_TIME_LIMIT: Duration = Duration::from_secs(15);
 
 pub fn register(registry: &mut ExtensionRegistry) {
     registry.register_hidden(
@@ -29,25 +29,28 @@ pub fn register(registry: &mut ExtensionRegistry) {
         Arc::new(|api| {
             let result = pi_js_compat::node_os::homedir()
                 .map_err(HandlerError::from)
-                .and_then(|home| install(api, PathBuf::from(encode_node_utf8(&home)).join(".config/llm-tasks")));
+                .and_then(|home| {
+                    let directory = PathBuf::from(encode_node_utf8(&home)).join(".config/llm-tasks");
+                    install(api, directory, lt_runner(LT_TIME_LIMIT))
+                });
             Box::pin(async move { result })
         }),
     );
 }
 
-fn install(api: &ExtensionApi, directory: PathBuf) -> Result<(), HandlerError> {
+fn install(api: &ExtensionApi, directory: PathBuf, lt: LtRunner) -> Result<(), HandlerError> {
     let timer = Arc::new(Mutex::new(None::<JoinHandle<()>>));
     let running = timer.clone();
     let sender = api.clone();
     api.on_session_start(
         move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let running = running.clone();
-            let watch = Watch::load(&directory, sender.clone(), ctx);
+            let watch = Watch::load(&directory, sender.clone(), ctx, lt.clone());
             Box::pin(async move {
                 if let Some(mut watch) = watch? {
                     watch.poll().await?;
                     let period = watch.period();
-                    let notice = js_format!("lt-watch: watching {} as {}", watch.url, watch.actor);
+                    let notice = js_format!("lt-watch: watching as {}", watch.actor);
                     let ctx = watch.ctx.clone();
                     *running.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                         Some(spawn_timer(watch, period));
@@ -97,7 +100,6 @@ fn notify(ctx: &ExtensionContext, message: &JsString, level: NotifyType) -> Resu
 #[serde(rename_all = "camelCase")]
 struct WatchConfig {
     actor: JsString,
-    url: Option<JsString>,
     interval_seconds: Option<f64>,
 }
 
@@ -127,9 +129,8 @@ fn parse_json(text: &str) -> Result<JsValue, HandlerError> {
 struct Watch {
     api: ExtensionApi,
     ctx: ExtensionContext,
-    url: JsString,
+    lt: LtRunner,
     actor: JsString,
-    token: String,
     interval_seconds: f64,
     cursor_path: PathBuf,
     cursor: Option<f64>,
@@ -137,12 +138,16 @@ struct Watch {
 }
 
 impl Watch {
-    fn load(directory: &Path, api: ExtensionApi, ctx: ExtensionContext) -> Result<Option<Self>, HandlerError> {
+    fn load(
+        directory: &Path,
+        api: ExtensionApi,
+        ctx: ExtensionContext,
+        lt: LtRunner,
+    ) -> Result<Option<Self>, HandlerError> {
         let id = ctx.session_manager()?.get_session_id();
         let Some(config) = read_session_config(directory, &id)? else {
             return Ok(None);
         };
-        let token = read_text(&directory.join("token"))?;
         let cursor_path = directory.join(format!("watch-cursor-{}", encode_node_utf8(&id)));
         let cursor = if cursor_path.exists() {
             Some(parse_number(js_trim(&read_text(&cursor_path)?)))
@@ -152,9 +157,8 @@ impl Watch {
         Ok(Some(Self {
             api,
             ctx,
-            url: config.url.unwrap_or_else(|| crate::TASKS_ORIGIN.into()),
+            lt,
             actor: config.actor,
-            token: js_trim(&token).to_owned(),
             interval_seconds: config.interval_seconds.unwrap_or(60.0),
             cursor_path,
             cursor,
@@ -168,31 +172,12 @@ impl Watch {
 
     async fn fetch_events(&self) -> Result<Vec<JsValue>, HandlerError> {
         let after = js_number_to_string(self.cursor.unwrap_or(0.0));
-        let request = HttpRequest {
-            method: "GET".into(),
-            url: request_url(&js_format!("{}/events?after={}", self.url, after))?,
-            headers: vec![
-                (
-                    "Authorization".into(),
-                    header_value(&format!("Bearer {}", self.token).into())?,
-                ),
-                ("User-Agent".into(), "lt-watch".into()),
-            ],
-            body: None,
-        };
-        let response = pi_ai::http::fetch_with_origin_root(
-            pi_ai::http::default_fetch().as_ref(),
-            request,
-            Some(AbortSignal::timeout(FETCH_TIMEOUT_MS)?),
-            crate::TASKS_ORIGIN,
-            crate::TASKS_CA,
-        )
-        .await?;
-        if !(200..300).contains(&response.status) {
-            return Err(HandlerError::new(format!("GET /events: HTTP {}", response.status)));
+        let args = ["--json", "events", "--after", &after].map(str::to_owned);
+        let output = (self.lt)(args.to_vec()).await.map_err(HandlerError::new)?;
+        if output.exit_code != Some(0) {
+            return Err(HandlerError::new(format!("lt events failed: {}", output.stderr)));
         }
-        let text = read_body_text(response.body).await?;
-        match &mut parse_json(&text)? {
+        match &mut parse_json(&output.stdout)? {
             JsValue::Array(events) => Ok(std::mem::take(events)),
             JsValue::Null => Err(HandlerError::new("Cannot read properties of null (reading 'length')")),
             _ => Err(HandlerError::new("events.filter is not a function")),

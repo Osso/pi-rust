@@ -7,11 +7,10 @@ use std::time::Duration;
 
 use crate::shared_extensions as extension_support;
 use pi_agent_core::agent::AgentMessage;
-use pi_ai::http::{FetchClientOptions, fetch_with_options};
 use pi_ai::request::BoxFuture;
 use pi_ai::types::{AssistantContent, AssistantMessage, Modality, StopReason, TextContent, ToolCall};
 use pi_ai::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
-use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::DueTaskOptions;
+use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::{DueTaskOptions, LtOutput, LtRunner};
 use pi_coding_agent::bundled_extensions::supervisor_session::server::{
     SUPERVISOR_SESSION_TOOL_NAMES, before_supervisor_agent_start,
 };
@@ -40,8 +39,6 @@ use pi_coding_agent::supervisor::request_wake::{get_supervisor_request_socket_pa
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tempfile::TempDir;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot};
 
 #[tokio::test]

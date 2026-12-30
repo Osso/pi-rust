@@ -515,9 +515,11 @@ pub fn is_supervisor_session(context: &ExtensionContext) -> Result<bool, Handler
     Ok(configured_session == &context.session_manager()?.get_session_id())
 }
 
-pub fn supervisor_tasks_url(context: &ExtensionContext) -> Result<Option<JsString>, HandlerError> {
+/// A nonempty `tasksUrl` turns reminders on. `lt` selects the tracker itself, so the address is not used.
+pub fn delivers_due_tasks(context: &ExtensionContext) -> Result<bool, HandlerError> {
     Ok(supervisor_settings(context)?
-        .and_then(|settings| settings.get("tasksUrl").and_then(JsValue::as_string).cloned()))
+        .and_then(|settings| settings.get("tasksUrl").and_then(JsValue::as_string).cloned())
+        .is_some_and(|url| !url.is_empty()))
 }
 
 fn supervisor_settings(context: &ExtensionContext) -> Result<Option<JsObject>, HandlerError> {

@@ -407,12 +407,11 @@ async fn inspect_session_tool_dispatches_remote_host_requests_through_the_relay(
 
 #[tokio::test]
 async fn due_tasks_do_not_poll_outside_the_configured_session() {
-    let stub = TasksStub::start(DUE_TASK_JSON, 204).await;
-    let harness = build_harness(false, Some(stub.url.clone()), due_options(10)).await;
+    let stub = LtStub::start(DUE_TASK_JSON, 0);
+    let harness = build_harness(false, Some("on".into()), stub.options(10)).await;
     harness.start().await;
     tokio::time::sleep(Duration::from_millis(80)).await;
-    assert!(stub.requests.lock().unwrap().is_empty());
+    assert!(stub.calls.lock().unwrap().is_empty());
     assert!(harness.messages.lock().unwrap().is_empty());
     harness.shutdown().await;
-    stub.stop();
 }
