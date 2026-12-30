@@ -254,6 +254,19 @@ fn detects_http_413_request_size_errors_without_matching_unrelated_status_text()
     }
 }
 
+/// CLIProxyAPI, 2026-12-30T19:15:46Z: the rate limits of its other accounts hid the 413 of this request.
+#[test]
+fn other_proxy_accounts_do_not_hide_a_request_size_error() {
+    let others = " [credential errors: codex-a: usage limit reached; claude-b: rate_limit_error: This request would exceed your account's rate limit. Please try again later.]";
+    let too_large = format!(
+        r#"proxy API error (413): {{"code":"request_too_large","message":"Request body is 48.2 MB, over the 32 MB limit for one request (33554432 bytes).{others}","type":"invalid_request_error"}}"#
+    );
+    assert!(is_context_overflow(&error_message(&too_large), None));
+    let elsewhere = " [credential errors: codex-a: request_too_large]";
+    let own_limit = format!("429 rate_limit_error: Please try again later.{elsewhere}");
+    assert!(!is_context_overflow(&error_message(&own_limit), None));
+}
+
 #[test]
 fn exposes_the_overflow_patterns_for_testing() {
     let patterns = get_overflow_patterns();

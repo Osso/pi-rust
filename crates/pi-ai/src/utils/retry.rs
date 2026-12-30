@@ -217,7 +217,7 @@ pub fn is_codex_cybersecurity_restriction(message: &AssistantMessage) -> bool {
 
 /// CLIProxyAPI appends " [credential errors: <account>: <error>; ...]" describing its other
 /// accounts. That list says nothing about this response, so it never decides the category.
-fn without_proxy_credential_errors(error_text: &JsString) -> JsString {
+pub(super) fn without_proxy_credential_errors(error_text: &JsString) -> JsString {
     let marker: Vec<u16> = " [credential errors:".encode_utf16().collect();
     let units = error_text.units();
     let Some(start) = units.windows(marker.len()).position(|window| window == marker) else {

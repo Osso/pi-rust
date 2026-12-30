@@ -73,7 +73,8 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<f6
         let Some(text) = message.error_message.as_ref().filter(|text| !text.is_empty()) else {
             return false;
         };
-        let folded = super::error_body::fold_ascii_error_text(text);
+        let own_error = super::retry::without_proxy_credential_errors(text);
+        let folded = super::error_body::fold_ascii_error_text(&own_error);
         let matches = |pattern: &regress::Regex| pattern.find_from_ucs2(folded.units(), 0).next().is_some();
         if non_overflow_regexes().iter().any(matches) {
             return false;
