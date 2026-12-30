@@ -32,7 +32,7 @@ class ChildCacheReport(unittest.TestCase):
             write_session(root / "main.jsonl", request(11, 50000, 0), child=False)
             write_session(root / "old.jsonl", request(11, 50000, 0), created="2026-12-29T10:00:00Z")
             report = subprocess.run(
-                [sys.executable, "-B", str(SCRIPT), str(root), "--since", "2026-12-30"],
+                [sys.executable, "-B", str(SCRIPT), str(root), "--since", "2026-12-30", "--losses"],
                 capture_output=True, text=True, check=True,
             ).stdout.splitlines()
         self.assertEqual(report[0], "model sessions first_hits first_paid later losses changed lost paid")
@@ -45,6 +45,9 @@ class ChildCacheReport(unittest.TestCase):
             "",
             "time losses sessions lost",
             "12-30T10:40 1 1 21000",
+            "",
+            "request_start model held_before cached paid",
+            "2026-12-30T10:40:13.000Z luna 21000 0 22000",
         ])
 
 

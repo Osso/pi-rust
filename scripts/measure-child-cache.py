@@ -64,8 +64,8 @@ def ten_minutes(seconds):
     return datetime.fromtimestamp(seconds // 600 * 600, timezone.utc).strftime("%m-%dT%H:%M")
 
 
-def add_session(models, waits, times, requests):
-    previous, previous_end, previous_prefix, first, lost_times = None, None, None, True, []
+def add_session(models, waits, losses, session, requests):
+    previous, previous_end, previous_prefix, first = None, None, None, True
     for request in requests:
         if request is None:
             previous = None
@@ -85,13 +85,24 @@ def add_session(models, waits, times, requests):
                 group["lost"] += lost
             if lost:
                 counts["changed"] += prefix != previous_prefix
-                lost_times.append((ten_minutes(start), lost))
+                losses.append((start, session, model, previous, cached, paid, lost))
         previous, previous_end, previous_prefix, first = total, end, prefix, False
-    for slot, lost in lost_times:
-        times[slot]["losses"] += 1
-        times[slot]["lost"] += lost
-    for slot in {slot for slot, _ in lost_times}:
-        times[slot]["sessions"] += 1
+
+
+def print_loss_times(losses):
+    slots = collections.defaultdict(list)
+    for loss in losses:
+        slots[ten_minutes(loss[0])].append(loss)
+    print("\ntime losses sessions lost")
+    for slot, group in sorted(slots.items()):
+        print(slot, len(group), len({session for _, session, *_ in group}), sum(loss[-1] for loss in group))
+
+
+def print_each_loss(losses):
+    print("\nrequest_start model held_before cached paid")
+    for start, _, model, held, cached, paid, _ in sorted(losses):
+        moment = datetime.fromtimestamp(start, timezone.utc).isoformat(timespec="milliseconds")
+        print(moment.replace("+00:00", "Z"), model, held, cached, paid)
 
 
 def main():
@@ -99,10 +110,11 @@ def main():
     parser.add_argument("roots", nargs="+", type=pathlib.Path, help="session directories")
     parser.add_argument("--since", required=True, type=iso_time, help="inclusive ISO start of the session")
     parser.add_argument("--until", type=iso_time, help="exclusive ISO end of the session start")
+    parser.add_argument("--losses", action="store_true", help="also list the exact time of each loss")
     options = parser.parse_args()
     models = collections.defaultdict(collections.Counter)
     waits = collections.defaultdict(collections.Counter)
-    times = collections.defaultdict(collections.Counter)
+    losses, session = [], 0
     for path in newest_session_paths(options.roots):
         header = next(entries(path), {})
         if header.get("type") != "session":
@@ -110,7 +122,8 @@ def main():
         created = iso_time(header["timestamp"])
         if created < options.since or (options.until is not None and created >= options.until):
             continue
-        add_session(models, waits, times, child_requests(path))
+        session += 1
+        add_session(models, waits, losses, session, child_requests(path))
     columns = ("sessions", "first_hits", "first_paid", "later", "losses", "changed", "lost", "paid")
     print("model", *columns)
     for model, counts in sorted(models.items(), key=lambda item: -item[1]["paid"]):
@@ -121,9 +134,9 @@ def main():
             counts = waits.get((model, label))
             if counts:
                 print(model, label, counts["later"], counts["losses"], counts["lost"])
-    print("\ntime losses sessions lost")
-    for slot, counts in sorted(times.items()):
-        print(slot, counts["losses"], counts["sessions"], counts["lost"])
+    print_loss_times(losses)
+    if options.losses:
+        print_each_loss(losses)
 
 
 if __name__ == "__main__":
