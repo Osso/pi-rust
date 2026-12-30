@@ -77,7 +77,7 @@ pub(super) fn prompt_compaction_queue_message(
                 PromptOptions {
                     streaming_behavior: Some(streaming_behavior),
                     preflight_result: Some(preflight_result),
-                    ..PromptOptions::default()
+                    ..follow_up_queue::typed_prompt_options()
                 },
             )
             .await

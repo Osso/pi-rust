@@ -142,7 +142,10 @@ impl InteractiveMode {
             .map(|message| (message, self.options.initial_images.clone()));
         let remaining = self.options.initial_messages.iter().map(|message| (message, None));
         for (message, images) in initial.into_iter().chain(remaining) {
-            if let Err(error) = self.prompt_startup_message(message, images).await {
+            if let Err(error) = self
+                .prompt_startup_message(message, images, Some(pi_ai::types::InputSource::Interactive))
+                .await
+            {
                 let message = match CallbackError::from(error).thrown_value() {
                     AbortReason::Error(error) | AbortReason::DomException(error) => error.message,
                     AbortReason::Value(_) => "Unknown error occurred".into(),
@@ -156,12 +159,14 @@ impl InteractiveMode {
         &self,
         message: &JsString,
         images: Option<Vec<ImageContent>>,
+        source: Option<pi_ai::types::InputSource>,
     ) -> Result<(), crate::core::agent_session::AgentSessionError> {
         self.session()
             .prompt(
                 message,
                 PromptOptions {
                     images,
+                    source,
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     ..PromptOptions::default()
                 },
@@ -179,7 +184,7 @@ impl InteractiveMode {
             self.show_error("Cannot submit control message without a control DB path");
             return Ok(());
         };
-        let result = match self.prompt_startup_message(&message.content, None).await {
+        let result = match self.prompt_startup_message(&message.content, None, None).await {
             Ok(()) => crate::core::session_control_db::complete_incoming_message(control_db_path, message.id)
                 .map_err(|error| JsString::from(error.to_string())),
             Err(error) => Err(error.message().to_owned()),
@@ -375,7 +380,7 @@ impl InteractiveMode {
         self.add_submitted_text_to_history(text)?;
         self.editor().borrow_mut().set_text(&JsString::default())?;
         session
-            .prompt(text, PromptOptions::default())
+            .prompt(text, follow_up_queue::typed_prompt_options())
             .await
             .map_err(CallbackError::from)
     }
@@ -387,7 +392,7 @@ impl InteractiveMode {
                 PromptOptions {
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     on_user_message_prepared: Some(prepared_user_message_callback()),
-                    ..PromptOptions::default()
+                    ..follow_up_queue::typed_prompt_options()
                 },
             )
             .await;
@@ -503,7 +508,7 @@ impl InteractiveMode {
                 PromptOptions {
                     streaming_behavior: Some(StreamingBehavior::Steer),
                     on_user_message_prepared: Some(prepared),
-                    ..PromptOptions::default()
+                    ..follow_up_queue::typed_prompt_options()
                 },
             )
             .await;

@@ -1,5 +1,13 @@
 use super::*;
 
+/// Options for text that the user typed. The source lets a compaction carry the text unchanged.
+pub(super) fn typed_prompt_options() -> PromptOptions {
+    PromptOptions {
+        source: Some(pi_ai::types::InputSource::Interactive),
+        ..PromptOptions::default()
+    }
+}
+
 impl InteractiveMode {
     pub(super) async fn handle_open_external_editor(&self) -> Result<(), CallbackError> {
         // A second request (for example a doubled Ctrl+G) waits for the open editor, then edits
@@ -81,7 +89,7 @@ impl InteractiveMode {
                 self.add_submitted_text_to_history(&text)?;
                 self.editor().borrow_mut().set_text(&JsString::default())?;
                 session
-                    .prompt(&text, PromptOptions::default())
+                    .prompt(&text, typed_prompt_options())
                     .await
                     .map_err(CallbackError::from)?;
             } else {
@@ -126,7 +134,7 @@ impl InteractiveMode {
         let session = self.session();
         let options = PromptOptions {
             streaming_behavior: Some(behavior),
-            ..PromptOptions::default()
+            ..typed_prompt_options()
         };
         let result = session.prompt(text, options).await;
         self.cleanup_or_show_error(&session, text, result);

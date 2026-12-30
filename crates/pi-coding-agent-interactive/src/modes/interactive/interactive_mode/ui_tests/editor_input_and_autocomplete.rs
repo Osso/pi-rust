@@ -268,6 +268,13 @@ async fn streaming_template_submission_is_steered() {
                 })
                 .collect();
             assert_eq!(user_texts, [JsString::from("start"), JsString::from("template")]);
+            assert!(
+                mode.session()
+                    .messages()
+                    .iter()
+                    .any(|message| matches!(message, AgentMessage::User(user)
+                if user.input_source == Some(pi_ai::types::InputSource::Interactive)))
+            );
             mode.stop().unwrap();
         })
         .await;

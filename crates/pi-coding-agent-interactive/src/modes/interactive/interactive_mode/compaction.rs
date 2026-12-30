@@ -76,7 +76,9 @@ impl InteractiveMode {
     ) -> Result<(), crate::core::agent_session::AgentSessionError> {
         let session = self.session();
         if self.is_extension_command(&message.text) {
-            session.prompt(&message.text, PromptOptions::default()).await
+            session
+                .prompt(&message.text, follow_up_queue::typed_prompt_options())
+                .await
         } else if message.mode == "followUp" {
             session.follow_up(&message.text, None).await
         } else {
@@ -156,7 +158,10 @@ impl InteractiveMode {
     pub(super) async fn prompt_compaction_queue_messages(&self, messages: &[CompactionQueuedMessage]) {
         let session = self.session();
         for message in messages {
-            if let Err(error) = session.prompt(&message.text, PromptOptions::default()).await {
+            if let Err(error) = session
+                .prompt(&message.text, follow_up_queue::typed_prompt_options())
+                .await
+            {
                 self.show_compaction_queue_delivery_error(&error);
             }
         }

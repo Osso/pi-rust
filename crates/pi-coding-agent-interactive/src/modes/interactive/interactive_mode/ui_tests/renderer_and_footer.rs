@@ -328,6 +328,13 @@ async fn submitted_absolute_path_is_sent_as_a_prompt() {
                 .collect::<Vec<_>>();
             assert_eq!(prompts, [text]);
             assert!(
+                mode.session()
+                    .messages()
+                    .iter()
+                    .any(|message| matches!(message, AgentMessage::User(user)
+                if user.input_source == Some(pi_ai::types::InputSource::Interactive)))
+            );
+            assert!(
                 !chat_text(&mode).contains("Unknown slash command"),
                 "{:?}",
                 chat_text(&mode)

@@ -177,7 +177,7 @@ async fn native_audit_startup_prompt_steers_into_a_running_turn() {
                     async move { session.prompt("Resumed prompt", PromptOptions::default()).await },
                 );
             entered.notified().await;
-            mode.prompt_startup_message(&JsString::from("Startup prompt"), None)
+            mode.prompt_startup_message(&JsString::from("Startup prompt"), None, None)
                 .await
                 .unwrap();
             assert_eq!(mode.session().get_steering_messages(), vec!["Startup prompt"]);
