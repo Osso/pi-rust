@@ -356,7 +356,6 @@ fn import_local_mailbox(
         return Ok(());
     }
     let same_hub = link == MailboxLinkKind::Host && !sender_host.units().contains(&u16::from(b'@'));
-    let wake_main = |id: &JsString| sessions.is_some_and(|server| server.wake_main(id));
     let parent_request = link == MailboxLinkKind::Host && control::is_relay_parent_request(&inbound.data);
     // Only the project main knows its children, so the request waits for it while it restarts or is unloaded.
     let is_managed = |id: &JsString| sessions.map_or(Ok(false), |server| server.is_managed(id));
@@ -376,15 +375,11 @@ fn import_local_mailbox(
         return Ok(());
     }
     let project_mail = same_hub && (control::is_relay_main_text(&inbound.data) || project_parent_request);
-    if project_mail && wake_main(&inbound.recipient.session_id) {
-        return Ok(());
-    }
-    let can_wake = match sessions {
-        Some(server) => server.can_wake_main(&inbound.recipient.session_id)?,
-        None => false,
-    };
-    if refusal.is_none() && can_wake {
-        return Ok(());
+    if let Some(server) = sessions {
+        let id = &inbound.recipient.session_id;
+        if (project_mail && server.wake_main(id)) || server.can_wake_main(id)? {
+            return Ok(());
+        }
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
     if same_hub {

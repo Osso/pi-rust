@@ -286,29 +286,32 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
         return Ok(());
     };
     use crate::core::host_relay_store::RelaySessions;
-    if context.state.knows_session(id).map_err(|e| e.message().clone())? {
-        let data = if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
-            if context.state.is_managed(id).map_err(|error| error.message().clone())? {
-                context.fail(
-                    "unsupported_session",
-                    "Managed project parents do not support remote child question relay",
-                );
-                return Ok(());
-            }
-            let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-            let supported = crate::core::session_control_db::supports_remote_child_questions(&db, id)
-                .map_err(|error| error.message().clone())?;
-            JsValue::Bool(supported)
-        } else {
-            JsValue::Null
-        };
-        context.respond(data);
-    } else {
+    if !context.state.knows_session(id).map_err(|e| e.message().clone())? {
         context.fail(
             "unknown_session",
             js_format!("Unknown or archived session {} on host {}", id, server_host_id()),
         );
+    } else if context.frame["remoteChildQuestions"].as_bool() == Some(true) {
+        return check_remote_question_parent(context, id);
+    } else {
+        context.respond(JsValue::Null);
     }
+    Ok(())
+}
+
+fn check_remote_question_parent(context: &CommandContext<'_>, id: &JsString) -> Result<(), JsString> {
+    use crate::core::host_relay_store::RelaySessions;
+    if context.state.is_managed(id).map_err(|error| error.message().clone())? {
+        context.fail(
+            "unsupported_session",
+            "Managed project parents do not support remote child question relay",
+        );
+        return Ok(());
+    }
+    let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+    let supported = crate::core::session_control_db::supports_remote_child_questions(&db, id)
+        .map_err(|error| error.message().clone())?;
+    context.respond(JsValue::Bool(supported));
     Ok(())
 }
 

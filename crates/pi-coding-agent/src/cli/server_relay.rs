@@ -69,6 +69,10 @@ pub(super) async fn check_remote_session(
     let reply = tokio::time::timeout(Duration::from_secs(5), hub.request(frame))
         .await
         .map_err(|_| io::Error::other(format!("Mailbox check on {} timed out", host.to_utf8_lossy())))?;
+    mailbox_session_check_result(&reply, child_questions)
+}
+
+fn mailbox_session_check_result(reply: &JsValue, child_questions: bool) -> io::Result<JsValue> {
     let error = &reply["error"];
     if reply["success"] == JsValue::Bool(true) {
         return Ok(reply["data"].clone());
@@ -82,7 +86,7 @@ pub(super) async fn check_remote_session(
             code.to_utf8_lossy(),
             message.to_utf8_lossy()
         ))),
-        _ => Err(io::Error::other(stringify_lossless(&reply))),
+        _ => Err(io::Error::other(stringify_lossless(reply))),
     }
 }
 
