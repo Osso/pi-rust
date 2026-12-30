@@ -5,6 +5,7 @@ Reads session transcripts only. Prints model names and token counts, never text.
 A first request hits when it reads at least 5,000 tokens from the cache.
 A later request loses the cache when it reads over 5,000 tokens less than the previous request held.
 Messages copied from a parent session are skipped; a compaction starts a new comparison.
+The second table groups later requests by the wait since the previous answer was saved.
 """
 
 import argparse
@@ -15,6 +16,7 @@ import pathlib
 from session_paths import iso_time, newest_session_paths
 
 THRESHOLD = 5000
+WAITS = ((60, "<1m"), (300, "1-5m"), (600, "5-10m"), (1800, "10-30m"), (3600, "30-60m"), (float("inf"), ">1h"))
 
 
 def entries(path):
@@ -27,7 +29,7 @@ def entries(path):
 
 
 def child_requests(path):
-    """Return the session's own (model, paid, cached, total) requests, None for a compaction; [] for a main session."""
+    """Return the session's own (model, paid, cached, total, start, end) requests, None for a compaction; [] for a main session."""
     child, created, requests = False, None, []
     for entry in entries(path):
         if entry.get("type") == "session":
@@ -45,17 +47,23 @@ def child_requests(path):
         cached = usage.get("cacheRead") or 0
         paid = (usage.get("input") or 0) + (usage.get("cacheWrite") or 0)
         if paid + cached:
-            requests.append((message.get("model"), paid, cached, paid + cached))
+            end = iso_time(entry["timestamp"]).timestamp()
+            start = message["timestamp"] / 1000 if "timestamp" in message else end
+            requests.append((message.get("model"), paid, cached, paid + cached, start, end))
     return requests if child else []
 
 
-def add_session(models, requests):
-    previous, first = None, True
+def wait_label(seconds):
+    return next(label for limit, label in WAITS if seconds < limit)
+
+
+def add_session(models, waits, requests):
+    previous, previous_end, first = None, None, True
     for request in requests:
         if request is None:
             previous = None
             continue
-        model, paid, cached, total = request
+        model, paid, cached, total, start, end = request
         counts = models[model]
         counts["paid"] += paid
         if first:
@@ -63,11 +71,12 @@ def add_session(models, requests):
             counts["first_hits"] += cached >= THRESHOLD
             counts["first_paid"] += paid
         elif previous is not None:
-            counts["later"] += 1
-            if previous - cached > THRESHOLD:
-                counts["losses"] += 1
-                counts["lost"] += min(previous - cached, paid)
-        previous, first = total, False
+            lost = min(previous - cached, paid) if previous - cached > THRESHOLD else 0
+            for group in (counts, waits[model, wait_label(start - previous_end)]):
+                group["later"] += 1
+                group["losses"] += lost > 0
+                group["lost"] += lost
+        previous, previous_end, first = total, end, False
 
 
 def main():
@@ -77,6 +86,7 @@ def main():
     parser.add_argument("--until", type=iso_time, help="exclusive ISO end of the session start")
     options = parser.parse_args()
     models = collections.defaultdict(collections.Counter)
+    waits = collections.defaultdict(collections.Counter)
     for path in newest_session_paths(options.roots):
         header = next(entries(path), {})
         if header.get("type") != "session":
@@ -84,11 +94,17 @@ def main():
         created = iso_time(header["timestamp"])
         if created < options.since or (options.until is not None and created >= options.until):
             continue
-        add_session(models, child_requests(path))
+        add_session(models, waits, child_requests(path))
     columns = ("sessions", "first_hits", "first_paid", "later", "losses", "lost", "paid")
     print("model", *columns)
     for model, counts in sorted(models.items(), key=lambda item: -item[1]["paid"]):
         print(model, *(counts[column] for column in columns))
+    print("\nmodel wait later losses lost")
+    for model in sorted(models, key=lambda name: -models[name]["paid"]):
+        for _, label in WAITS:
+            counts = waits.get((model, label))
+            if counts:
+                print(model, label, counts["later"], counts["losses"], counts["lost"])
 
 
 if __name__ == "__main__":
