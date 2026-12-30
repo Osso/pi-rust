@@ -398,12 +398,13 @@ async fn parent_daemon_restart_reattaches_a_child_with_an_open_question() {
     assert!(parent.body["messages"].to_string().contains(ASK_TEXT));
     answer_child(parent, &id).await;
     let (parent, child) = parent_and_child(&mut pair.model).await;
-    assert!(
-        last_message(&parent).contains("Queued answer"),
-        "{}",
-        last_message(&parent)
-    );
+    let messages = parent.body["messages"].to_string();
+    assert!(messages.contains("Queued answer"), "{messages}");
     assert_child_answer(&child);
+    answer_child(parent, &id).await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent));
+    assert!(last_message(&parent).contains("unknown or already answered"));
     parent
         .respond(Some("Answer queued."), "end_turn", json!({"reason":"wait"}))
         .await;
