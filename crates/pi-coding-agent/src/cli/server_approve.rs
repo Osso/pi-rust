@@ -427,8 +427,14 @@ async fn origin_authsudo_granted(
         );
         return false;
     }
-    if reply.get("data").and_then(|data| data.get("enabled")) != Some(&JsValue::Bool(true)) {
-        eprintln!("pi server: authsudo grant check for {root_ref}: home host reports grant off");
+    let data = reply.get("data");
+    if data.and_then(|data| data.get("enabled")) != Some(&JsValue::Bool(true)) {
+        // A home host with an older version gives no reason.
+        let reason = data
+            .and_then(|data| data.get("reason"))
+            .and_then(JsValue::as_string)
+            .map_or_else(|| "no reason given".into(), JsString::to_utf8_lossy);
+        eprintln!("pi server: authsudo grant check for {root_ref}: refused by its home host: {reason}");
         return false;
     }
     true

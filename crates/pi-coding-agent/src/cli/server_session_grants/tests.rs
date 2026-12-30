@@ -313,6 +313,27 @@ async fn authsudo_list_and_revoke_use_raw_messagepack_without_a_worker() {
     assert_eq!(list().await["data"], json!({"status":"unavailable"}));
 }
 
+/// Incident 2026-12-30: another host reported only "grant off" for every refused check.
+#[tokio::test]
+async fn authsudo_grant_check_names_why_it_refuses() {
+    let temp = tempfile::tempdir().unwrap();
+    let authd = temp.path().join("authd.sock");
+    let listener = UnixListener::bind(&authd).unwrap();
+    let server = thread::spawn(move || {
+        for response in [json!({"State":true}), json!({"State":false}), json!({"Error":"denied"})] {
+            let mut stream = accept(&listener);
+            let _: Value = rmp_serde::from_read(&mut stream).unwrap();
+            stream.write_all(&rmp_serde::to_vec(&response).unwrap()).unwrap();
+        }
+    });
+    let check = || super::authsudo_grant(&authd, "host/root");
+    assert_eq!(check().await, Ok(()));
+    assert_eq!(check().await, Err("the grant is off".into()));
+    assert_eq!(check().await, Err("authsudo: denied".into()));
+    server.join().unwrap();
+    assert_eq!(check().await, Err("authd is not available".into()));
+}
+
 #[tokio::test]
 async fn config_access_lists_and_revokes_and_is_unavailable_with_an_older_authd() {
     let temp = tempfile::tempdir().unwrap();
