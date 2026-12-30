@@ -2,19 +2,24 @@
 //! Its parent lives in that main's store on `<host>`, so its parent request crosses the host relay
 //! addressed to the main; the receiving host routes it to the direct parent.
 use super::*;
-use crate::core::session_control_db::{EnqueueStoredRuntimeMailboxMessageInput, parse_remote_agent_ref};
+use crate::core::session_control_db::{
+    EnqueueStoredRuntimeMailboxMessageInput, RemoteAgentRef, parse_remote_agent_ref,
+};
+
+pub(in super::super) fn read_parent_reference(ctx: &ExtensionContext) -> Result<Option<String>, HandlerError> {
+    Ok(ctx
+        .session_manager()?
+        .get_header()
+        .and_then(|header| header.parent_session().map(JsString::to_utf8_lossy)))
+}
 
 /// `None` when this session is not a remote child.
 pub(super) fn contact_remote_parent(
     params: &ContactParentParams,
     ctx: &ExtensionContext,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
-    let manager = ctx.session_manager()?;
-    let Some(reference) = manager.get_header().and_then(|header| header.parent_session().cloned()) else {
-        return Ok(None);
-    };
-    let reference = reference.to_utf8_lossy();
-    let Some(parent) = parse_remote_agent_ref(&reference) else {
+    let reference = read_parent_reference(ctx)?;
+    let Some(parent) = reference.as_deref().and_then(parse_remote_agent_ref) else {
         return Ok(None);
     };
     if params
@@ -30,7 +35,13 @@ pub(super) fn contact_remote_parent(
     let Some(db) = ctx.control_db_path()? else {
         return Ok(None);
     };
-    let input = parent_request(params, &parent, manager.get_session_id())?;
+    let session_id = ctx.session_manager()?.get_session_id();
+    let id = JsString::from(pi_ai::utils::random_uuid::random_uuid().map_err(|e| HandlerError::new(e.to_string()))?);
+    let store_ref = RuntimeMailboxStoreRef {
+        session_path: JsString::from("remote-parent:") + &session_id,
+        message_id: id,
+    };
+    let input = parent_request(params, &parent, session_id, store_ref);
     crate::core::session_control_db::enqueue_stored_runtime_mailbox_message(db, &input)
         .map_err(|error| HandlerError::new(error.message()))?;
     Ok(Some(tool_result(
@@ -39,23 +50,23 @@ pub(super) fn contact_remote_parent(
     )))
 }
 
-fn parent_request(
+pub(in super::super) fn parent_request(
     params: &ContactParentParams,
-    parent: &crate::core::session_control_db::RemoteAgentRef<'_>,
+    parent: &RemoteAgentRef<'_>,
     session_id: JsString,
-) -> Result<EnqueueStoredRuntimeMailboxMessageInput, HandlerError> {
-    let id = JsString::from(pi_ai::utils::random_uuid::random_uuid().map_err(|e| HandlerError::new(e.to_string()))?);
+    store_ref: RuntimeMailboxStoreRef,
+) -> EnqueueStoredRuntimeMailboxMessageInput {
     let mut message = json!({
-        "id": id.clone(), "kind": "parent_request", "status": "pending",
+        "id": store_ref.message_id, "kind": "parent_request", "status": "pending",
         "fromAgentId": parent.agent, "toAgentId": MAIN_THREAD_AGENT_ID, "body": params.message,
     });
     if let Some(thread) = &params.thread_id {
         message["threadId"] = Value::String(thread.clone());
     }
-    Ok(EnqueueStoredRuntimeMailboxMessageInput {
+    EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some(parent.host.into()),
         sender: RuntimeMailboxAddress {
-            session_id: session_id.clone(),
+            session_id,
             agent_id: Some(parent.agent.into()),
         },
         recipient: RuntimeMailboxAddress {
@@ -63,11 +74,8 @@ fn parent_request(
             agent_id: None,
         },
         kind: RuntimeMailboxMessageKind::ParentRequest,
-        store_ref: RuntimeMailboxStoreRef {
-            session_path: JsString::from("remote-parent:") + session_id,
-            message_id: id,
-        },
+        store_ref,
         message,
         updated_at: None,
-    })
+    }
 }

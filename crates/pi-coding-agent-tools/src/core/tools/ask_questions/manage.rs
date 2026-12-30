@@ -56,8 +56,8 @@ enum ManageQuestionsParams {
 }
 
 pub struct OpenQuestionRequest {
-    request_id: JsString,
-    questions: Vec<JsString>,
+    pub request_id: JsString,
+    pub questions: Vec<JsString>,
 }
 
 impl From<OpenQuestionRequest> for JsValue {
@@ -79,8 +79,7 @@ pub fn snapshot_open_questions(session_id: &JsString) -> Vec<OpenQuestionRequest
         .collect()
 }
 
-fn list_open_questions(session_id: &JsString) -> AgentToolResult {
-    let open = snapshot_open_questions(session_id);
+pub fn list_open_questions_result(open: Vec<OpenQuestionRequest>) -> AgentToolResult {
     let lines = open.iter().map(|request| {
         let questions = JsString::join(&request.questions, " | ");
         js_format!("- {}: {}", request.request_id, questions)
@@ -138,7 +137,7 @@ async fn manage_questions(params: JsValue, context: Option<ExtensionContext>) ->
     let context = crate::core::extensions::types::require_extension_context(context)?;
     let session_id = context.session_manager()?.get_session_id();
     match params {
-        ManageQuestionsParams::List => Ok(list_open_questions(&session_id)),
+        ManageQuestionsParams::List => Ok(list_open_questions_result(snapshot_open_questions(&session_id))),
         ManageQuestionsParams::Withdraw { request_id } => withdraw_question(&session_id, &request_id)
             .await
             .map_err(HandlerError::from),

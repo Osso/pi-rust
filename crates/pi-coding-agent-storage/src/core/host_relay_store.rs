@@ -280,6 +280,7 @@ struct InboundRelayMailbox {
     recipient: RuntimeMailboxAddress,
     sender: RuntimeMailboxAddress,
     inspection: bool,
+    parent_store: Option<JsString>,
 }
 
 pub fn import_relay_mailbox(
@@ -365,12 +366,24 @@ fn import_local_mailbox(
     // Only the project main knows its children, so the request waits for it while it restarts or is unloaded.
     let is_managed = |id: &JsString| sessions.map_or(Ok(false), |server| server.is_managed(id));
     let project_parent_request = parent_request && is_managed(&inbound.recipient.session_id)?;
-    if parent_request
-        && !project_parent_request
-        && let Err(reason) =
-            control::route_remote_parent_request(path, &mut inbound.recipient, &inbound.sender, &mut inbound.data)?
-    {
-        return refuse_inbound_parent_request(path, peer, host, message, &inbound, link, &reason);
+    if parent_request && !project_parent_request {
+        match control::route_remote_parent_request(path, &mut inbound.recipient, &inbound.sender, &mut inbound.data)? {
+            Ok(parent_store) => inbound.parent_store = Some(parent_store),
+            Err(reason) => {
+                let mail = RelayedMail {
+                    sender_host: &sender_host,
+                    store_ref: &control::RuntimeMailboxStoreRef {
+                        session_path: message.session_path.clone(),
+                        message_id: message.message_id.clone(),
+                    },
+                    recipient: &inbound.recipient,
+                    sender: &inbound.sender,
+                };
+                let refusal = parent_request_refusal(host, &mail, &inbound.data, &reason);
+                commit_inbound_relay_mailbox(path, peer, message, &inbound, link, Some(&refusal))?;
+                return Ok(());
+            }
+        }
     }
     if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link, refusal.as_ref())? {
         return Ok(());
@@ -441,6 +454,7 @@ fn parse_inbound_relay_mailbox(message: &RelayMailbox, data: JsValue) -> Result<
         recipient,
         sender,
         inspection,
+        parent_store: None,
     })
 }
 
@@ -624,7 +638,13 @@ fn enqueue_inbound_relay_mailbox(
         message: inbound.data.clone(),
         updated_at: None,
     };
+    if let Some(parent_store) = &inbound.parent_store {
+        control::record_relay_question(db, parent_store, &input)?;
+    }
     control::enqueue_lossless_stored_runtime_mailbox_message_in_transaction(db, &input, &inbound.data)?;
+    if input.kind == control::RuntimeMailboxMessageKind::Reply {
+        control::settle_relay_question(db, &input)?;
+    }
     Ok(())
 }
 
@@ -751,49 +771,43 @@ pub fn queue_parent_request_refusal(
     path: &JsString,
     host: &JsString,
     mail: &RelayedMail<'_>,
+    request: &JsValue,
     reason: &JsString,
 ) -> Result<(), ControlDbError> {
-    let body = js_format!(
-        "Not delivered: your contact_parent message reached host {} but {}.",
-        host,
-        reason
-    );
-    queue_sender_notice(path, mail, "refused", body)
+    control::enqueue_stored_runtime_mailbox_message(path, &parent_request_refusal(host, mail, request, reason))?;
+    Ok(())
 }
 
-/// Acknowledges an unroutable parent request without storing it, then tells its sender.
-fn refuse_inbound_parent_request(
-    path: &JsString,
-    peer: &JsString,
+fn parent_request_refusal(
     host: &JsString,
-    message: &RelayMailbox,
-    inbound: &InboundRelayMailbox,
-    link: MailboxLinkKind,
+    mail: &RelayedMail<'_>,
+    request: &JsValue,
     reason: &JsString,
-) -> Result<(), ControlDbError> {
-    let key = link.counter_key("in", peer);
-    let fresh = control::with_control_db(path, |db| {
-        control::with_immediate_transaction(db, |db| {
-            if message.seq <= read_counter(db, &key)? {
-                return Ok(false);
-            }
-            write_counter(db, &key, message.seq)?;
-            Ok(true)
-        })
-    })?;
-    if !fresh {
-        return Ok(());
-    }
-    let relayed = RelayedMail {
-        sender_host: peer,
-        store_ref: &control::RuntimeMailboxStoreRef {
-            session_path: message.session_path.clone(),
-            message_id: message.message_id.clone(),
-        },
-        recipient: &inbound.recipient,
-        sender: &inbound.sender,
+) -> control::EnqueueStoredRuntimeMailboxMessageInput {
+    let Some(blocking) = request["remoteQuestion"]["blocking"].as_bool() else {
+        let body = js_format!(
+            "Not delivered: your contact_parent message reached host {} but {}.",
+            host,
+            reason
+        );
+        return sender_notice(mail, "refused", body);
     };
-    queue_parent_request_refusal(path, host, &relayed, reason)
+    let error = js_format!("Could not send questions to parent on {}: {}.", host, reason);
+    let id = control::remote_question_answer_id(&mail.store_ref.message_id, blocking);
+    let mut refusal = sender_notice(mail, "refused", error.clone());
+    refusal.recipient.agent_id = None;
+    refusal.kind = control::RuntimeMailboxMessageKind::Reply;
+    refusal.store_ref = control::RuntimeMailboxStoreRef {
+        session_path: control::remote_question_store(&mail.sender.session_id),
+        message_id: id.clone(),
+    };
+    refusal.message["kind"] = "reply".into();
+    refusal.message["id"] = JsValue::String(id);
+    if blocking {
+        let body = pi_js_compat::js_json!({"type":"ask_questions_answer", "error":error});
+        refusal.message["body"] = JsValue::String(js_json::stringify_lossless(&body).into());
+    }
+    refusal
 }
 
 fn not_running_notice_body(host: &JsString, inbound: &InboundRelayMailbox) -> Result<JsString, ControlDbError> {

@@ -3,8 +3,8 @@ use super::*;
 use crate::cli::server_command::SharedWorker;
 use crate::core::host_relay_store::{RelayedMail, queue_parent_request_refusal};
 use crate::core::session_control_db::{
-    consume_runtime_mailbox_message_by_store_ref, is_relay_parent_request, read_pending_relay_text,
-    route_remote_parent_request,
+    consume_runtime_mailbox_message_by_store_ref, enqueue_project_parent_request, is_relay_parent_request,
+    read_pending_relay_text, route_remote_parent_request,
 };
 use tokio::sync::mpsc;
 
@@ -64,7 +64,7 @@ fn refuse_parent_request(
         sender: &input.sender,
     };
     let host = pi_coding_agent_base::server_wire::server_host_id();
-    queue_parent_request_refusal(db, &host, &mail, reason).map_err(io::Error::other)
+    queue_parent_request_refusal(db, &host, &mail, &input.message, reason).map_err(io::Error::other)
 }
 
 pub(super) fn receive(
@@ -84,10 +84,13 @@ pub(super) fn receive(
     if is_relay_parent_request(&input.message) {
         let routed = route_remote_parent_request(&db, &mut input.recipient, &input.sender, &mut input.message)
             .map_err(io::Error::other)?;
-        if let Err(reason) = routed {
-            return Ok(Some(reason));
+        match routed {
+            Ok(parent_store) => enqueue_project_parent_request(&db, &parent_store, &input),
+            Err(reason) => return Ok(Some(reason)),
         }
+    } else {
+        enqueue_stored_runtime_mailbox_message(db, &input).map(|_| ())
     }
-    enqueue_stored_runtime_mailbox_message(db, &input).map_err(io::Error::other)?;
+    .map_err(io::Error::other)?;
     Ok(None)
 }

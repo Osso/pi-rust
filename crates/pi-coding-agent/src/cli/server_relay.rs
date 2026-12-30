@@ -44,22 +44,37 @@ impl RelaySessions for ServerState {
 }
 
 /// A disconnected peer validates queued mail when the link returns.
-pub(super) async fn check_remote_session(state: &ServerState, host: &JsString, id: &JsString) -> io::Result<()> {
+pub(super) async fn check_remote_session(
+    state: &ServerState,
+    host: &JsString,
+    id: &JsString,
+    child_questions: bool,
+) -> io::Result<JsValue> {
     let hub = state.hub_request.lock().expect("hub request lock").clone();
-    let Some(hub) = hub else { return Ok(()) };
-    let frame = JsObject::from([
+    let Some(hub) = hub else {
+        return if child_questions {
+            Err(io::Error::other("Host relay is unavailable"))
+        } else {
+            Ok(JsValue::Null)
+        };
+    };
+    let mut frame = JsObject::from([
         ("type".into(), JsValue::String("check_mailbox_session".into())),
         ("hostId".into(), JsValue::String(host.clone())),
         ("sessionId".into(), JsValue::String(id.clone())),
     ]);
+    if child_questions {
+        frame.insert("remoteChildQuestions".into(), JsValue::Bool(true));
+    }
     let reply = tokio::time::timeout(Duration::from_secs(5), hub.request(frame))
         .await
         .map_err(|_| io::Error::other(format!("Mailbox check on {} timed out", host.to_utf8_lossy())))?;
     let error = &reply["error"];
-    if reply["success"] == JsValue::Bool(true)
-        || error["code"].as_string().is_some_and(|code| code == "machine_offline")
-    {
-        return Ok(());
+    if reply["success"] == JsValue::Bool(true) {
+        return Ok(reply["data"].clone());
+    }
+    if !child_questions && error["code"].as_string().is_some_and(|code| code == "machine_offline") {
+        return Ok(JsValue::Null);
     }
     match (error["code"].as_string(), error["message"].as_string()) {
         (Some(code), Some(message)) => Err(io::Error::other(format!(

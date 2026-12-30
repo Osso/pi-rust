@@ -141,8 +141,8 @@ async fn check_mailbox_session(state: &ServerState, payload: &JsValue) -> io::Re
     let id = payload["recipientSessionId"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing recipient session"))?;
-    crate::cli::server_relay::check_remote_session(state, host, id).await?;
-    Ok(JsValue::Null)
+    let child_questions = payload["remoteChildQuestions"].as_bool() == Some(true);
+    crate::cli::server_relay::check_remote_session(state, host, id, child_questions).await
 }
 
 async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {

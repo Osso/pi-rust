@@ -32,25 +32,33 @@ pub fn insert_open_question(
     session_path: &JsString,
     question: &OpenQuestion,
 ) -> Result<(), ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        write_open_question(db, session_path, question)
+    })
+}
+
+pub(super) fn write_open_question(
+    db: &rusqlite::Connection,
+    session_path: &JsString,
+    question: &OpenQuestion,
+) -> Result<(), ControlDbError> {
     let data = js_json::stringify_lossless(&pi_js_compat::js_json!({
         "agentId": question.agent_id,
         "requestId": question.request_id,
         "body": question.body,
         "blocking": question.blocking,
     }));
-    with_control_db(&control_db_path.into(), |db| {
-        db.execute(
-            "INSERT OR REPLACE INTO multi_agent_open_questions (session_path, question_id, data, updated_at)
-			 VALUES (?, ?, ?, ?)",
-            params![
-                session_path,
-                question.question_id,
-                data,
-                crate::utils::iso_time::now_iso_string()
-            ],
-        )?;
-        Ok(())
-    })
+    db.execute(
+        "INSERT OR REPLACE INTO multi_agent_open_questions (session_path, question_id, data, updated_at)
+         VALUES (?, ?, ?, ?)",
+        params![
+            session_path,
+            question.question_id,
+            data,
+            crate::utils::iso_time::now_iso_string()
+        ],
+    )?;
+    Ok(())
 }
 
 /// Removes the open question `question_id` and returns it; `None` when no such question is open.

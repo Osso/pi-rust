@@ -51,8 +51,8 @@ use queue::{
 
 pub use inbox::{read_queued_question_answers, read_queued_question_request_id};
 pub use manage::{
-    MANAGE_QUESTIONS_NAME, OpenQuestionRequest, create_manage_questions_tool_definition, read_withdrawn_request_id,
-    snapshot_open_questions,
+    MANAGE_QUESTIONS_NAME, OpenQuestionRequest, create_manage_questions_tool_definition, list_open_questions_result,
+    read_withdrawn_request_id, snapshot_open_questions,
 };
 pub use pictures::{MAX_SESSION_FILE_BYTES, resolve_question_pictures};
 pub use render::{render_call, render_result};

@@ -1,13 +1,15 @@
 //! Question relay tools for parent and child agents.
 
+use super::mailbox_runtime::remote_parent_contact::read_parent_reference;
 use super::mailbox_runtime::{ContactParentParams, contact_parent, current_message_sender_id};
 use super::registration::tool_definition;
 use super::tool_results::tool_result;
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, PersistenceTarget, is_active_lifecycle};
 use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, OpenQuestion, RuntimeMailboxAddress, RuntimeMailboxMessage,
-    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    EnqueueStoredRuntimeMailboxMessageInput, OpenQuestion, RemoteAgentRef, RuntimeMailboxAddress,
+    RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    parse_remote_agent_ref, remote_question_answer_id, remote_question_store,
     take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::tools::ask_questions::{
@@ -25,6 +27,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
+mod remote;
 mod reopen;
 pub(super) use reopen::{redeliver_open_question, wait_for_reopened_answer};
 
@@ -60,9 +63,12 @@ mod delivery_lossless_tests {
         let params = js_json::parse_lossless(r#"{"blocking":true,"questions":[],"metadata":"\ud800"}"#).unwrap();
         let answers = js_json::parse_lossless(r#"{"Q\ud800":"A\udc00"}"#).unwrap();
         let inbox = Inbox {
-            agent_id: "child".into(),
             db: "db".into(),
-            session_id: "session".into(),
+            recipient: RuntimeMailboxAddress {
+                agent_id: Some("child".into()),
+                session_id: "session".into(),
+            },
+            answer_id: "answer".into(),
         };
         for cancelled in [None, Some(JsValue::Null), Some(JsValue::Bool(false))] {
             let mut payload = raw_json!({"type":"ask_questions_answer","answers":answers});
@@ -183,9 +189,9 @@ fn format_parent_request(agent_id: &JsString, request_id: &JsString, params: &As
     JsString::join(lines, "\n")
 }
 struct Inbox {
-    agent_id: JsString,
     db: JsString,
-    session_id: JsString,
+    recipient: RuntimeMailboxAddress,
+    answer_id: JsString,
 }
 fn send_questions_to_parent(
     store: &Arc<MultiAgentStore>,
@@ -201,12 +207,13 @@ fn send_questions_to_parent(
         ));
     };
     send_open_question(store, &agent_id, request_id, params, ctx)?;
-    let session = ctx.session_manager()?;
-    let session_id = session.get_session_id();
     Ok(Inbox {
-        agent_id,
         db,
-        session_id,
+        recipient: RuntimeMailboxAddress {
+            session_id: ctx.session_manager()?.get_session_id(),
+            agent_id: Some(agent_id.clone()),
+        },
+        answer_id: answer_message_id(agent_id, request_id),
     })
 }
 /// Opens the question before the parent can see it, and closes it again when the parent never receives it.
@@ -217,13 +224,7 @@ fn send_open_question(
     params: &AskQuestionsParams,
     ctx: &ExtensionContext,
 ) -> Result<(), HandlerError> {
-    let question = OpenQuestion {
-        question_id: answer_message_id(agent_id, request_id),
-        agent_id: agent_id.clone(),
-        request_id: request_id.clone(),
-        body: format_parent_request(agent_id, request_id, params),
-        blocking: params.blocking,
-    };
+    let question = open_question(agent_id, request_id, params);
     store.open_question(&question).map_err(store_error)?;
     let sent =
         contact_parent(store, &parent_request(&question), Some(ctx)).and_then(|sent| ensure_parent_request_sent(&sent));
@@ -232,6 +233,16 @@ fn send_open_question(
     }
     sent
 }
+fn open_question(agent_id: &JsString, request_id: &JsString, params: &AskQuestionsParams) -> OpenQuestion {
+    OpenQuestion {
+        question_id: answer_message_id(agent_id, request_id),
+        agent_id: agent_id.clone(),
+        request_id: request_id.clone(),
+        body: format_parent_request(agent_id, request_id, params),
+        blocking: params.blocking,
+    }
+}
+
 fn parent_request(question: &OpenQuestion) -> ContactParentParams {
     ContactParentParams {
         message: question.body.clone(),
@@ -263,22 +274,16 @@ fn ensure_parent_request_sent(sent: &AgentToolResult) -> Result<(), HandlerError
 }
 async fn wait_for_answer(
     inbox: &Inbox,
-    request_id: &JsString,
     signal: Option<AbortSignal>,
 ) -> Result<Option<RuntimeMailboxMessage>, HandlerError> {
-    let message_id = answer_message_id(&inbox.agent_id, request_id);
-    let recipient = RuntimeMailboxAddress {
-        agent_id: Some(inbox.agent_id.clone()),
-        session_id: inbox.session_id.clone(),
-    };
     loop {
         if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Ok(None);
         }
         let mut messages = take_runtime_mailbox_messages_for_delivery(
             &inbox.db,
-            &recipient,
-            |message| Ok(message.store_ref.message_id == message_id),
+            &inbox.recipient,
+            |message| Ok(message.store_ref.message_id == inbox.answer_id),
             1,
         )
         .map_err(handler)?;
@@ -299,17 +304,26 @@ async fn ask_parent(
     params: Value,
     signal: Option<AbortSignal>,
     ctx: ExtensionContext,
+    remote_parent: Option<RemoteAgentRef<'_>>,
 ) -> Result<AgentToolResult, HandlerError> {
     let parsed = parse_params(&params).map_err(|error| HandlerError::new(error.message))?;
     validate_questions(&parsed.questions).map_err(|error| HandlerError::new(error.message))?;
     let params = resolve_question_pictures(&params, &ctx.cwd()?).map_err(|error| HandlerError::new(error.message))?;
     let parsed = parse_params(&params).map_err(|error| HandlerError::new(error.message))?;
-    let inbox = send_questions_to_parent(&store, &request_id, &parsed, &ctx)?;
+    let inbox = match remote_parent.as_ref() {
+        Some(parent) => remote::send_questions(parent, &request_id, &parsed, &ctx).await?,
+        None => send_questions_to_parent(&store, &request_id, &parsed, &ctx)?,
+    };
     if !parsed.blocking {
+        let status = match remote_parent {
+            Some(parent) => js_format!("Questions queued for relay to parent on {}", parent.host),
+            None => "Questions sent to parent".into(),
+        };
         let mut result = question_result(
             &params,
             js_format!(
-                "Questions sent to parent (request {}). Continue independent work; the answer will arrive in your inbox.",
+                "{} (request {}). Continue independent work; the answer will arrive in your inbox.",
+                status,
                 request_id
             ),
             raw_json!({}),
@@ -320,7 +334,7 @@ async fn ask_parent(
         details["requestId"] = Value::String(request_id);
         return Ok(result);
     }
-    let Some(delivered) = wait_for_answer(&inbox, &request_id, signal).await? else {
+    let Some(delivered) = wait_for_answer(&inbox, signal).await? else {
         return Ok(question_result(&params, "Questions cancelled", raw_json!({}), true));
     };
     delivered_answer_result(&params, &inbox, &delivered)
@@ -334,12 +348,15 @@ fn delivered_answer_result(
     use pi_js_compat::js_json::{JsString, JsValue};
     let answer = parse_delivered_answer(delivered)?;
     let answers = answer.get(&JsString::from("answers"));
-    let mut result = question_result(
-        params,
-        answer_text(&answer)?,
-        answers.cloned().unwrap_or(JsValue::Null),
-        false,
-    );
+    let refusal = answer.get(&JsString::from("error")).and_then(JsValue::as_string);
+    let text = match refusal {
+        Some(reason) => reason.clone(),
+        None => answer_text(&answer)?,
+    };
+    let mut result = question_result(params, text, answers.cloned().unwrap_or(JsValue::Null), false);
+    if refusal.is_some() {
+        result.is_error = Some(true);
+    }
     let cancelled = answer.get(&JsString::from("cancelled"));
     record_answer_delivery(result.details.as_mut().unwrap(), cancelled, inbox, delivered);
     Ok(result)
@@ -448,7 +465,7 @@ fn answer_question(
 ) -> Result<AgentToolResult, HandlerError> {
     let caller_id = current_message_sender_id(Some(ctx))?;
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
-    let (persistence, session_id) = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
+    let mailbox = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
     let question_id = answer_message_id(&params.agent_id, &params.request_id);
     let Some(question) = store.close_question(&question_id).map_err(store_error)? else {
         return Err(HandlerError::new(js_format!(
@@ -457,44 +474,46 @@ fn answer_question(
             params.request_id
         )));
     };
-    let recipient = RuntimeMailboxAddress {
-        agent_id: Some(params.agent_id.clone()),
-        session_id,
-    };
-    if let Err(error) = enqueue_answer(params, recipient, persistence, caller_id.unwrap(), ctx) {
+    if let Err(error) = enqueue_answer(params, &question, &mailbox, caller_id.unwrap(), ctx) {
         store.open_question(&question).map_err(store_error)?;
         return Err(error);
     }
+    let text = match &mailbox.host {
+        Some(host) => js_format!(
+            "Queued answer for {} (request {}) for relay to host {}.",
+            target.display_name,
+            params.request_id,
+            host
+        ),
+        None => js_format!("Answered {} (request {}).", target.display_name, params.request_id),
+    };
     Ok(tool_result(
-        JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
+        text,
         json!({"agentId":params.agent_id,"requestId":params.request_id}),
     ))
 }
 
 fn enqueue_answer(
     params: &AnswerQuestionParams,
-    recipient: RuntimeMailboxAddress,
-    persistence: PersistenceTarget,
+    question: &OpenQuestion,
+    mailbox: &AnswerMailbox,
     caller_id: JsString,
     ctx: &ExtensionContext,
 ) -> Result<(), HandlerError> {
-    let message_id = answer_message_id(&params.agent_id, &params.request_id);
+    let store_ref = mailbox.answer_ref(question);
     let sender = RuntimeMailboxAddress {
         agent_id: ctx.multi_agent_agent_id()?,
         session_id: ctx.session_manager()?.get_session_id(),
     };
     enqueue_stored_runtime_mailbox_message(
-        &persistence.control_db_path,
+        &mailbox.persistence.control_db_path,
         &EnqueueStoredRuntimeMailboxMessageInput {
-            recipient_host: None,
-            recipient,
+            recipient_host: mailbox.host.clone(),
+            recipient: mailbox.recipient.clone(),
             sender,
             kind: RuntimeMailboxMessageKind::Reply,
-            message: answer_reply_message(params, &message_id, caller_id),
-            store_ref: RuntimeMailboxStoreRef {
-                message_id,
-                session_path: persistence.session_path,
-            },
+            message: answer_reply_message(params, &store_ref.message_id, caller_id),
+            store_ref,
             updated_at: None,
         },
     )
@@ -547,25 +566,50 @@ fn require_active_child(
     Ok(target)
 }
 
+struct AnswerMailbox {
+    host: Option<JsString>,
+    recipient: RuntimeMailboxAddress,
+    persistence: PersistenceTarget,
+}
+
+impl AnswerMailbox {
+    fn answer_ref(&self, question: &OpenQuestion) -> RuntimeMailboxStoreRef {
+        if self.host.is_some() {
+            return RuntimeMailboxStoreRef {
+                message_id: remote_question_answer_id(&question.question_id, question.blocking),
+                session_path: remote_question_store(&self.recipient.session_id),
+            };
+        }
+        RuntimeMailboxStoreRef {
+            message_id: question.question_id.clone(),
+            session_path: self.persistence.session_path.clone(),
+        }
+    }
+}
+
 fn require_answer_mailbox(
     store: &MultiAgentStore,
     target: &AgentSnapshot,
     ctx: &ExtensionContext,
     agent_id: &JsString,
-) -> Result<(PersistenceTarget, JsString), HandlerError> {
+) -> Result<AnswerMailbox, HandlerError> {
     let persistence = store.get_persistence_target();
-    let session_id = target
-        .transcript
-        .as_ref()
-        .map(|transcript| transcript.session_id.clone());
+    let transcript = target.transcript.as_ref();
     let db = ctx.control_db_path()?;
     let persistence = persistence.filter(|target| Some(&target.control_db_path) == db.as_ref());
-    let (Some(persistence), Some(session_id)) = (persistence, session_id) else {
+    let (Some(persistence), Some(transcript)) = (persistence, transcript) else {
         return Err(HandlerError::new(
             JsString::from("Could not answer ") + agent_id + ": runtime mailbox is unavailable",
         ));
     };
-    Ok((persistence, session_id))
+    Ok(AnswerMailbox {
+        host: transcript.host.clone(),
+        recipient: RuntimeMailboxAddress {
+            agent_id: transcript.host.is_none().then(|| agent_id.clone()),
+            session_id: transcript.session_id.clone(),
+        },
+        persistence,
+    })
 }
 pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentStore>) -> Result<(), HandlerError> {
     let mut ask = ask_questions::create_ask_questions_tool_definition();
@@ -580,20 +624,22 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
         let user_execute = user_execute.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-            if ctx.is_child_agent_runtime()? {
-                ask_parent(store, id.into(), params, signal, ctx).await
+            let parent = read_parent_reference(&ctx)?;
+            let remote_parent = parent.as_deref().and_then(parse_remote_agent_ref);
+            if remote_parent.is_some() || ctx.is_child_agent_runtime()? {
+                ask_parent(store, id.into(), params, signal, ctx, remote_parent).await
             } else {
                 user_execute(id, params, signal, update, Some(ctx)).await
             }
         })
     });
     pi.register_tool(ask).map_err(handler)?;
-    pi.register_tool(ask_questions::create_manage_questions_tool_definition())
-        .map_err(handler)?;
+    register_manage_questions(pi)?;
     pi.on_session_start(|_event, ctx: ExtensionContext| {
         let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
             Box::pin(async move {
-                if !ctx.is_child_agent_runtime()? {
+                let parent = read_parent_reference(&ctx)?;
+                if parent.as_deref().and_then(parse_remote_agent_ref).is_none() && !ctx.is_child_agent_runtime()? {
                     ask_questions::reopen_queued_questions(&ctx).map_err(HandlerError::from)?;
                 }
                 Ok(None)
@@ -606,6 +652,23 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
         Arc::new(move |_id, params, _signal, _update, ctx| { let store = store.clone(); Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, &js_json::from_value(&params).map_err(handler)?, &ctx) }) })
     )).map_err(handler)
+}
+
+fn register_manage_questions(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    let mut manage = ask_questions::create_manage_questions_tool_definition();
+    let user_execute = manage.execute.clone();
+    manage.execute = Arc::new(move |id, params, signal, update, ctx| {
+        let user_execute = user_execute.clone();
+        Box::pin(async move {
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+            let parent = read_parent_reference(&ctx)?;
+            if let Some(parent) = parent.as_deref().and_then(parse_remote_agent_ref) {
+                return remote::manage(&parent, &params, &ctx);
+            }
+            user_execute(id, params, signal, update, Some(ctx)).await
+        })
+    });
+    pi.register_tool(manage).map_err(handler)
 }
 
 fn answer_question_schema() -> serde_json::Value {

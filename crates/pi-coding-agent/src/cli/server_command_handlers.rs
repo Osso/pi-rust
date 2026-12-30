@@ -287,7 +287,12 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     };
     use crate::core::host_relay_store::RelaySessions;
     if context.state.knows_session(id).map_err(|e| e.message().clone())? {
-        context.respond(JsValue::Null);
+        let data = if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
+            JsValue::Bool(true)
+        } else {
+            JsValue::Null
+        };
+        context.respond(data);
     } else {
         context.fail(
             "unknown_session",

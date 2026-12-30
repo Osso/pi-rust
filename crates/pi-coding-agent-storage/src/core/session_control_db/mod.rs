@@ -162,7 +162,14 @@ pub use mailbox::{
     release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
     retire_runtime_mailbox_listener, route_remote_parent_request, take_runtime_mailbox_messages_for_delivery,
 };
-pub(crate) use mailbox::{enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text};
+pub(crate) use mailbox::{
+    enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text, record_relay_question,
+    settle_relay_question,
+};
+pub use mailbox::{
+    enqueue_project_parent_request, enqueue_remote_question, remote_question_answer_id, remote_question_started,
+    remote_question_store,
+};
 pub use open_questions::{OpenQuestion, delete_open_question, insert_open_question, list_open_questions};
 pub use question_changes::{
     QuestionRequestChanges, question_list_cutoff, read_question_change_version, read_question_request_changes,
@@ -419,10 +426,18 @@ impl RuntimeMailboxMessage {
             && self.store_ref.message_id.starts_with(PYRUN_BRIDGE_REQUEST_ID_PREFIX)
     }
 
-    /// Whether the model reads this mail. System mail is internal, except notices of finished background jobs.
+    /// A blocking `ask_questions` call claims its own reply, not the normal mail drain.
+    pub fn is_remote_blocking_question_answer(&self) -> bool {
+        self.store_ref.message_id.starts_with(mailbox::REMOTE_BLOCKING_ANSWER)
+    }
+
+    /// Whether mail waits for a model checkpoint rather than a tool or service.
     pub fn is_for_model(&self) -> bool {
         let id = &self.store_ref.message_id;
-        self.kind != RuntimeMailboxMessageKind::System || id.starts_with("terminal:") || id.starts_with("remote-job:")
+        !self.is_remote_blocking_question_answer()
+            && (self.kind != RuntimeMailboxMessageKind::System
+                || id.starts_with("terminal:")
+                || id.starts_with("remote-job:"))
     }
 }
 

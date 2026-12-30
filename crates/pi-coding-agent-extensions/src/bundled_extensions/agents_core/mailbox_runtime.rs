@@ -30,7 +30,7 @@ use super::shared::{empty_agent, with_absolute_file_refs};
 use super::tool_results::{error_tool_result, tool_result};
 
 mod lifecycle_mirror;
-mod remote_parent_contact;
+pub(super) mod remote_parent_contact;
 mod runtime_enqueue;
 mod schemas;
 

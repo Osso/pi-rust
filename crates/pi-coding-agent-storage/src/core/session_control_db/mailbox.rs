@@ -22,9 +22,15 @@ mod delivery;
 mod enqueue;
 mod listeners;
 mod remote_parent;
+mod remote_question;
 mod session_health;
 use claims::runtime_mailbox_claimant_is_live;
-pub use remote_parent::{is_relay_parent_request, route_remote_parent_request};
+pub use remote_parent::{enqueue_project_parent_request, is_relay_parent_request, route_remote_parent_request};
+pub use remote_question::{
+    REMOTE_BLOCKING_ANSWER, enqueue_remote_question, remote_question_answer_id, remote_question_started,
+    remote_question_store,
+};
+pub(crate) use remote_question::{record_relay_question, settle_relay_question};
 use session_health::upsert_session_health_for_listener;
 
 pub(super) use claims::{RuntimeMailboxCandidate, candidate_authority_is_current};

@@ -552,7 +552,12 @@ fn has_pending_payload(
 }
 
 pub(crate) fn is_coordination_payload(message: &Map) -> bool {
-    !is_lifecycle_notification_payload(message) && !is_pyrun_bridge_request_payload(message)
+    !is_lifecycle_notification_payload(message)
+        && !is_pyrun_bridge_request_payload(message)
+        && !message
+            .get("id")
+            .and_then(Value::as_string)
+            .is_some_and(|id| id.starts_with(super::REMOTE_BLOCKING_ANSWER))
 }
 
 fn is_system_payload(message: &Map) -> bool {

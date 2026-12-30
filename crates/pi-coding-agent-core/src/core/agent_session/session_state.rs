@@ -253,6 +253,9 @@ pub(super) fn is_runtime_mailbox_message_due(
     options: DrainCoordinationOptions,
     is_streaming: bool,
 ) -> bool {
+    if message.is_remote_blocking_question_answer() {
+        return false;
+    }
     if crate::supervisor::interrupt::is_supervisor_interrupt(message) {
         return options.trigger_if_idle && !is_streaming;
     }

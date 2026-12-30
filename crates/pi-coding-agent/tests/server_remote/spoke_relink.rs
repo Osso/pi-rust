@@ -58,8 +58,16 @@ impl LinkedPair {
 
     /// Stops the spoke daemon as a deploy does, then starts it again on the same state.
     async fn restart_spoke(&mut self) {
+        self.stop_spoke().await;
+        self.start_spoke().await;
+    }
+
+    async fn stop_spoke(&mut self) {
         self.spoke.take().expect("spoke daemon").stop().await;
         self.watcher.wait_machine_status(SPOKE, "offline").await;
+    }
+
+    async fn start_spoke(&mut self) {
         let (spoke, spoke_client) = self.spoke_machine.start_daemon().await;
         (self.spoke, self.spoke_client) = (Some(spoke), spoke_client);
     }
@@ -107,15 +115,20 @@ impl LinkedPair {
     }
 
     async fn finish_child_and_parent(mut self, child: ModelRequest) {
+        let parent = self.finish_child(child).await;
+        parent
+            .respond(Some("Parent done."), "end_turn", json!({"reason":"done"}))
+            .await;
+        self.finish().await;
+    }
+
+    async fn finish_child(&mut self, child: ModelRequest) -> ModelRequest {
         child
             .respond(Some("Child done."), "end_turn", json!({"reason":"done"}))
             .await;
         let parent = self.model.next().await;
         assert!(is_parent(&parent));
         parent
-            .respond(Some("Parent done."), "end_turn", json!({"reason":"done"}))
-            .await;
-        self.finish().await;
     }
 }
 
@@ -155,6 +168,131 @@ async fn steer_agent_reaches_a_remote_child_by_agent_id() {
 #[tokio::test]
 async fn send_agent_message_reaches_a_remote_child_by_agent_id() {
     remote_child_receives_mail("send_agent_message", "toAgentId", "MAIL-THE-REMOTE-CHILD").await;
+}
+
+const ASK_TEXT: &str = "Which remote fixture value should I use?";
+const ANSWER_TEXT: &str = "USE-REMOTE-ANSWER-42";
+const REQUEST_ID: &str = "call-fixture";
+
+async fn open_blocking_question(pair: &mut LinkedPair) -> (String, ModelRequest) {
+    let (parent, child) = pair.spawn_remote_child().await;
+    let id = spawned_agent_id(&parent);
+    parent
+        .respond(Some("Waiting for child."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    child
+        .respond(
+            None,
+            "ask_questions",
+            json!({"blocking":true,"questions":[{"question":ASK_TEXT}]}),
+        )
+        .await;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(8), pair.model.next()).await;
+    let user_questions = pair.spoke_client.checked("list_questions", json!({})).await;
+    assert_eq!(
+        user_questions["questions"],
+        json!([]),
+        "The remote child asked the spoke's user inbox: {user_questions}"
+    );
+    let parent = result.expect("Remote question did not reach the parent");
+    assert!(is_parent(&parent));
+    assert_parent_question_once(&parent, &id);
+    (id, parent)
+}
+
+fn assert_parent_question_once(parent: &ModelRequest, id: &str) {
+    let messages = parent.body["messages"].to_string();
+    let marker = format!("Child agent {id} asks (requestId: {REQUEST_ID})");
+    assert_eq!(
+        messages.matches(&marker).count(),
+        1,
+        "Parent did not see exactly one question"
+    );
+    assert!(messages.contains(ASK_TEXT));
+}
+
+async fn answer_child(parent: ModelRequest, id: &str) {
+    parent
+        .respond(
+            None,
+            "answer_question",
+            json!({"agentId":id,"requestId":REQUEST_ID,"answers":{(ASK_TEXT):ANSWER_TEXT}}),
+        )
+        .await;
+}
+
+fn assert_child_answer(child: &ModelRequest) {
+    assert!(!is_parent(child));
+    let messages = child.body["messages"].as_array().unwrap();
+    assert!(
+        messages.iter().any(|message| {
+            message["role"] == "tool"
+                && message["content"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(ANSWER_TEXT))
+        }),
+        "Remote answer did not return as a tool result: {}",
+        last_message(child)
+    );
+}
+
+#[tokio::test]
+async fn a_remote_child_gets_its_blocking_answer_and_queued_steering() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (id, parent) = open_blocking_question(&mut pair).await;
+    let steer = "STEER-WHILE-AWAITING-ANSWER";
+    parent
+        .respond(None, "steer_agent", json!({"agentId":id,"message":steer}))
+        .await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent));
+    assert!(last_message(&parent).contains("for relay"));
+    pair.wait_for_child_mail(steer).await;
+    answer_child(parent, &id).await;
+    let (parent, child) = parent_and_child(&mut pair.model).await;
+    assert!(
+        last_message(&parent).contains("Queued answer"),
+        "{}",
+        last_message(&parent)
+    );
+    assert_child_answer(&child);
+    assert!(child.body["messages"].to_string().contains(steer));
+    parent
+        .respond(Some("Answer sent."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    pair.finish_child_and_parent(child).await;
+}
+
+#[tokio::test]
+async fn a_remote_child_gets_its_blocking_answer_after_a_spoke_restart() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (id, parent) = open_blocking_question(&mut pair).await;
+    pair.stop_spoke().await;
+    answer_child(parent, &id).await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent));
+    assert!(
+        last_message(&parent).contains("Queued answer"),
+        "{}",
+        last_message(&parent)
+    );
+    parent
+        .respond(
+            Some("Answer queued while the spoke is down."),
+            "end_turn",
+            json!({"reason":"wait"}),
+        )
+        .await;
+    pair.start_spoke().await;
+    pair.wait_relinked().await;
+    let child = pair.model.next().await;
+    assert_child_answer(&child);
+    let parent = pair.finish_child(child).await;
+    assert_parent_question_once(&parent, &id);
+    parent
+        .respond(Some("Parent done."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
 }
 
 fn last_message(request: &ModelRequest) -> String {
