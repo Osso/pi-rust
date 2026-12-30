@@ -432,6 +432,30 @@ async fn programmatic_tool_call_checks_active_state_before_argument_validation()
     assert_eq!(self_call.message, "pyrun_eval cannot call itself through pi.tools.call");
     assert!(test.observations.prepared.lock().unwrap().is_empty());
 
+    let call_on_host = |host: JsString| {
+        let params = JsObject::from([
+            ("text".into(), JsValue::String("copy".into())),
+            ("host".into(), JsValue::String(host)),
+        ]);
+        test.api.call_tool(
+            "pyrun_eval".to_owned(),
+            JsValue::Object(params),
+            None,
+            Some("host-call".to_owned()),
+        )
+    };
+    let this_host = call_on_host(pi_coding_agent_base::server_wire::server_host_id()).await;
+    assert_eq!(
+        this_host.expect_err("this host is still a recursive call").message,
+        "pyrun_eval cannot call itself through pi.tools.call"
+    );
+    call_on_host("another-host".into())
+        .await
+        .expect("an evaluation on another host is not recursive");
+    assert_eq!(test.observations.executed.lock().unwrap().len(), 1);
+    test.observations.prepared.lock().unwrap().clear();
+    test.observations.executed.lock().unwrap().clear();
+
     let invalid = test
         .api
         .call_tool(

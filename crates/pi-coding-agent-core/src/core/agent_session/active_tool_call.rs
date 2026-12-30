@@ -1,6 +1,7 @@
 //! Programmatic calls to active tools (`session.callActiveTool`) through the normal approval and hook path.
 
 use super::*;
+use crate::core::remote_host::remote_host_target;
 
 impl AgentSession {
     pub async fn call_active_tool(
@@ -10,7 +11,8 @@ impl AgentSession {
         signal: Option<AbortSignal>,
         active_tool_call_id: Option<String>,
     ) -> Result<pi_agent_core::agent::types::AgentToolResult, crate::core::extensions::types::HandlerError> {
-        let tool = self.resolve_active_tool_for_programmatic_call(tool_name, active_tool_call_id.as_deref())?;
+        let tool =
+            self.resolve_active_tool_for_programmatic_call(tool_name, &params, active_tool_call_id.as_deref())?;
         let tool_call_id = active_tool_call_id.unwrap_or_else(|| format!("pyrun:{tool_name}:{}", now_millis()));
         let before_context = self.prepare_active_tool_call(tool_name, &tool_call_id, params, tool.as_ref())?;
         self.execute_active_tool_call(tool, tool_call_id, signal, before_context)
@@ -20,6 +22,7 @@ impl AgentSession {
     fn resolve_active_tool_for_programmatic_call(
         &self,
         tool_name: &str,
+        params: &JsValue,
         active_tool_call_id: Option<&str>,
     ) -> Result<Arc<dyn pi_agent_core::agent::types::AgentTool>, crate::core::extensions::types::HandlerError> {
         if self.inner.no_supervisor
@@ -35,7 +38,10 @@ impl AgentSession {
                 "Tool is not active: {tool_name}"
             )));
         }
-        if tool_name == "pyrun_eval" && !active_tool_call_id.is_some_and(|id| id.starts_with(RPC_TOOL_CALL_ID_PREFIX)) {
+        let is_rpc = active_tool_call_id.is_some_and(|id| id.starts_with(RPC_TOOL_CALL_ID_PREFIX));
+        // An evaluation on another host is a separate Python process, not a recursion.
+        let runs_elsewhere = || matches!(remote_host_target(params.get("host"), tool_name), Ok(Some(_)));
+        if tool_name == "pyrun_eval" && !is_rpc && !runs_elsewhere() {
             return Err(crate::core::extensions::types::HandlerError::new(
                 "pyrun_eval cannot call itself through pi.tools.call",
             ));

@@ -4,7 +4,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 
 ## What it must do
 
-- [x] Reject standalone-disabled tools, inactive tools, and recursive `pyrun_eval` calls before argument preparation. External RPC `call_tool` uses the `rpc-tool:` call ID prefix and may call an active Pyrun tool. Return the matching error for each rejection.
+- [x] Reject standalone-disabled tools, inactive tools, and recursive `pyrun_eval` calls before argument preparation. A `pyrun_eval` call with `host` set to another host is not recursive and runs there (2026-12-30), so a script can send data of its sandbox to an allowed host. External RPC `call_tool` uses the `rpc-tool:` call ID prefix and may call an active Pyrun tool. Return the matching error for each rejection.
 - [x] Run tool argument preparation before schema validation. Pass before-hook input rewrites to execution.
 - [x] (2026-12-12) Capture the latest user request for approval before running gates, without copying the rest of the conversation. A later assistant reply must not replace that request.
 - [x] Return a tool error result when a before hook blocks execution. Do not execute the tool or run the after hook for a blocked call.
