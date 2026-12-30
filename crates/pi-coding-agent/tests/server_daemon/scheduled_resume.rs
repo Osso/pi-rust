@@ -53,7 +53,7 @@ async fn request_schedule(
         stream,
         "schedule",
         "schedule_resume",
-        json!({"at":at.to_string(),"prompt":FOLLOW_UP}),
+        json!({"at":at.to_string(),"prompt":FOLLOW_UP,"reminder":false}),
         None,
     )
     .await;
@@ -238,7 +238,7 @@ async fn request_reminder(
         stream,
         "reminder",
         "schedule_resume",
-        json!({"at":at.to_string(),"prompt":FOLLOW_UP,"reminder":true}),
+        json!({"at":at.to_string(),"prompt":FOLLOW_UP}),
         None,
     )
     .await;

@@ -543,7 +543,8 @@ const RESUME_TOOL_ALLOWLIST: (&str, &str) = ("PI_HARNESS_TOOLS_JSON", r#"["sched
 
 #[test]
 fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
-    let params = json!({"at":"2099-01-01T14:00:00-06:00", "prompt":"Continue the task"});
+    let at = "2099-01-01T14:00:00-06:00";
+    let params = json!({"at":at, "prompt":"Continue the task", "reminder":false});
     let responses = json!([
         resume_tool_call("schedule-call", &params),
         {"text":"I will resume later.","endTurn":"Scheduled","toolId":"end-scheduled"},
@@ -552,7 +553,7 @@ fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
     let (mut session, _root) = start_schedule_resume_fixture(responses);
     assert_success(&session.command(json!({"id":"first", "type":"prompt", "message":"Resume later"})));
     let schedule = respond_to_resume_request(&mut session, "schedule_resume");
-    assert_eq!(schedule["payload"], params);
+    assert_eq!(schedule["payload"], json!({"at":at,"prompt":"Continue the task"}));
     let outcome = session.rust.wait_for(|line| line.contains("Scheduled. Only the work"));
     assert!(
         outcome.contains("Do all other work of the request or goal now"),
@@ -574,10 +575,10 @@ fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
 fn daemon_worker_reminder_replaces_deferral_without_pausing() {
     let at = "2099-01-01T14:00:00-06:00";
     let deferral = json!({"at":at,"prompt":"Continue the task","reminder":false});
-    let reminder = json!({"at":at,"prompt":"Check the result","reminder":true});
+    let default = json!({"at":at,"prompt":"Check the result"});
     let responses = json!([
         resume_tool_call("deferral", &deferral),
-        resume_tool_call("reminder", &reminder),
+        resume_tool_call("reminder", &default),
         {"text":"Reminder set.","endTurn":"Scheduled","toolId":"end-reminder"},
         {"text":"Still working.","endTurn":"Answered","toolId":"end-resident"}
     ]);
@@ -586,7 +587,10 @@ fn daemon_worker_reminder_replaces_deferral_without_pausing() {
     let request = respond_to_resume_request(&mut session, "schedule_resume");
     assert_eq!(request["payload"], json!({"at":at,"prompt":"Continue the task"}));
     let request = respond_to_resume_request(&mut session, "schedule_resume");
-    assert_eq!(request["payload"], reminder);
+    assert_eq!(
+        request["payload"],
+        json!({"at":at,"prompt":"Check the result","reminder":true})
+    );
     session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
     assert_persisted_reminder_does_not_defer(&mut session);
 

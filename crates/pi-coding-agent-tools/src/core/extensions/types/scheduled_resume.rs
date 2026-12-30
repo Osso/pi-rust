@@ -88,8 +88,13 @@ fn is_reminder(result: &ToolResultMessage) -> bool {
 struct ScheduleResumeParams {
     at: JsString,
     prompt: JsString,
-    #[serde(default)]
+    #[serde(default = "keeps_goal_running")]
     reminder: bool,
+}
+
+/// A schedule must not stop a goal unless the model asks for it.
+fn keeps_goal_running() -> bool {
+    true
 }
 
 impl ScheduleResumeParams {
@@ -134,7 +139,7 @@ async fn cancel_schedule_resume(pipe: &WorkerPipe) -> Result<AgentToolResult, Ha
 fn schedule_resume_result(reminder: bool) -> AgentToolResult {
     if reminder {
         return crate::core::tools::result::text_result(
-            "Reminder scheduled. Work and automatic goal continuation can continue while it waits.",
+            "Reminder scheduled. The goal keeps running while it waits: continue with other work now.",
             pi_js_compat::js_json!({"reminder":true}),
         );
     }
@@ -148,13 +153,13 @@ pub fn worker_resume_tool(session_id: JsString) -> ToolDefinition {
     ToolDefinition {
         name: SCHEDULE_RESUME_TOOL.to_owned(),
         label: "Schedule Resume".into(),
-        description: "Schedule a follow-up prompt. By default, only work that needs the scheduled time waits; finish other work now. The goal does not continue automatically while it waits. Use reminder: true to keep the goal running. A new schedule replaces the previous one; {} cancels.".into(),
+        description: "Schedule a follow-up prompt. Only work that needs the scheduled time waits; continue other work now. An active goal keeps running. Set reminder: false only when no work is possible before that time: it stops the goal until then. A new schedule replaces the previous one; {} cancels.".into(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
                 "at": {"type": "string", "format": "date-time", "description": "Absolute RFC3339 date and time, including offset"},
                 "prompt": {"type": "string", "pattern": "\\S", "description": "Nonblank follow-up prompt"},
-                "reminder": {"type": "boolean", "default": false, "description": "Do not defer the goal. Requires at and prompt."}
+                "reminder": {"type": "boolean", "default": true, "description": "false stops the goal until the scheduled time. Requires at and prompt."}
             },
             "additionalProperties": false
         }),
