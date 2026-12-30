@@ -333,7 +333,7 @@ async fn native_grant_delivery_through_hub_checks_origin() {
     let forwarded: Value = serde_json::from_str(&stringify_lossless(&forwarded)).unwrap();
     assert_eq!(
         forwarded,
-        json!({"type":"store_remote_grant","id":forwarded["id"],"client":forwarded["client"],"sessionId":"s1","grantorHostId":"issuer","token":"synthetic-held"})
+        json!({"type":"store_remote_grant","id":forwarded["id"],"client":forwarded["client"],"sessionId":"s1","grantorHostId":"issuer","token":"synthetic-held","callerPeer":"user","callerPeerDetails":{}})
     );
     assert!(forwarded["id"].is_string() && forwarded["client"].is_string());
     assert!(replies.try_recv().is_err());
