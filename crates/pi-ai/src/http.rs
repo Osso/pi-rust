@@ -109,47 +109,6 @@ pub(crate) async fn send_reqwest(
     send_with_client(&client, request, signal).await
 }
 
-/// Add a private CA only for direct requests to one HTTPS origin. A redirect
-/// or TLS proxy must not extend that trust to another server.
-pub async fn fetch_with_origin_root(
-    fetch: &dyn Fetch,
-    request: HttpRequest,
-    signal: Option<AbortSignal>,
-    origin: &str,
-    pem_path: &str,
-) -> Result<HttpResponse, CallbackError> {
-    if !matches_https_origin(&request.url, origin) {
-        return fetch.fetch(request, signal).await;
-    }
-    let pem = std::fs::read(pem_path).map_err(|error| CallbackError::new(format!("{pem_path}: {error}")))?;
-    let root = reqwest::Certificate::from_pem(&pem).map_err(to_callback_error)?;
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .tls_certs_merge([root])
-        .build()
-        .map_err(to_callback_error)?;
-    send_with_client_inner(&client, request, signal).await
-}
-
-fn matches_https_origin(url: &str, origin: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.origin().ascii_serialization() == origin)
-}
-
-#[test]
-fn private_root_applies_only_to_the_exact_https_origin() {
-    let origin = "https://tracker.test";
-    assert!(matches_https_origin("https://tracker.test:443/events", origin));
-    for url in [
-        "http://tracker.test",
-        "https://tracker.test:9443",
-        "https://tracker.test.example",
-        "https://tracker.test@other.test",
-    ] {
-        assert!(!matches_https_origin(url, origin), "{url}");
-    }
-}
-
 async fn send_with_client(
     client: &reqwest::Client,
     request: HttpRequest,
