@@ -21,7 +21,7 @@ pub struct OpenQuestion {
     pub question_id: JsString,
     pub agent_id: JsString,
     pub request_id: JsString,
-    /// The request text the parent receives.
+    /// The parent's request text, or a list of question texts in the remote child's own store.
     pub body: JsString,
     pub blocking: bool,
 }

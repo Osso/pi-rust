@@ -315,29 +315,37 @@ async fn ask_parent(
         None => send_questions_to_parent(&store, &request_id, &parsed, &ctx)?,
     };
     if !parsed.blocking {
-        let status = match remote_parent {
-            Some(parent) => js_format!("Questions queued for relay to parent on {}", parent.host),
-            None => "Questions sent to parent".into(),
-        };
-        let mut result = question_result(
-            &params,
-            js_format!(
-                "{} (request {}). Continue independent work; the answer will arrive in your inbox.",
-                status,
-                request_id
-            ),
-            raw_json!({}),
-            false,
-        );
-        let details = result.details.as_mut().unwrap();
-        details["queued"] = Value::Bool(true);
-        details["requestId"] = Value::String(request_id);
-        return Ok(result);
+        return Ok(queued_question_result(&params, request_id, remote_parent));
     }
     let Some(delivered) = wait_for_answer(&inbox, signal).await? else {
         return Ok(question_result(&params, "Questions cancelled", raw_json!({}), true));
     };
     delivered_answer_result(&params, &inbox, &delivered)
+}
+
+fn queued_question_result(
+    params: &Value,
+    request_id: JsString,
+    remote_parent: Option<RemoteAgentRef<'_>>,
+) -> AgentToolResult {
+    let status = match remote_parent {
+        Some(parent) => js_format!("Questions queued for relay to parent on {}", parent.host),
+        None => "Questions sent to parent".into(),
+    };
+    let mut result = question_result(
+        params,
+        js_format!(
+            "{} (request {}). Continue independent work; the answer will arrive in your inbox.",
+            status,
+            request_id
+        ),
+        raw_json!({}),
+        false,
+    );
+    let details = result.details.as_mut().unwrap();
+    details["queued"] = Value::Bool(true);
+    details["requestId"] = Value::String(request_id);
+    result
 }
 
 fn delivered_answer_result(

@@ -357,34 +357,17 @@ fn import_local_mailbox(
     }
     let same_hub = link == MailboxLinkKind::Host && !sender_host.units().contains(&u16::from(b'@'));
     let wake_main = |id: &JsString| sessions.is_some_and(|server| server.wake_main(id));
-    let refusal = if let Some(server) = sessions.filter(|_| same_hub) {
-        unknown_session_notice(host, message, &inbound, &sender_host, server)?
-    } else {
-        None
-    };
     let parent_request = link == MailboxLinkKind::Host && control::is_relay_parent_request(&inbound.data);
     // Only the project main knows its children, so the request waits for it while it restarts or is unloaded.
     let is_managed = |id: &JsString| sessions.map_or(Ok(false), |server| server.is_managed(id));
     let project_parent_request = parent_request && is_managed(&inbound.recipient.session_id)?;
-    if parent_request && !project_parent_request {
-        match control::route_remote_parent_request(path, &mut inbound.recipient, &inbound.sender, &mut inbound.data)? {
-            Ok(parent_store) => inbound.parent_store = Some(parent_store),
-            Err(reason) => {
-                let mail = RelayedMail {
-                    sender_host: &sender_host,
-                    store_ref: &control::RuntimeMailboxStoreRef {
-                        session_path: message.session_path.clone(),
-                        message_id: message.message_id.clone(),
-                    },
-                    recipient: &inbound.recipient,
-                    sender: &inbound.sender,
-                };
-                let refusal = parent_request_refusal(host, &mail, &inbound.data, &reason);
-                commit_inbound_relay_mailbox(path, peer, message, &inbound, link, Some(&refusal))?;
-                return Ok(());
-            }
-        }
-    }
+    let refusal = if parent_request && !project_parent_request {
+        route_parent_mail(path, host, &sender_host, message, &mut inbound)?
+    } else if let Some(server) = sessions.filter(|_| same_hub) {
+        unknown_session_notice(host, message, &inbound, &sender_host, server)?
+    } else {
+        None
+    };
     if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link, refusal.as_ref())? {
         return Ok(());
     }
@@ -408,6 +391,35 @@ fn import_local_mailbox(
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())
+}
+
+fn route_parent_mail(
+    path: &JsString,
+    host: &JsString,
+    sender_host: &JsString,
+    message: &RelayMailbox,
+    inbound: &mut InboundRelayMailbox,
+) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    let routed =
+        control::route_remote_parent_request(path, &mut inbound.recipient, &inbound.sender, &mut inbound.data)?;
+    match routed {
+        Ok(parent_store) => {
+            inbound.parent_store = Some(parent_store);
+            Ok(None)
+        }
+        Err(reason) => {
+            let mail = RelayedMail {
+                sender_host,
+                store_ref: &control::RuntimeMailboxStoreRef {
+                    session_path: message.session_path.clone(),
+                    message_id: message.message_id.clone(),
+                },
+                recipient: &inbound.recipient,
+                sender: &inbound.sender,
+            };
+            Ok(Some(parent_request_refusal(host, &mail, &inbound.data, &reason)))
+        }
+    }
 }
 
 fn unknown_session_notice(

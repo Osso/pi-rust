@@ -18,16 +18,13 @@ pub(super) async fn send_questions(
     let answer_id = remote_question_answer_id(&question.question_id, params.blocking);
     if !remote_question_started(&db, &store_ref, &answer_id).map_err(handler)? {
         check_parent_version(parent, ctx).await?;
-        let mut input = super::super::mailbox_runtime::remote_parent_contact::parent_request(
+        let input = super::super::mailbox_runtime::remote_parent_contact::parent_request(
             &parent_request(&question),
             parent,
             session_id.clone(),
             store_ref,
         );
-        input.message["remoteQuestion"] = raw_json!({"requestId":request_id, "blocking":params.blocking});
-        let texts: Vec<_> = params.questions.iter().map(|question| &question.question).collect();
-        let body = js_json::stringify_lossless(&js_json::to_value(&texts).map_err(handler)?).into();
-        enqueue_remote_question(&db, &OpenQuestion { body, ..question }, &input).map_err(handler)?;
+        queue_request(&db, question, &params.questions, input)?;
     }
     Ok(Inbox {
         db,
@@ -36,6 +33,23 @@ pub(super) async fn send_questions(
             session_id,
         },
         answer_id,
+    })
+}
+
+fn queue_request(
+    db: &JsString,
+    question: OpenQuestion,
+    questions: &[Question],
+    mut input: EnqueueStoredRuntimeMailboxMessageInput,
+) -> Result<(), HandlerError> {
+    input.message["remoteQuestion"] = raw_json!({"requestId":question.request_id, "blocking":question.blocking});
+    let texts: Vec<_> = questions.iter().map(|question| &question.question).collect();
+    let body = js_json::stringify_lossless(&js_json::to_value(&texts).map_err(handler)?).into();
+    enqueue_remote_question(db, &OpenQuestion { body, ..question }, &input).map_err(|error| {
+        HandlerError::new(js_format!(
+            "Could not queue questions for relay to parent: {}",
+            error.message()
+        ))
     })
 }
 

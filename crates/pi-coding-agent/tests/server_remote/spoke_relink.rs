@@ -87,7 +87,7 @@ impl LinkedPair {
 }
 
 impl LinkedPair {
-    async fn wait_for_child_mail(&self, text: &str) {
+    async fn wait_for_child_mail(&self, text: &str) -> bool {
         use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
         let db = self.spoke_machine.path("state/control.sqlite");
         let db = db.to_str().unwrap();
@@ -98,12 +98,11 @@ impl LinkedPair {
                 .iter()
                 .any(|mail| mail.body.contains(text))
             {
-                return;
+                return true;
             }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "No mail for remote child: {text}"
-            );
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
     }
@@ -141,14 +140,17 @@ async fn remote_child_receives_mail(tool: &str, key: &str, text: &str) {
     let parent = pair.model.next().await;
     assert!(is_parent(&parent));
     let result = last_message(&parent);
+    parent
+        .respond(Some("Parent waiting."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    assert!(
+        pair.wait_for_child_mail(text).await,
+        "No mail for the remote child; {tool} returned {result}"
+    );
     assert!(
         result.contains("for relay") && result.contains(SPOKE),
         "{tool}: {result}"
     );
-    parent
-        .respond(Some("Parent waiting."), "end_turn", json!({"reason":"wait"}))
-        .await;
-    pair.wait_for_child_mail(text).await;
     child.respond(None, "list_agents", json!({})).await;
     let child = pair.model.next().await;
     assert!(!is_parent(&child));
@@ -247,7 +249,10 @@ async fn a_remote_child_gets_its_blocking_answer_and_queued_steering() {
     let parent = pair.model.next().await;
     assert!(is_parent(&parent));
     assert!(last_message(&parent).contains("for relay"));
-    pair.wait_for_child_mail(steer).await;
+    assert!(
+        pair.wait_for_child_mail(steer).await,
+        "Steering did not reach the blocked child"
+    );
     answer_child(parent, &id).await;
     let (parent, child) = parent_and_child(&mut pair.model).await;
     assert!(
@@ -332,7 +337,10 @@ async fn a_remote_child_can_list_its_nonblocking_question_until_the_answer_arriv
     parent
         .respond(Some("Answer sent."), "end_turn", json!({"reason":"wait"}))
         .await;
-    pair.wait_for_child_mail(ANSWER_TEXT).await;
+    assert!(
+        pair.wait_for_child_mail(ANSWER_TEXT).await,
+        "Answer did not reach the child inbox"
+    );
     child.respond(None, "manage_questions", json!({"action":"list"})).await;
     let child = pair.model.next().await;
     let messages = child.body["messages"].as_array().unwrap();

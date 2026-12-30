@@ -386,17 +386,11 @@ fn deliver_sent_agent_message(
                 .filter(|transcript| transcript.host.is_some())
         })
         .flatten();
-    if let Some(target) = remote_child {
-        if !enqueue_runtime_session_message(store, message, &target.session_id, ctx, None, target.host.clone())? {
-            return undelivered_message_result(store, agent, message, params);
+    let delivered = match (params.to_session_id.as_ref(), &remote_child) {
+        (None, Some(target)) => {
+            enqueue_runtime_session_message(store, message, &target.session_id, ctx, None, target.host.clone())?
         }
-        return Ok(tool_result(
-            session_message_sent_text(target.host.as_ref()),
-            json!({"agent": agent, "message": message}),
-        ));
-    }
-    let delivered = match params.to_session_id.as_ref() {
-        Some(to_session_id) => enqueue_runtime_session_message(
+        (Some(to_session_id), _) => enqueue_runtime_session_message(
             store,
             message,
             to_session_id,
@@ -404,7 +398,7 @@ fn deliver_sent_agent_message(
             runtime_target_agent_id(params),
             params.to_host.clone(),
         )?,
-        None => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
+        (None, None) => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
     };
     if !delivered {
         return undelivered_message_result(store, agent, message, params);
@@ -412,12 +406,15 @@ fn deliver_sent_agent_message(
     if let (Some(to_session_id), Some(callback)) = (params.to_session_id.as_ref(), on_session_message_sent) {
         callback(message, to_session_id)?;
     }
-    Ok(tool_result(
-        JsString::from("Sent message to ")
-            + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
-            + ".",
-        json!({"agent": agent, "message": message}),
-    ))
+    let text = match remote_child {
+        Some(child) => session_message_sent_text(child.host.as_ref()),
+        None => {
+            JsString::from("Sent message to ")
+                + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
+                + "."
+        }
+    };
+    Ok(tool_result(text, json!({"agent": agent, "message": message})))
 }
 
 /// The error result of a sent message that no runtime mailbox transport accepted.
