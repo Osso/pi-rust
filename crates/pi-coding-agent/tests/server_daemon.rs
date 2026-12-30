@@ -106,6 +106,16 @@ struct RealDaemonFixture {
     executable: std::path::PathBuf,
 }
 
+/// The directory is deleted here, so a failed test prints the daemon log first.
+impl Drop for RealDaemonFixture {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let log = std::fs::read_to_string(self.path("daemon.log")).unwrap_or_default();
+            eprintln!("daemon log:\n{log}");
+        }
+    }
+}
+
 impl RealDaemonFixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
