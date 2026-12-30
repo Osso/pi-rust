@@ -6,12 +6,14 @@ A first request hits when it reads at least 5,000 tokens from the cache.
 A later request loses the cache when it reads over 5,000 tokens less than the previous request held.
 Messages copied from a parent session are skipped; a compaction starts a new comparison.
 The second table groups later requests by the wait since the previous answer was saved.
+The third table counts all losses per 10 minutes (UTC): many sessions at the same time point to a common cause.
 """
 
 import argparse
 import collections
 import json
 import pathlib
+from datetime import datetime, timezone
 
 from session_paths import iso_time, newest_session_paths
 
@@ -57,8 +59,12 @@ def wait_label(seconds):
     return next(label for limit, label in WAITS if seconds < limit)
 
 
-def add_session(models, waits, requests):
-    previous, previous_end, first = None, None, True
+def ten_minutes(seconds):
+    return datetime.fromtimestamp(seconds // 600 * 600, timezone.utc).strftime("%m-%dT%H:%M")
+
+
+def add_session(models, waits, times, requests):
+    previous, previous_end, first, lost_times = None, None, True, []
     for request in requests:
         if request is None:
             previous = None
@@ -76,7 +82,14 @@ def add_session(models, waits, requests):
                 group["later"] += 1
                 group["losses"] += lost > 0
                 group["lost"] += lost
+            if lost:
+                lost_times.append((ten_minutes(start), lost))
         previous, previous_end, first = total, end, False
+    for slot, lost in lost_times:
+        times[slot]["losses"] += 1
+        times[slot]["lost"] += lost
+    for slot in {slot for slot, _ in lost_times}:
+        times[slot]["sessions"] += 1
 
 
 def main():
@@ -87,6 +100,7 @@ def main():
     options = parser.parse_args()
     models = collections.defaultdict(collections.Counter)
     waits = collections.defaultdict(collections.Counter)
+    times = collections.defaultdict(collections.Counter)
     for path in newest_session_paths(options.roots):
         header = next(entries(path), {})
         if header.get("type") != "session":
@@ -94,7 +108,7 @@ def main():
         created = iso_time(header["timestamp"])
         if created < options.since or (options.until is not None and created >= options.until):
             continue
-        add_session(models, waits, child_requests(path))
+        add_session(models, waits, times, child_requests(path))
     columns = ("sessions", "first_hits", "first_paid", "later", "losses", "lost", "paid")
     print("model", *columns)
     for model, counts in sorted(models.items(), key=lambda item: -item[1]["paid"]):
@@ -105,6 +119,9 @@ def main():
             counts = waits.get((model, label))
             if counts:
                 print(model, label, counts["later"], counts["losses"], counts["lost"])
+    print("\ntime losses sessions lost")
+    for slot, counts in sorted(times.items()):
+        print(slot, counts["losses"], counts["sessions"], counts["lost"])
 
 
 if __name__ == "__main__":

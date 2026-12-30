@@ -42,6 +42,9 @@ class ChildCacheReport(unittest.TestCase):
             "model wait later losses lost",
             "luna <1m 1 0 0",
             "luna 30-60m 1 1 21000",
+            "",
+            "time losses sessions lost",
+            "12-30T10:40 1 1 21000",
         ])
 
 

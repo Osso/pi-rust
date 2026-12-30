@@ -28,6 +28,8 @@ def newest_session_pairs(roots):
     newest = {}
     for root in roots:
         for path in root.rglob("*.jsonl"):
+            if "detached-jobs" in path.relative_to(root).parts:
+                continue  # job files, not transcripts; they vanish when a job ends
             key = session_key(path)
             mtime = path.stat().st_mtime_ns
             previous = newest.get(key)
