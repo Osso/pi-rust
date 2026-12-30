@@ -219,6 +219,9 @@ def launch(command):
         "/",
         "--tmpfs",
         "/home",
+        # Mount point of the project worker tests; a checkout elsewhere does not create it.
+        "--dir",
+        "/home/osso",
         "--tmpfs",
         "/run",
         "--tmpfs",
