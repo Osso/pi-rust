@@ -275,16 +275,13 @@ impl RemoteChildSession {
                 encode_node_utf8(&error)
             );
         }
-        self.hub()
-            .request(
-                "stop_session",
-                pi_js_compat::js_json!({
-                    "hostId": self.host, "sessionId": self.session_id,
-                    "runtimeInstanceId": self.current_runtime_instance_id(),
-                }),
-            )
-            .await?;
-        Ok(())
+        stop_child_worker(
+            &self.hub(),
+            &self.host,
+            &self.session_id,
+            &self.current_runtime_instance_id(),
+        )
+        .await
     }
 }
 
@@ -379,10 +376,36 @@ async fn attach_session(hub: &HubConnection, host: &JsString, session_id: &JsStr
     let attached = hub
         .request(
             "attach_session",
-            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control"}),
+            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control","remoteChildQuestions":true}),
         )
         .await?;
-    field_string(attached.get("runtimeInstanceId"))
+    let runtime_id = field_string(attached.get("runtimeInstanceId"))?;
+    if attached["remoteChildQuestions"].as_bool() == Some(true) {
+        return Ok(runtime_id);
+    }
+    let reason = js_format!(
+        "Remote child session {} on {} does not support question relay. Use a worker and daemon that support it.",
+        session_id,
+        host
+    );
+    match stop_child_worker(hub, host, session_id, &runtime_id).await {
+        Ok(()) => Err(reason),
+        Err(error) => Err(reason + " Could not stop the incompatible worker: " + error),
+    }
+}
+
+async fn stop_child_worker(
+    hub: &HubConnection,
+    host: &JsString,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) -> Result<(), JsString> {
+    hub.request(
+        "stop_session",
+        pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"runtimeInstanceId":runtime_id}),
+    )
+    .await?;
+    Ok(())
 }
 
 impl ChildAgentSession for RemoteChildSession {

@@ -288,6 +288,13 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     use crate::core::host_relay_store::RelaySessions;
     if context.state.knows_session(id).map_err(|e| e.message().clone())? {
         let data = if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
+            if context.state.is_managed(id).map_err(|error| error.message().clone())? {
+                context.fail(
+                    "unsupported_session",
+                    "Managed project parents do not support remote child question relay",
+                );
+                return Ok(());
+            }
             let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
             let supported = crate::core::session_control_db::supports_remote_child_questions(&db, id)
                 .map_err(|error| error.message().clone())?;

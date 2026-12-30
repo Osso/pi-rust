@@ -32,8 +32,15 @@ async fn answer_attach(
     let (snapshot, watermark) = collect_attach_snapshot(worker).await?;
     let session = find_session_summary(context.state, &session_id)?;
     let first_sequence = watermark.saturating_add(1);
+    let mut response = attach_response(session, runtime_id.clone(), first_sequence, mode, snapshot);
+    if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
+        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+        let supported = crate::core::session_control_db::supports_remote_child_questions(&db, &session_id)
+            .map_err(|error| error.message().clone())?;
+        response["remoteChildQuestions"] = JsValue::Bool(supported);
+    }
     flush_buffered_events(context.client, &session_id, &runtime_id, first_sequence);
-    context.respond(attach_response(session, runtime_id, first_sequence, mode, snapshot));
+    context.respond(response);
     Ok(())
 }
 
