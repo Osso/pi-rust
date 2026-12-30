@@ -5,13 +5,8 @@
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue};
 
-use super::super::{
-    ControlDbError, EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, list_active_session_metadata_by_id,
-    notify_runtime_mailbox_recipient, read_multi_agent_agent, with_control_db, with_immediate_transaction,
-};
-use super::{
-    enqueue_stored_runtime_mailbox_message_in_transaction, record_relay_question, supports_remote_child_questions,
-};
+use super::super::{ControlDbError, RuntimeMailboxAddress, list_active_session_metadata_by_id, read_multi_agent_agent};
+use super::supports_remote_child_questions;
 use crate::core::multi_agent_store::{AgentSnapshot, is_active_lifecycle};
 
 /// A relayed parent request from a remote child agent to its owner main.
@@ -53,22 +48,6 @@ pub fn route_remote_parent_request(
     }
     *recipient = parent;
     Ok(Ok(parent_store))
-}
-
-/// A project inbox drains the host row into its private control DB.
-pub fn enqueue_project_parent_request(
-    db_path: &JsString,
-    parent_store: &JsString,
-    input: &EnqueueStoredRuntimeMailboxMessageInput,
-) -> Result<(), ControlDbError> {
-    with_control_db(db_path, |db| {
-        with_immediate_transaction(db, |db| {
-            record_relay_question(db, parent_store, input)?;
-            enqueue_stored_runtime_mailbox_message_in_transaction(db, input)?;
-            Ok(())
-        })
-    })?;
-    notify_runtime_mailbox_recipient(db_path, &input.recipient)
 }
 
 fn resolve_direct_parent(

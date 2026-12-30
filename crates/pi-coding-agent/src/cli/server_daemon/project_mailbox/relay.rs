@@ -3,8 +3,8 @@ use super::*;
 use crate::cli::server_command::SharedWorker;
 use crate::core::host_relay_store::{RelayedMail, queue_parent_request_refusal};
 use crate::core::session_control_db::{
-    consume_runtime_mailbox_message_by_store_ref, enqueue_project_parent_request, is_relay_parent_request,
-    read_pending_relay_text, route_remote_parent_request,
+    consume_runtime_mailbox_message_by_store_ref, is_relay_parent_request, read_pending_relay_text,
+    route_remote_parent_request,
 };
 use tokio::sync::mpsc;
 
@@ -82,15 +82,15 @@ pub(super) fn receive(
     }
     let db = control_db_path().map_err(io::Error::other)?;
     if is_relay_parent_request(&input.message) {
+        if input.message.get("remoteQuestion").is_some() {
+            return Ok(Some("managed project parents do not support question relay".into()));
+        }
         let routed = route_remote_parent_request(&db, &mut input.recipient, &input.sender, &mut input.message)
             .map_err(io::Error::other)?;
-        match routed {
-            Ok(parent_store) => enqueue_project_parent_request(&db, &parent_store, &input),
-            Err(reason) => return Ok(Some(reason)),
+        if let Err(reason) = routed {
+            return Ok(Some(reason));
         }
-    } else {
-        enqueue_stored_runtime_mailbox_message(db, &input).map(|_| ())
     }
-    .map_err(io::Error::other)?;
+    enqueue_stored_runtime_mailbox_message(db, &input).map_err(io::Error::other)?;
     Ok(None)
 }
