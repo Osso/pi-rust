@@ -291,7 +291,7 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
             "unknown_session",
             js_format!("Unknown or archived session {} on host {}", id, server_host_id()),
         );
-    } else if context.frame["remoteChildQuestions"].as_bool() == Some(true) {
+    } else if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
         return check_remote_question_parent(context, id);
     } else {
         context.respond(JsValue::Null);
