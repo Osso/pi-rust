@@ -139,6 +139,12 @@ fn check_legacy_failure(rpc: &mut RpcProcess) {
 /// `skip` processes start first, so each run gets its own PID, as the sandbox's setup does.
 fn spawn_rpc_in_new_pid_namespace(fixture: &Fixture, skip: usize, args: &[&str]) -> RpcProcess {
     const WORKER: &str = "/opt/pi-project/pi-rust";
+    // A project worker reads its models and preferences from the host. This directory also hides
+    // the host sockets of the project that runs the tests.
+    let host_models = fixture.state_dir.join("project-models");
+    std::fs::create_dir_all(&host_models).unwrap();
+    std::fs::copy(fixture.agent_dir.join("models.json"), host_models.join("models.json")).unwrap();
+    std::fs::write(host_models.join("preferences.json"), "{}").unwrap();
     let mut command = Command::new("bwrap");
     command
         .args([
@@ -152,9 +158,8 @@ fn spawn_rpc_in_new_pid_namespace(fixture: &Fixture, skip: usize, args: &[&str])
             "--ro-bind",
         ])
         .args([env!("CARGO_BIN_EXE_pi"), WORKER, "--ro-bind"])
-        // A project worker reads its models from the host's project catalog.
-        .arg(fixture.agent_dir.join("models.json"))
-        .args(["/opt/pi-project/models/models.json", "--"])
+        .arg(host_models)
+        .args(["/opt/pi-project/models", "--"])
         .args([
             "sh",
             "-c",
@@ -198,6 +203,36 @@ fn killed_parent_in_another_pid_namespace_recovers_its_running_child() {
     let (_stream, request) =
         recovered.unwrap_or_else(|error| panic!("child not recovered ({error}); stderr: {stderr}"));
     assert!(request["messages"].to_string().contains(ALPHA));
+}
+
+/// The host reviews the goal of a project worker, whose own settings name no Supervisor.
+#[test]
+fn plain_reply_ends_the_goal_turn_of_a_project_worker() {
+    let fixture = fixture();
+    let set_goal = restart_batches::tool_batch_sse(&[(
+        "goal",
+        "manage_goal",
+        json!({"action":"set", "objective":"Compare the boards."}),
+    )]);
+    let chunk = |delta: Value, finish: Option<&str>| {
+        let choices = json!([{"index":0, "delta":delta, "finish_reason":finish}]);
+        format!(
+            "data: {}\n\n",
+            json!({"id":"chatcmpl-2", "object":"chat.completion.chunk", "created":0,
+            "model":"demo-model", "choices":choices})
+        )
+    };
+    let text = json!({"role":"assistant", "content":"The small board is cheaper."});
+    let plain_reply = chunk(text, None) + &chunk(json!({}), Some("stop")) + "data: [DONE]\n\n";
+    let (port, requests) = restart_batches::spawn_provider_with_replies(vec![set_goal, plain_reply]);
+    restart_batches::prepare_auto_approved_provider(&fixture, port);
+    let mut rpc = spawn_rpc_in_new_pid_namespace(&fixture, 0, &["--model", "demo/demo-model"]);
+    rpc.send(json!({"id":"prompt", "type":"prompt", "message":"Which board?"}));
+    assert_eq!(rpc.response("prompt")["success"], true);
+    rpc.wait_for_frame("goal turn", |frame| frame["type"] == "agent_settled");
+    // The tool call and the plain reply. Without a review, a third request asks for `end_turn`.
+    assert_eq!(requests.try_iter().count(), 2);
+    rpc.terminate_and_read_stderr();
 }
 
 #[test]

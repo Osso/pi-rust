@@ -508,14 +508,19 @@ pub(super) fn tool_batch_sse(calls: &[(&str, &str, Value)]) -> String {
 /// Answers the first request with `first` and every later one with a reply that ends the turn,
 /// and captures every request body.
 pub(super) fn spawn_scripted_provider(first: String) -> (u16, Receiver<Vec<u8>>) {
+    spawn_provider_with_replies(vec![first])
+}
+
+/// Like `spawn_scripted_provider`, with one reply of `replies` for each of the first requests.
+pub(super) fn spawn_provider_with_replies(replies: Vec<String>) -> (u16, Receiver<Vec<u8>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
     let port = listener.local_addr().expect("mock provider address").port();
     let (sender, requests) = channel();
     std::thread::spawn(move || {
-        let mut first = Some(first);
+        let mut replies = replies.into_iter();
         for stream in listener.incoming() {
             let Ok(stream) = stream else { continue };
-            let body = first.take().unwrap_or_else(|| SSE_BODY.to_owned());
+            let body = replies.next().unwrap_or_else(|| SSE_BODY.to_owned());
             serve_sse(stream, Some(sender.clone()), &body);
         }
     });
