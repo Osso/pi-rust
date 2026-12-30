@@ -79,6 +79,27 @@ impl LinkedPair {
 }
 
 impl LinkedPair {
+    async fn wait_for_child_mail(&self, text: &str) {
+        use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+        let db = self.spoke_machine.path("state/control.sqlite");
+        let db = db.to_str().unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if list_runtime_mailbox_messages(db)
+                .unwrap()
+                .iter()
+                .any(|mail| mail.body.contains(text))
+            {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "No mail for remote child: {text}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
     async fn spawn_remote_child(&mut self) -> (ModelRequest, ModelRequest) {
         let spawn = json!({"prompt":format!("{CHILD_MARK} work"), "host":SPOKE, "cwd":self.spoke_machine.path("work")});
         self.model.next().await.respond(None, "spawn_agent", spawn).await;
@@ -114,6 +135,7 @@ async fn remote_child_receives_mail(tool: &str, key: &str, text: &str) {
     parent
         .respond(Some("Parent waiting."), "end_turn", json!({"reason":"wait"}))
         .await;
+    pair.wait_for_child_mail(text).await;
     child.respond(None, "list_agents", json!({})).await;
     let child = pair.model.next().await;
     assert!(!is_parent(&child));
