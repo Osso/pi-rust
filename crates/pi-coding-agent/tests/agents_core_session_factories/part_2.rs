@@ -311,6 +311,7 @@ async fn foreman_receives_goal_and_parent_reporting_guidance_and_tools_to_manage
         assert!(!excluded.iter().any(|tool| tool == name));
         assert!(allowed.iter().any(|tool| tool == name));
     }
+    assert!(!excluded.iter().any(|tool| tool == "loop"));
     for name in [
         "answer_user_question",
         "attach_session_agent",
