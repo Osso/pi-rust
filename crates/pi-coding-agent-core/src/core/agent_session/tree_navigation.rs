@@ -334,8 +334,31 @@ impl AgentSession {
         self.inner
             .agent
             .set_messages_with_identities(session_context.messages, identities)?;
+        if !self.context_names_cwd() {
+            self.refresh_system_prompt_basis()?;
+        }
         self.schedule_idle_compaction();
         Ok((editor_text, summary_entry, had_summary))
+    }
+
+    /// Whether the system prompt or a relocation note in the context gives the session's cwd and
+    /// its project instructions. A branch from before a relocation has no such note.
+    fn context_names_cwd(&self) -> bool {
+        let cwd = &self.inner.cwd;
+        if self.system_prompt_options().is_none_or(|options| options.cwd == *cwd) {
+            return true;
+        }
+        self.inner.agent.messages().iter().any(|message| {
+            let AgentMessage::Custom(note) = message else {
+                return false;
+            };
+            note.get("customType").and_then(JsValue::as_string) == Some(&"cwd_changed".into())
+                && note
+                    .get("details")
+                    .and_then(|details| details.get("cwd"))
+                    .and_then(JsValue::as_string)
+                    == Some(cwd)
+        })
     }
 }
 

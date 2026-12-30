@@ -274,6 +274,53 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
     );
 }
 
+#[tokio::test]
+async fn navigating_to_a_turn_before_a_relocation_loads_the_instructions_of_the_current_cwd() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let (origin, target) = (temp.path().join("origin"), temp.path().join("target"));
+    std::fs::create_dir(&origin).expect("origin directory");
+    std::fs::create_dir(&target).expect("target directory");
+    let origin_cwd = JsString::from(origin.to_str().expect("origin path"));
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    let mut resources = project_resources(&origin_cwd, "Origin rule", Vec::new());
+    resources.extend(project_resources(&target_cwd, "Target rule", Vec::new()));
+    let (factory, faux) = per_cwd_resources_factory(temp.path(), resources);
+    let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
+    let session_manager = SessionManager::create(&origin_cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &origin_cwd, &origin_cwd, session_manager, None, None)
+        .await
+        .expect("runtime");
+    let origin_prompt = prompt_and_capture_system_prompt(&faux, &runtime.session()).await;
+    let before_move = runtime
+        .session()
+        .session_manager()
+        .get_leaf_id()
+        .cloned()
+        .expect("leaf");
+    runtime.relocate(&target_cwd, None).await.expect("relocate");
+    let session = runtime.session();
+    prompt_and_capture_system_prompt(&faux, &session).await;
+    let after_move = session.session_manager().get_leaf_id().cloned().expect("leaf");
+
+    session
+        .navigate_tree(&after_move, Default::default())
+        .await
+        .expect("navigate within the branch");
+    assert_eq!(
+        session.system_prompt(),
+        origin_prompt,
+        "the note is still in the context"
+    );
+
+    session
+        .navigate_tree(&before_move, Default::default())
+        .await
+        .expect("navigate before the move");
+    let sent = prompt_and_capture_system_prompt(&faux, &session).await;
+    assert!(sent.contains(&js_format!("Current working directory: {}", target_cwd)));
+    assert!(sent.contains("Target rule") && !sent.contains("Origin rule"));
+}
+
 /// The provider prompt cache needs the same system prompt after a pi-server restart, even when
 /// the date or the loaded project resources changed meanwhile.
 #[tokio::test]
