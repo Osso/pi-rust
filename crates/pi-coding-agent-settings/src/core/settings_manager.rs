@@ -416,8 +416,9 @@ impl SettingsManager {
     }
 
     /// The configured Supervisor session; without one no request can reach a Supervisor.
+    /// Requests ignore project settings, so only the global value counts.
     pub fn get_supervisor_session_id(&self) -> Option<&JsString> {
-        self.settings
+        self.global_settings
             .get("supervisor")?
             .get("sessionId")?
             .as_string()

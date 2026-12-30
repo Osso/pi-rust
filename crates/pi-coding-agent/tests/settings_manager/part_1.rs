@@ -304,6 +304,26 @@ fn project_enabled_models_override_global() {
 }
 
 #[test]
+fn project_settings_cannot_configure_the_supervisor_session() {
+    for (global, expected) in [
+        ("{}", None),
+        (r#"{"supervisor":{"sessionId":"global"}}"#, Some("global")),
+    ] {
+        let mut storage = pi_coding_agent::core::settings_manager::InMemorySettingsStorage::new();
+        storage.set(SettingsScope::Global, Some(global.to_owned()));
+        storage.set(
+            SettingsScope::Project,
+            Some(r#"{"supervisor":{"sessionId":"project"}}"#.to_owned()),
+        );
+        let manager = SettingsManager::from_storage(Box::new(storage), SettingsManagerCreateOptions::default());
+        assert_eq!(
+            manager.get_supervisor_session_id(),
+            expected.map(JsString::from).as_ref()
+        );
+    }
+}
+
+#[test]
 fn agent_profiles_use_builtin_defaults_and_overrides() {
     let manager = SettingsManager::in_memory(Settings::new(), SettingsManagerCreateOptions::default());
     let explore = manager.get_agent_profile(&JsString::from("explore")).unwrap();
