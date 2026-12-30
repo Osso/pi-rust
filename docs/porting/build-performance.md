@@ -20,6 +20,8 @@ On a traversal or removal error, the pruner reports the affected path and exits 
 
 **Disabled again (user decision 2026-12-04).** `.cargo/config.toml` sets `incremental = false`. On 2026-12-04 `target/debug` held 275 GiB (29 GiB incremental, 239 GiB stale test binaries), and free disk fell to 139 GiB. The trade-off is slower edit loops, as the table below shows. Set `CARGO_INCREMENTAL=1` for one command when a hot loop needs it.
 
+The cache stays between tasks up to 15 GB (2026-12-30). Between 2026-12-27 and 2026-12-30, agents deleted it 90 times; the first `CARGO_INCREMENTAL=1` test build after a deletion had a median of 63 s (20 builds with a shown time), the others 24 s (78 builds).
+
 Historical: checkpoint `b5d47697a` changes only `.cargo/config.toml`, enabling incremental compilation for both development and tests. Test consolidation in the parallel lane bounds test cache duplication; this checkpoint does not change test discovery or the runner.
 
 | Touch | Disabled check | Enabled check | Disabled pi build | Enabled pi build |
