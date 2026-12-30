@@ -85,7 +85,7 @@ impl ReadOperations for LocalReadOperations {
         Box::pin(async move {
             detect_supported_image_mime_type_from_file(std::path::Path::new(&encode_node_utf8(absolute_path)))
                 .await
-                .map_err(|error| super::node_fs::operation_error(super::node_fs::native_fs_error_message(*error)))
+                .map_err(|error| super::node_fs::operation_error(error.message))
         })
     }
 }
@@ -163,10 +163,8 @@ fn read_local_range(path: &JsString, start: f64, end: f64) -> Result<Vec<u8>, Js
     let length = pi_js_compat::number::js_math_max(0.0, end - start) as usize;
     let mut buffer = vec![0_u8; length];
     let file = std::fs::File::open(encode_node_utf8(path)).map_err(|error| node_fs_error(&error, "open", path))?;
-    let read = read_file_at(&file, &mut buffer, start as u64).map_err(|error| {
-        let message = node_file_read_error_record(&error).message;
-        super::node_fs::append_config_guard_hint(message, &error)
-    });
+    let read =
+        read_file_at(&file, &mut buffer, start as u64).map_err(|error| node_file_read_error_record(&error).message);
     close_std_file(file).map_err(|error| node_fs_error(&error, "close", &JsString::default()))?;
     buffer.truncate(read?);
     Ok(buffer)

@@ -18,7 +18,7 @@ Tests: unit tests in that module (`launches_index_file_detached_and_logs_the_sta
 | `PI_CLAUDE_MEMORY_SESSION_END_HOOK` legacy env | unused in source | source ignores it (test sets it) |
 
 Gaps / discrepancies:
-- The executable is the source's hardcoded `/home/osso/.cargo/bin/claude-memory`.
+- The executable is `/usr/local/bin/claude-memory` on every host (moved from `~/.cargo/bin` 2026-12-30).
   Tests call `launch_index_with` with a fake script; the extension itself never runs
   the real binary in tests.
 - Detach uses `process_group(0)`; Node `detached: true` also calls `setsid`.

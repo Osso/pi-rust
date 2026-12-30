@@ -77,21 +77,19 @@ struct Approver {
     hub: Option<super::server_hub_requests::HubRequest>,
 }
 
-/// What authd asks for; authd verifies the program behind the request.
-#[derive(Default, Deserialize, PartialEq)]
+/// The only question type of authd; another value is an invalid request.
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum ApprovalKind {
     #[default]
     Authsudo,
-    /// Access to one guarded file (config-guard).
-    File,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ApprovalRequest {
-    #[serde(default)]
-    kind: ApprovalKind,
+    #[serde(default, rename = "kind")]
+    _kind: ApprovalKind,
     pid: u32,
     start_time: u64,
     title: String,
@@ -370,8 +368,7 @@ async fn attested_session(
         let root = attested["rootRef"].as_str().unwrap_or_default();
         let reason = if attested["state"] != "active" {
             Some("attested session is not active")
-        } else if request.kind == ApprovalKind::File
-            || root.starts_with(format!("{local}/").as_str())
+        } else if root.starts_with(format!("{local}/").as_str())
             || origin_authsudo_granted(approver.hub.as_ref(), &local, root).await
         {
             None

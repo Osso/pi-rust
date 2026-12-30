@@ -20,7 +20,7 @@ use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::secret_filter::SecretFilter;
 use pi_js_compat::js_json;
 
-const DEFAULT_CLAUDE_MEMORY: &str = "/home/osso/.cargo/bin/claude-memory";
+const DEFAULT_CLAUDE_MEMORY: &str = "/usr/local/bin/claude-memory";
 const TIMEOUT_MS: u64 = 75_000;
 #[cfg(unix)]
 const KILL_GRACE_MS: u64 = 1_000;

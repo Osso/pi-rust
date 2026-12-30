@@ -14,7 +14,7 @@ use crate::core::extensions::types::{BoxFuture, ExtensionApi, ExtensionContext, 
 use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::iso_time::now_iso_string;
 
-const CLAUDE_MEMORY: &str = "/home/osso/.cargo/bin/claude-memory";
+const CLAUDE_MEMORY: &str = "/usr/local/bin/claude-memory";
 
 pub fn claude_memory_session_end_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.on_session_shutdown(

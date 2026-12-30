@@ -338,9 +338,7 @@ async fn check_edit_access(
     if let Err(error) = operations.access(absolute_path).await {
         check_aborted(signal)?;
         let message = JsString::from("Could not edit file: ") + path + ". " + edit_access_error_message(&error)? + ".";
-        return Err(ToolError::new(super::node_fs::append_config_guard_hint(
-            message, &error,
-        )));
+        return Err(ToolError::new(message));
     }
     check_aborted(signal)?;
 

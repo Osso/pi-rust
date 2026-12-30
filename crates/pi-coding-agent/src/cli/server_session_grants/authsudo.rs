@@ -17,14 +17,6 @@ pub(super) enum Action {
     List,
     Grant(u32, u64),
     Revoke,
-    ListConfigAccess,
-    RevokeConfigAccess,
-}
-
-impl Action {
-    fn is_config_access(self) -> bool {
-        matches!(self, Self::ListConfigAccess | Self::RevokeConfigAccess)
-    }
 }
 
 #[derive(Serialize)]
@@ -45,7 +37,7 @@ enum Reply {
 pub(super) async fn request(socket: &Path, root: &str, action: Action) -> Result<Value, String> {
     let deadline = match action {
         Action::Grant(..) => GRANT_DEADLINE,
-        Action::List | Action::Revoke | Action::ListConfigAccess | Action::RevokeConfigAccess => super::SHORT_DEADLINE,
+        Action::List | Action::Revoke => super::SHORT_DEADLINE,
     };
     let request = rmp_serde::to_vec(&Request::PiGrant(root, action)).map_err(|error| format!("authsudo: {error}"))?;
     let reply = tokio::time::timeout(deadline, exchange(socket, &request))
@@ -54,8 +46,6 @@ pub(super) async fn request(socket: &Path, root: &str, action: Action) -> Result
     match reply {
         Reply::State(granted) => Ok(json!({"status":"ok","granted":granted})),
         Reply::Unavailable => Ok(json!({"status":"unavailable"})),
-        // An authd without the config access actions answers them outside this protocol.
-        Reply::Undecodable(_) if action.is_config_access() => Ok(json!({"status":"unavailable"})),
         Reply::Undecodable(error) => Err(format!("authsudo: invalid reply: {error}")),
         Reply::Error(message) => Err(format!("authsudo: {message}")),
     }

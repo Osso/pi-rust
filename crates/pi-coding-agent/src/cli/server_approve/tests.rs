@@ -592,21 +592,18 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
     assert!(fixture.wait_listed(0).await.is_empty());
 }
 
-/// Incident 2026-12-23: a config-guard file question of an agent-server root needed an authsudo
-/// grant on aso, so it was refused without a prompt.
 #[tokio::test]
-async fn file_question_of_a_foreign_root_needs_no_authsudo_grant() {
+async fn only_authsudo_questions_are_accepted() {
     let key = Ed25519KeyPair::generate().unwrap();
-    let (fixture, asked, enabled) = foreign_root_fixture(&key);
-    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (fixture, _, _) = foreign_root_fixture(&key);
     let request = |kind: &str| {
         json!({
-            "kind":kind,"pid":std::process::id(),"startTime":fixture.start,"title":"File access",
-            "message":"Allow rg to read portals.conf?","detail":"Requested by config-guard",
-            "options":["Allow once","Deny"],"timeoutSecs":60
+            "kind":kind,"pid":std::process::id(),"startTime":fixture.start,"title":"Allow authsudo approval",
+            "message":"Allow authsudo for this Pi session?","detail":"Requested by authd",
+            "options":["Allow for this pi session","Deny"],"timeoutSecs":60
         })
     };
-    for kind in ["authsudo", "other"] {
+    for kind in ["file", "other"] {
         let mut refused = fixture.send(request(kind)).await;
         assert_eq!(
             reply_line(&mut refused).await,
@@ -614,19 +611,6 @@ async fn file_question_of_a_foreign_root_needs_no_authsudo_grant() {
             "{kind}"
         );
     }
-    asked.lock().unwrap().clear();
-
-    let mut authd = fixture.send(request("file")).await;
-    let question = fixture.wait_listed(1).await.remove(0);
-    assert_eq!(question["rootRef"], FOREIGN_ROOT);
-    assert!(asked.lock().unwrap().is_empty());
-    let answer = json!({"answers":{"Allow rg to read portals.conf?\n\nRequested by config-guard":"Allow once"}});
-    let unsigned = fixture.answer(&question, answer.clone()).await;
-    assert_eq!(unsigned["success"], false, "{unsigned}");
-    let answered = fixture.answer_signed(&question, answer, &key, [5; 16]).await;
-    assert_eq!(answered["success"], true, "{answered}");
-    assert_eq!(
-        reply_line(&mut authd).await,
-        Some(json!({"status":"answered","choice":"Allow once"}))
-    );
+    let _authd = fixture.send(request("authsudo")).await;
+    assert_eq!(fixture.wait_listed(1).await.len(), 1);
 }
