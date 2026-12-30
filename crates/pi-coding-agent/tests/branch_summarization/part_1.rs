@@ -461,9 +461,9 @@ async fn preserves_file_lists_when_no_branch_message_fits_the_budget() {
 }
 
 #[test]
-fn keeps_only_the_one_hundred_most_recent_file_paths() {
+fn keeps_only_the_twenty_most_recent_file_paths() {
     let mut factory = EntryFactory::new();
-    let entries = (0..105)
+    let entries = (0..25)
         .map(|index| {
             factory.message(&tool_call_message(
                 "read",
@@ -476,9 +476,9 @@ fn keeps_only_the_one_hundred_most_recent_file_paths() {
     let preparation = prepare_branch_entries(&entries, 0.0).expect("branch preparation");
     let file_lists = compute_file_lists(&preparation.file_ops);
 
-    assert_eq!(file_lists.read_files.len(), 100);
+    assert_eq!(file_lists.read_files.len(), 20);
     assert_eq!(file_lists.read_files.first(), Some(&JsString::from("src/file-5.rs")));
-    assert_eq!(file_lists.read_files.last(), Some(&JsString::from("src/file-104.rs")));
+    assert_eq!(file_lists.read_files.last(), Some(&JsString::from("src/file-24.rs")));
 }
 
 #[test]

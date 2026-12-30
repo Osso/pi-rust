@@ -489,7 +489,7 @@ fn carries_branch_summary_files_into_compaction_and_keeps_a_newer_read_under_the
         "fromId": entry_id(&start),
         "summary": "Explored the old code",
         "details": {
-            "readFiles": (0..100).map(|index| format!("old/read-{index}.ts")).collect::<Vec<_>>(),
+            "readFiles": (0..20).map(|index| format!("old/read-{index}.ts")).collect::<Vec<_>>(),
             "modifiedFiles": [],
         },
     }));
@@ -507,7 +507,7 @@ fn carries_branch_summary_files_into_compaction_and_keeps_a_newer_read_under_the
         .expect("compaction is needed");
     let lists = compute_file_lists(&preparation.file_ops);
 
-    assert_eq!(lists.read_files.len(), 100);
+    assert_eq!(lists.read_files.len(), 20);
     assert_eq!(lists.read_files.first(), Some(&JsString::from("old/read-1.ts")));
     assert_eq!(lists.read_files.last(), Some(&JsString::from("current.ts")));
     assert!(preparation.file_ops.modified.is_empty());
@@ -559,12 +559,12 @@ fn retains_recent_file_operations_carried_from_a_compaction() {
         .expect("compaction is needed");
     let lists = compute_file_lists(&preparation.file_ops);
 
-    assert_eq!(lists.read_files.len(), 100);
+    assert_eq!(lists.read_files.len(), 20);
     assert_eq!(
         &lists.read_files[lists.read_files.len() - 3..],
         ["old/read-4999.ts", "old/read-0.ts", "new.ts"]
     );
-    assert_eq!(lists.modified_files.len(), 100);
+    assert_eq!(lists.modified_files.len(), 20);
     assert_eq!(lists.modified_files.last(), Some(&JsString::from("new-edit.ts")));
 }
 

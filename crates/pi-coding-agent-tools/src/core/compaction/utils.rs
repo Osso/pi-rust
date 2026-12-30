@@ -26,8 +26,10 @@ pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
 /// Maximum characters for a tool result in serialized summaries.
 pub const TOOL_RESULT_MAX_CHARS: usize = 2000;
 
-/// Most recently used file paths retained in compaction and branch summaries.
-pub const MAX_SUMMARY_FILE_LIST_ENTRIES: usize = 100;
+/// Most recently used file paths retained in each list of compaction and branch summaries.
+/// With 100 paths the lists were 38 % of the summary text, and a session touched only 5 to 11 % of
+/// the paths again before its next compaction (2026-12-30).
+pub const MAX_SUMMARY_FILE_LIST_ENTRIES: usize = 20;
 
 const READ_FILES_OPEN: &str = "\n\n<read-files>\n";
 const READ_FILES_CLOSE: &str = "\n</read-files>";
