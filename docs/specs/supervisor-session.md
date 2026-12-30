@@ -9,6 +9,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Close the wake socket and stop taking requests on shutdown without waiting for the current evaluation to finish.
 - [x] Block chat calls to `supervisor_response` once the request turn settles, even if the separate instruction review is pending.
+- [x] While a request is open, refuse `end_turn` and name the required `supervisor_response` shape, so that the Supervisor answers in the same turn (`configured_session_serves_a_request_and_gates_supervisor_response`).
 - [x] Map each escalated-question answer to the original requester.
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
 - [x] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply (`reopens_only_persisted_escalated_questions_at_startup`, `user_answer_completes_escalation_and_reaches_the_asking_mailbox`).

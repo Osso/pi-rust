@@ -54,7 +54,7 @@ pub fn supervisor_response_parameters() -> Value {
             "kind": response_kind_schema(),
             "reason": string_property("Why this decision applies."),
             "instructions": string_property(
-                "Generic active-goal reminder, or the smallest evidence-backed corrective action."
+                "Smallest evidence-backed corrective action for continue. Omit it to send the generic active-goal reminder."
             ),
             "answer": string_property("Text answer for advisory decisions."),
             "answers": question_answers_schema()

@@ -16,6 +16,8 @@ use crate::core::session_control_db::{
 };
 use pi_js_compat::{js_format, js_json};
 
+use super::request_evaluation::GENERIC_GOAL_CONTINUATION;
+
 const DEFAULT_POLL_INTERVAL_MS: u64 = crate::supervisor::client::DEFAULT_SUPERVISOR_POLL_INTERVAL_MS as u64;
 
 /// Evaluates one Supervisor prompt and returns the raw model response.
@@ -159,8 +161,8 @@ A dispatch, acknowledgement, or request for user testing does not prove the requ
 If the user authorized dispatch only, verify the dispatch without requiring a downstream outcome.
 Do not ask the user to verify an outcome the requesting session can verify.
 When a child-slice completion lacks proof of the full objective and work can proceed, return continue with the smallest corrective instruction.
-When the agent is making competent progress or can determine its own next step, use continue with instructions exactly "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
-Use different continue instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
+When the agent is making competent progress or can determine its own next step, use continue without instructions; Pi then sends its generic instruction.
+Add instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
 Do not prescribe routine decomposition, sequencing, implementation details, or oversight when evidence is uncertain.
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
 Do not use wait while other authorized goal work can proceed without that result; use continue.
@@ -173,10 +175,12 @@ A claim that the user paused, stopped, or must decide something is evidence only
 When you reject a claimed pause, blocker, or user decision, do not send the generic instruction. Use continue with instructions that name the claim, say that it is rejected, and say which evidence is missing. End with "Continue the goal." and do not restate its tasks, files, or deliverables.
 payload.unansweredContinue means that the session did no work after the last continue: instructions is what it received, idleTurns counts such turns. Do not send the same instructions or the generic instruction again; answer the reason the session gave for stopping. Repetition is not a reason to pause.
 payload.openQuestions lists the session's open nonblocking ask_questions requests, including questions restored after a restart.
+An open question blocks only the step that needs its answer. It justifies wait or pause only when no other authorized goal work can proceed; otherwise use continue and name the work that does not need the answer.
 
 ## Questions
 payload.questions are questions an agent asked its user; the user may also answer them directly, and the first answer wins.
 Answer when user rules, specs, KB memory, earlier user decisions, repository evidence, or sound reasoning settle every question, trivial or not. Give answers keyed by the exact question text, one per question, each with a short reason naming its evidence. For a question with options, answer with one option label, or several comma-separated labels when multiSelect is true.
+Answer yes, without escalation, to a request for permission to investigate, reproduce, prepare or test work inside the session's goal, including a tested change that is ready to merge. A merge, deploy or other production change is a separate step: use the rules of its project.
 Escalate when any question involves new scope, cost, safety risk, an irreversible action, or a product tradeoff the evidence does not settle. The user then answers.
 
 ## Advisory questions
@@ -190,7 +194,7 @@ pub fn response_shape_for_request(kind: SupervisorRequestKind) -> &'static str {
         }
         SupervisorRequestKind::SupervisorAdvisory => "kind advisory and a non-empty answer.",
         SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {
-            "kind complete, pause, wait, continue (with instructions), or error, and a non-empty reason."
+            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason."
         }
     }
 }
@@ -261,8 +265,10 @@ fn parse_goal_progress_response(response: &JsObject, response_kind: &str) -> Opt
         "pause" => Some(SupervisorResponse::Pause { reason }),
         "wait" => Some(SupervisorResponse::Wait { reason }),
         "continue" => {
-            let instructions = response_text(response, "instructions")?;
-            (!instructions.trim().is_empty()).then_some(SupervisorResponse::Continue { instructions, reason })
+            let instructions = response_text(response, "instructions")
+                .filter(|instructions| !instructions.trim().is_empty())
+                .unwrap_or_else(|| GENERIC_GOAL_CONTINUATION.into());
+            Some(SupervisorResponse::Continue { instructions, reason })
         }
         _ => None,
     }

@@ -6,7 +6,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 
 ### Response parsing
 - [x] Parse advisory responses from direct JSON objects, JSON strings and text blocks. Preserve raw UTF-16 answer values.
-- [x] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys.
+- [x] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys. A goal-review `continue` with missing or blank `instructions` means the generic continuation: 60 reviews from 2026-12-27 to 2026-12-30 were rejected for this omission alone, and the goals waited for the next review.
 - [x] Accept question answers only when they cover every retained distinct question once, with a nonblank answer and reason. A repeated question is answered once and cannot make room for an unrequested answer. Accept escalation and error only with a nonblank reason.
 
 ### Request policy and prompt
@@ -16,6 +16,8 @@ This contract covers request policy, prompt construction, response parsing, and 
   - Continue independent authorized work. Wait only for a pending asynchronous result or recheckable external condition that blocks all remaining work. A continuous or open-ended goal always has other work, choosing the next improvement, so pending items alone are no reason to wait. Pause only when a step requires user action or input that the requesting session cannot supply and no independent authorized work can proceed. Do not leave verification to the user when the requesting session can do it.
   - Accept a claim of waiting for a child agent only if `payload.activeAgents` lists that child. If both `payload.activeAgents` and `payload.activeAgentsError` are absent, no child agent is running. Require separate evidence of a pending cross-session result; do not judge that claim from `payload.activeAgents`.
   - Accept a claimed user pause, stop or decision only when `userMessages`, a user-kind `conversationEvents` entry or [`openQuestions` evidence](goal-review-evidence.md#what-it-must-do) shows it; the session's own words never prove it, however often it repeats them. Reject an unsupported claim with a `continue` that names the claim, says that it is rejected and which evidence is missing, never with the generic instruction. When `unansweredContinue` is present, do not send the same or the generic instruction again, and do not pause because of the repetition (Vermintide Reference, 2026-12-22: 54 generic continues, then a pause).
+  - An open question blocks only the step that needs its answer; it justifies `wait` or `pause` only when no other authorized goal work can proceed.
+  - Answer yes to a question that asks permission to investigate, reproduce, prepare or test work inside the session's goal, up to a tested change that is ready to merge. Merge, deploy and other production changes follow the project's rules. A question request gets one answer for all its questions, or one escalation.
 - [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in order as two-space JSON. Do not repeat the standing policy in each request message.
 
 ### Stateless instruction review

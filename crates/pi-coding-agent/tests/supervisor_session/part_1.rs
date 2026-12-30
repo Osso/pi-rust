@@ -156,7 +156,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     let captured_request = Arc::clone(&captured);
     let first_response = scripted_supervisor_response(
         "goal-continue",
-        &js_json!({"kind":"continue", "reason":"Work remains."}),
+        &js_json!({"kind":"continue", "instructions":"Continue the build."}),
     );
     faux.set_responses(vec![
         FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
@@ -304,6 +304,14 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
             .unwrap()
             .is_none()
     );
+    let blocked_end_turn = harness
+        .runner
+        .emit_tool_gates(&mut tool_call_event("end_turn"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(blocked_end_turn.block, Some(true));
+    assert!(blocked_end_turn.reason.unwrap().contains("kind approve or reject"));
 
     harness.append_response(JsObject::from([
         ("kind".into(), JsValue::String("approve".into())),

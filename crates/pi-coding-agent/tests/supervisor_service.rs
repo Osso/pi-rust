@@ -3,6 +3,7 @@
 use pi_coding_agent::core::session_control_db::{
     SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, SupervisorResponse,
 };
+use pi_coding_agent::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent::supervisor::service::{
     SUPERVISOR_INSTRUCTION_REJECTION_REASONS, SUPERVISOR_REQUEST_POLICY,
     SupervisorInstructionRejectionReason as Reason, SupervisorInstructionReviewDecision as Decision,
@@ -106,12 +107,12 @@ fn request_prompts_specify_each_response_shape_and_ordered_envelope() {
         (
             GoalIdleReview,
             "goal_idle_review",
-            "kind complete, pause, wait, continue (with instructions), or error, and a non-empty reason.",
+            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason.",
         ),
         (
             GoalCompletionReview,
             "goal_completion_review",
-            "kind complete, pause, wait, continue (with instructions), or error, and a non-empty reason.",
+            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason.",
         ),
     ] {
         let expected = format!(
@@ -265,6 +266,13 @@ fn nonadvisory_response_carriers_preserve_values() {
     ] {
         assert_eq!(parsed(kind, raw), Some(expected));
     }
+    for raw in [
+        json!({"kind":"continue","reason":"active"}),
+        json!({"kind":"continue","reason":"active","instructions":"  "}),
+    ] {
+        let expected = json!({"kind":"continue","reason":"active","instructions":GENERIC_GOAL_CONTINUATION});
+        assert_eq!(parsed(GoalIdleReview, raw), Some(expected));
+    }
     for kind in [GoalCompletionReview, GoalIdleReview] {
         let rewrite = json!({"kind":"set","reason":"rewrite","objective":"new goal"});
         assert_eq!(parsed(kind, rewrite), None);
@@ -275,10 +283,7 @@ fn nonadvisory_response_carriers_preserve_values() {
             ApprovalReview,
             json!({"kind":"approve","reason":"ok","content":[{"type":"text","text":"invalid"}]}),
         ),
-        (
-            GoalIdleReview,
-            json!({"kind":"continue","reason":"recovered","instructions":"  "}),
-        ),
+        (GoalIdleReview, json!({"kind":"continue"})),
         (GoalIdleReview, json!("not json")),
         (GoalIdleReview, json!(null)),
     ] {

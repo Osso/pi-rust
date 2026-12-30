@@ -541,6 +541,16 @@ pub fn supervisor_tool_gate_result(
             ..Default::default()
         });
     }
+    if let ("end_turn", Some(kind)) = (tool_name, request) {
+        return Some(ToolCallEventResult {
+            block: Some(true),
+            reason: Some(js_format!(
+                "This request is still open. Call supervisor_response with {}",
+                response_shape_for_request(kind)
+            )),
+            ..Default::default()
+        });
+    }
     if SUPERVISOR_SESSION_TOOL_NAMES.contains(&tool_name) {
         return None;
     }
