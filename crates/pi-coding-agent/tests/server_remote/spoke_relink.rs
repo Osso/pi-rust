@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::Model;
 use super::ModelRequest;
 use super::move_eligibility::{Client, Daemon, Machine, Session, wait_online};
-use super::remote_set_model::{CHILD_MARK, PARENT_MARK, is_parent, parent_and_child};
+use super::remote_set_model::{CHILD_MARK, PARENT_MARK, is_parent, parent_and_child, spawned_agent_id};
 
 const SPOKE: &str = "spoke-id";
 
@@ -76,6 +76,63 @@ impl LinkedPair {
         self.hub.stop().await;
         self.model.finish().await.unwrap();
     }
+}
+
+impl LinkedPair {
+    async fn spawn_remote_child(&mut self) -> (ModelRequest, ModelRequest) {
+        let spawn = json!({"prompt":format!("{CHILD_MARK} work"), "host":SPOKE, "cwd":self.spoke_machine.path("work")});
+        self.model.next().await.respond(None, "spawn_agent", spawn).await;
+        parent_and_child(&mut self.model).await
+    }
+
+    async fn finish_child_and_parent(mut self, child: ModelRequest) {
+        child
+            .respond(Some("Child done."), "end_turn", json!({"reason":"done"}))
+            .await;
+        let parent = self.model.next().await;
+        assert!(is_parent(&parent));
+        parent
+            .respond(Some("Parent done."), "end_turn", json!({"reason":"done"}))
+            .await;
+        self.finish().await;
+    }
+}
+
+async fn remote_child_receives_mail(tool: &str, key: &str, text: &str) {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (parent, child) = pair.spawn_remote_child().await;
+    let id = spawned_agent_id(&parent);
+    let text_key = if tool == "steer_agent" { "message" } else { "body" };
+    parent.respond(None, tool, json!({(key):id, (text_key):text})).await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent));
+    let result = last_message(&parent);
+    assert!(
+        result.contains("for relay") && result.contains(SPOKE),
+        "{tool}: {result}"
+    );
+    parent
+        .respond(Some("Parent waiting."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    child.respond(None, "list_agents", json!({})).await;
+    let child = pair.model.next().await;
+    assert!(!is_parent(&child));
+    assert!(
+        child.body["messages"].to_string().contains(text),
+        "{tool}: {}",
+        child.body["messages"]
+    );
+    pair.finish_child_and_parent(child).await;
+}
+
+#[tokio::test]
+async fn steer_agent_reaches_a_remote_child_by_agent_id() {
+    remote_child_receives_mail("steer_agent", "agentId", "STEER-THE-REMOTE-CHILD").await;
+}
+
+#[tokio::test]
+async fn send_agent_message_reaches_a_remote_child_by_agent_id() {
+    remote_child_receives_mail("send_agent_message", "toAgentId", "MAIL-THE-REMOTE-CHILD").await;
 }
 
 fn last_message(request: &ModelRequest) -> String {

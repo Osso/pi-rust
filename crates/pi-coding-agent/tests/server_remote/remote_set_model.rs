@@ -14,7 +14,7 @@ pub(super) fn is_parent(request: &ModelRequest) -> bool {
 }
 
 /// The `agent_<n>` ID that the spawn result reported to the parent.
-fn spawned_agent_id(request: &ModelRequest) -> String {
+pub(super) fn spawned_agent_id(request: &ModelRequest) -> String {
     let result = request.body["messages"]
         .as_array()
         .and_then(|messages| messages.last())

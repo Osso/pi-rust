@@ -14,11 +14,13 @@ use crate::core::lifecycle_coordinator::{
     DetachedCancellationCommandInput, OwnedLifecycleCommandInput, SteeringCommandInput, SteeringCommandResult,
 };
 use crate::core::multi_agent_store::{
-    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MultiAgentStore, SteeringCheckpoint, is_active_lifecycle,
+    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MailboxMessageKindValue, MailboxMessageStatusValue,
+    MultiAgentStore, SteeringCheckpoint, is_active_lifecycle,
 };
-use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{
-    MultiAgentRuntimeOwnership, read_multi_agent_runtime_ownership, read_multi_agent_state,
+    EnqueueStoredRuntimeMailboxMessageInput, MultiAgentRuntimeOwnership, RuntimeMailboxAddress,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    read_multi_agent_runtime_ownership, read_multi_agent_state, read_runtime_identity_liveness,
 };
 
 use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};
@@ -339,6 +341,9 @@ pub fn request_agent_steering(
     let Some(authority) = read_steering_authority(store, &current, binding)? else {
         return Ok(steering_ownership_unavailable(&current, &params.message));
     };
+    if let Some(host) = remote_steering_host(&current) {
+        return queue_remote_steering(&current, params, binding, &authority, host);
+    }
     let steered = authority
         .coordinator
         .request_steering(&SteeringCommandInput {
@@ -362,6 +367,74 @@ pub fn request_agent_steering(
         }
         SteeringCommandResult::Err { error } => Ok(steering_rejected(&current, &params.message, error.as_str())),
     }
+}
+
+fn remote_steering_host(agent: &AgentSnapshot) -> Option<&JsString> {
+    agent.transcript.as_ref()?.host.as_ref()
+}
+
+fn queue_remote_steering(
+    agent: &AgentSnapshot,
+    params: &AgentSteeringRequest,
+    binding: &AgentSteeringRuntimeBinding,
+    authority: &SteeringAuthority,
+    host: &JsString,
+) -> Result<AgentSteeringRequestResult, HandlerError> {
+    let message = remote_steering_message(agent, params, binding)?;
+    let input = EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: Some(host.clone()),
+        recipient: RuntimeMailboxAddress {
+            session_id: authority.target_session_id.clone(),
+            agent_id: None,
+        },
+        sender: RuntimeMailboxAddress {
+            session_id: binding.session_id.clone(),
+            agent_id: binding.actor_agent_id.clone(),
+        },
+        kind: RuntimeMailboxMessageKind::Steer,
+        store_ref: RuntimeMailboxStoreRef {
+            session_path: authority.ownership.session_path.clone(),
+            message_id: message.id.clone(),
+        },
+        message: pi_js_compat::js_json::to_value(&message).map_err(|error| HandlerError::new(error.to_string()))?,
+        updated_at: None,
+    };
+    if let Err(error) = enqueue_stored_runtime_mailbox_message(&binding.control_db_path, &input) {
+        return Ok(steering_rejected(
+            agent,
+            &params.message,
+            &error.message().to_utf8_lossy(),
+        ));
+    }
+    Ok(AgentSteeringRequestResult::Ok {
+        agent: agent.clone(),
+        message,
+    })
+}
+
+fn remote_steering_message(
+    agent: &AgentSnapshot,
+    params: &AgentSteeringRequest,
+    binding: &AgentSteeringRuntimeBinding,
+) -> Result<AgentMailboxMessage, HandlerError> {
+    let id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| HandlerError::new(error.to_string()))?;
+    let now = crate::utils::iso_time::now_iso_string();
+    Ok(AgentMailboxMessage {
+        id: id.into(),
+        created_at: now.into(),
+        from_agent_id: binding.actor_agent_id.clone().unwrap_or_else(|| "supervisor".into()),
+        to_agent_id: agent.id.clone(),
+        kind: MailboxMessageKindValue::Steer,
+        status: MailboxMessageStatusValue::Pending,
+        body: Some(params.message.clone()),
+        from_user: params.from_user,
+        file_refs: params.file_refs.clone(),
+        target_checkpoint: params.target_checkpoint,
+        extra: Default::default(),
+        updated_at: None,
+        thread_id: None,
+        error: None,
+    })
 }
 
 fn publish_accepted_steering(
@@ -437,7 +510,10 @@ fn read_steering_binding(
 fn steering_tool_result(steered: AgentSteeringRequestResult) -> AgentToolResult {
     match steered {
         AgentSteeringRequestResult::Ok { agent, message } => tool_result(
-            JsString::from("Queued steering for ") + &agent.display_name + ".",
+            match remote_steering_host(&agent) {
+                Some(host) => js_format!("Queued steering for {} for relay to host {}.", agent.display_name, host),
+                None => JsString::from("Queued steering for ") + &agent.display_name + ".",
+            },
             pi_js_compat::js_json!({"agent": agent, "message": message}),
         ),
         AgentSteeringRequestResult::Err { agent, message, error } => {

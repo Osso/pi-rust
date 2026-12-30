@@ -371,6 +371,25 @@ fn deliver_sent_agent_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
+    let remote_child = params
+        .to_session_id
+        .is_none()
+        .then(|| {
+            store
+                .get_agent(&message.to_agent_id)?
+                .transcript
+                .filter(|transcript| transcript.host.is_some())
+        })
+        .flatten();
+    if let Some(target) = remote_child {
+        if !enqueue_runtime_session_message(store, message, &target.session_id, ctx, None, target.host.clone())? {
+            return undelivered_message_result(store, agent, message, params);
+        }
+        return Ok(tool_result(
+            session_message_sent_text(target.host.as_ref()),
+            json!({"agent": agent, "message": message}),
+        ));
+    }
     let delivered = match params.to_session_id.as_ref() {
         Some(to_session_id) => enqueue_runtime_session_message(
             store,
