@@ -7,6 +7,7 @@ later history, and a task text; the tests that the commit added or changed decid
   check COMMIT...          is the commit a valid task: its tests compile on the old source and fail
   prepare COMMIT DIR       export the old source to DIR as a new Git repository with one commit
   score COMMIT DIR         copy the hidden tests into DIR and run them
+  cost TRANSCRIPT DIR      requests, tokens and time of the agent, and paths outside DIR that it named
 
 `check` uses the worktree --worktree, which it moves to other commits. Prints one JSON line per task.
 """
@@ -19,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from datetime import datetime
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -146,6 +148,28 @@ def score(commit, directory, target_dir):
     return {"commit": commit, "passed": result["compiled"] and bool(states) and "FAILED" not in states, **result}
 
 
+def cost(transcript, directory):
+    """Token use of a session file. `outside` names other copies of the source in tool arguments."""
+    totals = {"input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0}
+    requests, times, outside = 0, [], set()
+    for line in transcript.read_text(errors="replace").splitlines():
+        entry = json.loads(line)
+        times.append(entry.get("timestamp"))
+        message = entry.get("message") or {}
+        if message.get("role") != "assistant":
+            continue
+        requests += 1
+        for key in totals:
+            totals[key] += (message.get("usage") or {}).get(key) or 0
+        for block in message.get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "toolCall":
+                paths = re.findall(r"/home/osso/pi-rust/[\w./-]*", json.dumps(block.get("arguments")))
+                outside.update(path for path in paths if not path.startswith(str(directory)))
+    times = [datetime.fromisoformat(time.replace("Z", "+00:00")) for time in times if time]
+    seconds = round((times[-1] - times[0]).total_seconds())
+    return {"requests": requests, **totals, "seconds": seconds, "outside": sorted(outside)[:20]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target-dir", type=Path, help="Cargo target directory (default: target in the source)")
@@ -157,11 +181,16 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("commit")
         command.add_argument("directory", type=Path)
+    costing = commands.add_parser("cost")
+    costing.add_argument("transcript", type=Path)
+    costing.add_argument("directory", type=Path)
     options = parser.parse_args()
     if options.command == "check":
         target_dir = options.target_dir or options.worktree / "target"
         for commit in options.commits:
             print(json.dumps(check(commit, options.worktree, target_dir)), flush=True)
+    elif options.command == "cost":
+        print(json.dumps(cost(options.transcript, options.directory)))
     elif options.command == "prepare":
         print(json.dumps(prepare(options.commit, options.directory)))
     else:

@@ -10,7 +10,7 @@ pub(super) const CRASH_RESTART_DELAYS: [std::time::Duration; 2] =
 pub(super) const CRASH_RESTART_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
 /// Waits between attempts after a restart failed, for example on a full disk; each wait doubles up to the limit.
 const FAILED_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
-const FAILED_RESTART_DELAY_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+const FAILED_RESTART_DELAY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// Bytes of a crashed worker's stderr written to the daemon log.
 pub(super) const WORKER_CRASH_STDERR_TAIL: usize = 4096;
 
