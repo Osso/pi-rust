@@ -149,13 +149,19 @@ def score(commit, directory, target_dir):
 
 
 def cost(transcript, directory):
-    """Token use of a session file. `outside` names other copies of the source in tool arguments."""
+    """Token use of a session file. `outside` names other copies of the source in tool arguments.
+
+    `seconds` leaves out the time before a later user message: a stopped worker continues with one."""
     totals = {"input": 0, "cacheRead": 0, "cacheWrite": 0, "output": 0}
-    requests, times, outside = 0, [], set()
+    requests, times, stopped, outside = 0, [], 0, set()
     for line in transcript.read_text(errors="replace").splitlines():
         entry = json.loads(line)
-        times.append(entry.get("timestamp"))
+        if not entry.get("timestamp"):
+            continue
+        times.append(datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")))
         message = entry.get("message") or {}
+        if message.get("role") == "user" and requests:
+            stopped += (times[-1] - times[-2]).total_seconds()
         if message.get("role") != "assistant":
             continue
         requests += 1
@@ -165,8 +171,7 @@ def cost(transcript, directory):
             if isinstance(block, dict) and block.get("type") == "toolCall":
                 paths = re.findall(r"/home/osso/pi-rust/[\w./-]*", json.dumps(block.get("arguments")))
                 outside.update(path for path in paths if not path.startswith(str(directory)))
-    times = [datetime.fromisoformat(time.replace("Z", "+00:00")) for time in times if time]
-    seconds = round((times[-1] - times[0]).total_seconds())
+    seconds = round((times[-1] - times[0]).total_seconds() - stopped)
     return {"requests": requests, **totals, "seconds": seconds, "outside": sorted(outside)[:20]}
 
 
