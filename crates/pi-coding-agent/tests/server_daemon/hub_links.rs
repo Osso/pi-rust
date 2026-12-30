@@ -772,14 +772,14 @@ async fn spoke_dispatches_a_final_prompt_before_client_closed_in_the_same_read()
     let session = start_daemon_session(&fixture, &mut local).await;
     let attached = daemon_request(
         &mut hub,
-        json!({"client":"controller","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+        json!({"client":"controller","callerPeer":"user","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
     )
     .await;
     assert_eq!(attached["client"], "controller");
     assert_eq!(daemon_data(attached)["mode"], "control");
 
     let prompt = json!({
-        "client":"controller", "id":"final-prompt", "type":"session_rpc", "sessionId":session["sessionId"],
+        "client":"controller", "callerPeer":"user", "id":"final-prompt", "type":"session_rpc", "sessionId":session["sessionId"],
         "runtimeInstanceId":session["runtimeInstanceId"], "command":{"type":"prompt","message":"Spoke final prompt"},
     });
     let close = json!({"type":"client_closed","client":"controller"});
@@ -861,12 +861,12 @@ async fn native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant
         "{} refuses remote tools and sub-agents (server.allowRemoteExecution is false)",
         host.as_str().unwrap()
     );
-    let tool = json!({"client":"operator","toolSession":true});
-    let parent = json!({"client":"operator","parent":{"hostId":"fake-hub","sessionId":"parent","agentId":"agent"}});
+    let tool = json!({"client":"operator","callerPeer":"user","toolSession":true});
+    let parent = json!({"client":"operator","callerPeer":"user","parent":{"hostId":"fake-hub","sessionId":"parent","agentId":"agent"}});
     for fields in [
         tool.clone(),
         parent.clone(),
-        json!({"client":"operator","toolSession":true,"grant":"unknown-fixture"}),
+        json!({"client":"operator","callerPeer":"user","toolSession":true,"grant":"unknown-fixture"}),
     ] {
         let response = grant_test_start(&mut hub, &cwd, fields).await;
         assert_eq!(
@@ -875,7 +875,9 @@ async fn native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant
         );
     }
     assert_grant_start_succeeded(grant_test_start(&mut local, &cwd, json!({"toolSession":true})).await);
-    assert_grant_start_succeeded(grant_test_start(&mut hub, &cwd, json!({"client":"operator"})).await);
+    assert_grant_start_succeeded(
+        grant_test_start(&mut hub, &cwd, json!({"client":"operator","callerPeer":"user"})).await,
+    );
     let store = RemoteGrantStore::new(fixture.path("agent"));
     let token = store
         .issue_remote_grant(&Grantee {
@@ -894,7 +896,7 @@ async fn native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant
         grant_test_start(
             &mut hub,
             &fixture.path("work"),
-            json!({"client":"operator","toolSession":true}),
+            json!({"client":"operator","callerPeer":"user","toolSession":true}),
         )
         .await,
     );
@@ -913,10 +915,10 @@ async fn remote_tool_input_requires_both_grants_on_each_call() {
         session_id: "parent".into(),
     };
     let token = store.issue_remote_grant(&grantee).unwrap();
-    let fields = json!({"client":"operator","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"parent","agentId":"main"}});
+    let fields = json!({"client":"operator","callerPeer":"user","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"parent","agentId":"main"}});
     let session = daemon_data(grant_test_start(&mut hub, &fixture.path("work"), fields).await)["session"].clone();
-    daemon_data(daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
-    let rpc = json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    daemon_data(daemon_request(&mut hub,json!({"client":"operator","callerPeer":"user","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
+    let rpc = json!({"client":"operator","callerPeer":"user","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
     for enabled in [false, true, false] {
         hub.get_mut().write_all(format!("{rpc}\n").as_bytes()).await.unwrap();
         let frame = daemon_event(&mut hub, |f| f["type"] == "link_request" || f["id"] == "rpc").await;
@@ -957,10 +959,10 @@ async fn remote_input_is_off_for_an_unrelated_caller() {
             session_id: "parent".into(),
         })
         .unwrap();
-    let fields = json!({"client":"operator","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"unrelated","agentId":"main"}});
+    let fields = json!({"client":"operator","callerPeer":"user","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"unrelated","agentId":"main"}});
     let session = daemon_data(grant_test_start(&mut hub, &fixture.path("work"), fields).await)["session"].clone();
-    daemon_data(daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
-    let rpc = json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    daemon_data(daemon_request(&mut hub,json!({"client":"operator","callerPeer":"user","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
+    let rpc = json!({"client":"operator","callerPeer":"user","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
     let data = daemon_data(daemon_request(&mut hub, rpc).await);
     assert!(
         data["response"]["data"]["result"]["content"][0]["text"]
@@ -987,13 +989,13 @@ async fn native_gap_remote_tool_revocation_denies_new_writes_not_dispatched_work
     let started = grant_test_start(
         &mut hub,
         &fixture.path("work"),
-        json!({"client":"operator","toolSession":true,"grant":token}),
+        json!({"client":"operator","callerPeer":"user","toolSession":true,"grant":token}),
     )
     .await;
     let session = daemon_data(started)["session"].clone();
-    let attached = daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await;
+    let attached = daemon_request(&mut hub,json!({"client":"operator","callerPeer":"user","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await;
     assert_eq!(daemon_data(attached)["mode"], "control");
-    let rpc = |command: serde_json::Value| json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":command});
+    let rpc = |command: serde_json::Value| json!({"client":"operator","callerPeer":"user","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":command});
     let admitted = daemon_data(
         daemon_request(
             &mut hub,

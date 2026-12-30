@@ -80,7 +80,7 @@ async fn local_compaction_marks_the_entry_as_not_from_a_hook() {
 #[tokio::test]
 async fn auto_compaction_runs_extension_handlers_when_builtin_is_disabled() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_000}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_900}),
         None,
         Some(Arc::new(|event: &CompactionEvent| {
             Some(CompactionEventResult {
@@ -113,7 +113,7 @@ async fn auto_compaction_runs_extension_handlers_when_builtin_is_disabled() {
 #[tokio::test]
 async fn auto_compaction_reports_the_disabled_message_when_no_extension_result_exists() {
     let env = env_with(
-        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_000}),
+        json!({"enabled": false, "keepRecentMessages": 1, "reserveTokens": 99_900}),
         None,
         None,
     )

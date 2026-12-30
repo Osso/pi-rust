@@ -212,8 +212,9 @@ async fn sandboxed_bash_detaches_and_keeps_its_profile() {
         harness
             .runner
             .bind_detached_job_lifecycle(Arc::new(move || Some(detached_lifecycle.clone())));
+        // `outside` is in the private `/tmp` of the sandbox: that write must not reach the host.
         let command = format!(
-            "printf ready; sleep .3; touch '{}' 2>/dev/null || printf blocked-outside; touch inside.txt 2>/dev/null && printf wrote-inside; printf done",
+            "printf ready; sleep .3; touch '{}' 2>/dev/null; touch /outside.txt 2>/dev/null || printf blocked-outside; touch inside.txt 2>/dev/null && printf wrote-inside; printf done",
             outside.display()
         );
         let result = (tool.execute)(

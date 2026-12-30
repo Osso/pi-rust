@@ -55,7 +55,7 @@ fn seed_architect_tables(db: &rusqlite::Connection) {
         );
         CREATE TABLE runtime_mailbox_listeners (
             recipient_session_id TEXT NOT NULL, recipient_agent_id_key TEXT NOT NULL,
-            pid INTEGER NOT NULL, updated_at TEXT NOT NULL
+            pid INTEGER NOT NULL, updated_at TEXT NOT NULL, runtime_instance_id TEXT
         );",
     )
     .unwrap();

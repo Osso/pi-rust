@@ -80,6 +80,8 @@ fn agent_environment(fixture: &Fixture) -> Vec<(String, String)> {
         ("PI_OFFLINE".to_owned(), "1".to_owned()),
         ("NO_COLOR".to_owned(), "1".to_owned()),
         ("TERM".to_owned(), "xterm-256color".to_owned()),
+        // The test children run interactive mode on a test thread; give it the stack of a main thread.
+        ("RUST_MIN_STACK".to_owned(), (8 << 20).to_string()),
     ]
 }
 

@@ -77,10 +77,11 @@ impl Fixture {
         assert_eq!(message.recipient.agent_id, Some("agent-7".into()));
         assert_eq!(message.sender.session_id, "supervisor");
         assert_eq!(message.sender.agent_id, None);
-        assert_eq!(
-            json::parse_lossless(&message.body).unwrap(),
-            json!({"type":"supervisor_response","requestId":"request-1","requestKind":request_kind,"response":response})
-        );
+        let mut expected = json!({"type":"supervisor_response","requestId":"request-1","requestKind":request_kind,"response":response});
+        if let (Some(answered_by), JsValue::Object(reply)) = (response.get("answeredBy"), &mut expected) {
+            reply.insert("answeredBy".into(), answered_by.clone());
+        }
+        assert_eq!(json::parse_lossless(&message.body).unwrap(), expected);
     }
 
     fn assert_no_reply(&self) {

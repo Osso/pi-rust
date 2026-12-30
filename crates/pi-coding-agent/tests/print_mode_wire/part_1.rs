@@ -259,19 +259,8 @@ fn print_rebind_preserves_unrelated_replacement_session_and_agent_listeners() {
             &["/print-rebind-probe", "continue"],
             json!([{"text":"after-rebind","printFixture":{"rebindProbe":true}}]),
         );
-        assert_output(
-            &fixture,
-            "print_rebind_preserves_listeners",
-            mode,
-            &native,
-            1,
-            "No more faux responses queued\n",
-        );
-        if mode == "print-json" {
-            assert!(native.0.iter().any(|line| line.contains("after-rebind")));
-        } else {
-            assert!(native.0.is_empty());
-        }
+        assert_output(&fixture, "print_rebind_preserves_listeners", mode, &native, 0, "");
+        assert!(native.0.iter().any(|line| line.contains("after-rebind")));
         for name in ["session", "agent"] {
             {
                 let root = &fixture.rust_state;

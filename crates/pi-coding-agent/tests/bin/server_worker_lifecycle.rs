@@ -209,6 +209,23 @@ async fn stop_daemon(server: &mut Child) {
     assert!(status.success(), "daemon exited with {status}");
 }
 
+fn answer_startup_rpc(command: &str, data: JsValue) {
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).expect("read worker startup RPC");
+    let request = parse_lossless(&line).expect("parse worker startup RPC");
+    assert_eq!(request.get("type").and_then(JsValue::as_string), Some(&command.into()));
+    let response = JsValue::object([
+        ("type", JsValue::String("response".into())),
+        ("id", request.get("id").expect("worker startup RPC ID").clone()),
+        ("command", JsValue::String(command.into())),
+        ("success", JsValue::Bool(true)),
+        ("data", data),
+    ]);
+    let mut stdout = std::io::stdout();
+    writeln!(stdout, "{}", stringify_lossless(&response)).expect("write worker startup RPC response");
+    stdout.flush().expect("flush worker startup RPC response");
+}
+
 fn run_signal_worker(markers: &Path, name: &str) {
     let runtime = Builder::new_current_thread()
         .enable_all()
@@ -218,27 +235,12 @@ fn run_signal_worker(markers: &Path, name: &str) {
         use tokio::signal::unix::{SignalKind, signal};
 
         let mut terminate = signal(SignalKind::terminate()).expect("register SIGTERM receiver");
-        let mut line = String::new();
-        std::io::stdin().read_line(&mut line).expect("read worker startup RPC");
-        let request = parse_lossless(&line).expect("parse worker startup RPC");
-        assert_eq!(
-            request.get("type").and_then(JsValue::as_string),
-            Some(&"get_state".into())
-        );
         let session_id = if name == "failed" { "" } else { "signal-worker" };
-        let response = JsValue::object([
-            ("type", JsValue::String("response".into())),
-            ("id", request.get("id").expect("worker startup RPC ID").clone()),
-            ("command", JsValue::String("get_state".into())),
-            ("success", JsValue::Bool(true)),
-            (
-                "data",
-                JsValue::object([("sessionId", JsValue::String(session_id.into()))]),
-            ),
-        ]);
-        let mut stdout = std::io::stdout();
-        writeln!(stdout, "{}", stringify_lossless(&response)).expect("write worker startup RPC response");
-        stdout.flush().expect("flush worker startup RPC response");
+        answer_startup_rpc("bind_worker_pipe", JsValue::Object(Default::default()));
+        answer_startup_rpc(
+            "get_state",
+            JsValue::object([("sessionId", JsValue::String(session_id.into()))]),
+        );
         let received = tokio::time::timeout(Duration::from_secs(10), terminate.recv()).await;
         let observed = if matches!(received, Ok(Some(()))) {
             "SIGTERM"

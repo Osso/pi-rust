@@ -126,7 +126,7 @@ fn keeps_the_deterministic_newest_live_metadata_row_per_session_id() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO runtime_mailbox_listeners VALUES ('live', '', 123, '2026-07-09T19:00:00.000Z')",
+        "INSERT INTO runtime_mailbox_listeners VALUES ('live', '', 123, '2026-07-09T19:00:00.000Z', NULL)",
         [],
     )
     .unwrap();
@@ -224,7 +224,7 @@ fn keeps_the_most_recently_registered_main_session_per_live_process() {
         ("architect", 789, "2026-07-09T23:30:00.000Z"),
     ] {
         db.execute(
-            "INSERT INTO runtime_mailbox_listeners VALUES (?, '', ?, ?)",
+            "INSERT INTO runtime_mailbox_listeners VALUES (?, '', ?, ?, NULL)",
             rusqlite::params![id, pid, updated_at],
         )
         .unwrap();

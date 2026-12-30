@@ -763,7 +763,8 @@ fn expired_jobs_of_a_moved_history_are_pruned_and_its_transcripts_stay() {
 /// Maintenance, 2026-12-26: a project over the limit has a build that runs for more than 24 hours.
 #[test]
 fn a_running_job_of_a_moved_history_stays_when_the_project_is_over_the_two_gib_cap() {
-    const OVER_CAP: Option<u64> = Some(3 * 1024 * 1024 * 1024);
+    // The two running jobs alone exceed the cap; the test sandbox allows no larger file.
+    const OVER_CAP: Option<u64> = Some(2 * 1024 * 1024 * 1024);
     let fixture = fixture();
     let project = tempfile::tempdir().expect("project dir");
     let history = project.path().join(".pi-move-584f536b");

@@ -387,7 +387,9 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
     assert_eq!(agent.revision, 2);
     assert_eq!(
         agent.result.expect("result").summary.as_ref(),
-        Some(&JsString::from("Process exited successfully."))
+        Some(&JsString::from(
+            "Process exited successfully.\nLast output:\ndetached-ok"
+        ))
     );
 }
 

@@ -59,26 +59,30 @@ fn create_private_fixture() -> tempfile::TempDir {
     root
 }
 
+/// The host root without `/syncthing`: a read-only bind of `/` cannot get a new mount point.
+fn host_root_mounts() -> Vec<std::ffi::OsString> {
+    let mut mounts = Vec::new();
+    for entry in std::fs::read_dir("/").unwrap() {
+        let path = entry.unwrap().path();
+        if ["/dev", "/proc", "/syncthing"].iter().any(|own| path == Path::new(own)) {
+            continue;
+        }
+        if let Ok(target) = std::fs::read_link(&path) {
+            mounts.extend(["--symlink".into(), target.into(), path.into()]);
+        } else if path.is_dir() {
+            mounts.extend(["--ro-bind".into(), path.clone().into(), path.into()]);
+        }
+    }
+    mounts
+}
+
 fn spawn_private_probe(root: &tempfile::TempDir, log: &Path) -> Child {
     let stdout = std::fs::File::create(log).unwrap();
     let mut command = Command::new("bwrap");
     command
-        .args([
-            "--die-with-parent",
-            "--unshare-user",
-            "--ro-bind",
-            "/",
-            "/",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/syncthing",
-            "--dir",
-            "/syncthing/Sync",
-            "--bind",
-        ])
+        .args(["--die-with-parent", "--unshare-user", "--tmpfs", "/"])
+        .args(host_root_mounts())
+        .args(["--dev", "/dev", "--proc", "/proc", "--dir", "/syncthing/Sync", "--bind"])
         .arg(root.path())
         .arg(root.path())
         .arg("--ro-bind")

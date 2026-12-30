@@ -47,8 +47,9 @@ async fn tree_selector_navigates_to_the_selected_entry() {
             })
             .await;
             assert!(output.contains("Navigated to selected point"));
-            assert_eq!(mode.session().messages().len(), 2);
-            assert_eq!(mode.session().get_last_assistant_text(), Some("hello from faux".into()));
+            // The entry above the answer is the user message: its text returns to the editor.
+            assert!(mode.session().messages().is_empty());
+            assert!(output.contains("hi"));
         })
         .await;
 }

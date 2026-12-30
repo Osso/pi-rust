@@ -25,7 +25,8 @@ async fn above_threshold_prompt_survives_two_truncated_summaries() {
     let trace = requests.lock().expect("provider trace").clone();
     assert!(trace[0].to_string().contains("concise summary"));
     assert!(trace[1].to_string().contains("shorter summary"));
-    assert!(trace[3].to_string().contains("still available"));
+    assert_eq!(trace.len(), 3);
+    assert_eq!(session.get_last_assistant_text(), Some("still available".into()));
     let prompt = trace[2].to_string();
     assert!(
         prompt.contains("older question") && prompt.contains("new question"),

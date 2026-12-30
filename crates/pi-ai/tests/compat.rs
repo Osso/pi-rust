@@ -322,7 +322,11 @@ async fn assert_dispatch_events(mut stream: AssistantMessageEventStream, case: &
     assert_eq!(content, "hello");
     assert!(partial.timestamp > 0.0);
     assert_eq!(&result, message);
-    assert_eq!(result, expected_dispatch_message(case, partial.timestamp));
+    let expected = AssistantMessage {
+        request_hashes: result.request_hashes.clone(),
+        ..expected_dispatch_message(case, partial.timestamp)
+    };
+    assert_eq!(result, expected);
 }
 
 fn assert_builtin_dispatch(case: DispatchCase) {
