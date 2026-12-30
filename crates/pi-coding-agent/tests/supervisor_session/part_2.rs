@@ -161,6 +161,10 @@ async fn escalated_question_opens_tui_panel_and_cancel_sends_no_reply() {
     let _request_message = harness.receive_message("supervisor_request").await;
     harness.append_text_response("I cannot decide without user input.");
     harness.settle().await;
+    let reminder = harness.receive_message("supervisor_request").await;
+    assert!(matches!(reminder.content, CustomMessageContent::Text(text) if text.contains("still open")));
+    harness.append_text_response("The user must decide.");
+    harness.settle().await;
     let escalated = wait_for_request_status(&harness.control_db_path, id, SupervisorRequestStatus::Escalated).await;
     assert_eq!(
         escalated
@@ -307,6 +311,10 @@ async fn user_answer_completes_escalation_and_reaches_the_asking_mailbox() {
     notify_supervisor_request(&harness.control_db_path);
     let _request_message = harness.receive_message("supervisor_request").await;
     harness.append_text_response("I cannot decide without user input.");
+    harness.settle().await;
+    let reminder = harness.receive_message("supervisor_request").await;
+    assert!(matches!(reminder.content, CustomMessageContent::Text(text) if text.contains("still open")));
+    harness.append_text_response("The user must decide.");
     harness.settle().await;
 
     let answered = wait_for_completed_request(&harness.control_db_path, id).await;

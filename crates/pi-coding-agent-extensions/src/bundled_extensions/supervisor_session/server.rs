@@ -42,6 +42,7 @@ use crate::core::extensions::types::{
 
 pub const CHAT_RESPONSE_BLOCK: &str =
     "supervisor_response answers [Supervisor request] messages only. Answer the user's message in plain text.";
+const MISSING_RESPONSE: &str = "Supervisor turn ended without a supervisor_response call";
 const RESUME_INTERRUPTED_TURN: &str =
     "Your previous turn was interrupted so a Supervisor approval request could be answered. Continue that turn.";
 pub const SUPERVISOR_SESSION_TOOL_NAMES: [&str; 10] = [
@@ -352,7 +353,15 @@ impl SupervisorSessionServer {
         prompt: JsString,
         signal: AbortSignal,
     ) -> Result<JsValue, JsString> {
-        let response = self.run_request_turn(&context, &request, prompt, &signal).await?;
+        let mut turn = self.run_request_turn(&context, &request, prompt, &signal).await;
+        if turn.as_ref().is_err_and(|error| *error == MISSING_RESPONSE) {
+            let reminder = js_format!(
+                "[Supervisor request] The previous request is still open: your turn ended without supervisor_response. Call supervisor_response with {}",
+                response_shape_for_request(request.kind)
+            );
+            turn = self.run_request_turn(&context, &request, reminder, &signal).await;
+        }
+        let response = turn?;
         let send_feedback: SupervisorFeedbackSender = {
             let pi = self.pi.clone();
             Arc::new(move |message| {
@@ -630,7 +639,7 @@ pub fn read_supervisor_response_after(
     if let Some(error) = failed_request.filter(|error| !error.is_empty()) {
         return Err(js_format!("Supervisor model request failed: {}", error));
     }
-    Err("Supervisor turn ended without a supervisor_response call".into())
+    Err(MISSING_RESPONSE.into())
 }
 
 fn supervisor_response_arguments(content: &AssistantContent) -> Option<&JsObject> {

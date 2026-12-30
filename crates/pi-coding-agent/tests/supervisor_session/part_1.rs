@@ -192,7 +192,10 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     assert_eq!(question.response.as_ref(), Some(&escalate));
 
     let approve = js_json!({"kind":"approve", "reason":"A bounded read."});
-    faux.set_responses(vec![scripted_supervisor_response("approval-approve", &approve).into()]);
+    faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("I approve this read.", Default::default()).into(),
+        scripted_supervisor_response("approval-approve", &approve).into(),
+    ]);
     let approval_id = post_supervisor_turn_request(
         &db,
         SupervisorRequestKind::ApprovalReview,
