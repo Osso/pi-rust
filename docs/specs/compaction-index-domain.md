@@ -11,6 +11,7 @@ Authority: `agent-core/src/harness/compaction/compaction.ts` in the 258073c32 pi
   not panic or return a protocol-normalized value.
   Test: `compaction::compaction_number_indices_report_missing_entries`.
 - [x] Use `keepRecentMessages` to count the newest context messages after the last compaction. Hidden `bashExecution` messages with truthy `excludeFromContext` do not count.
+- [x] In the coding agent, keep at most about 20,000 estimated tokens of these messages, but always the newest one, and a tool result only together with its call. Without this limit three foremen kept a median of 23k to 36k and up to 55k estimated tokens, mostly tool results (2026-12-30). Test: `compaction::large_recent_messages_are_kept_only_up_to_the_token_limit`.
 - [x] Select the nearest valid cut point at or before the recent-message start, then step backward over metadata to the previous message boundary.
 - [x] Preserve the returned first-kept index, turn-start index, and split-turn flag.
 

@@ -181,6 +181,46 @@ fn hidden_bash_commands_do_not_count_as_retained_messages() {
     );
 }
 
+/// Foremen on 2026-12-30 kept up to 55k estimated tokens, mostly tool results.
+#[test]
+fn large_recent_messages_are_kept_only_up_to_the_token_limit() {
+    let mut builder = EntryBuilder::new();
+    let mut entries = vec![builder.message(&user("request"))];
+    let results = |builder: &mut EntryBuilder, entries: &mut Vec<_>, chars: usize| {
+        for index in 0..10 {
+            let id = format!("tool-{index}");
+            entries.push(builder.message(&tool_call_message(&id, "read", json!({ "path": "a.txt" }))));
+            entries.push(builder.message(&tool_result_message(&id, "read", &"x".repeat(chars))));
+        }
+    };
+    results(&mut builder, &mut entries, 24_000);
+    let cut = find_cut_point(&entries, 0, entries.len(), 20.0);
+    assert_eq!(
+        entries.len() - cut.first_kept_entry_index,
+        6,
+        "three calls with 6k tokens each"
+    );
+    assert!(cut.is_split_turn);
+
+    let mut entries = vec![builder.message(&user("request"))];
+    results(&mut builder, &mut entries, 400);
+    let cut = find_cut_point(&entries, 0, entries.len(), 20.0);
+    assert_eq!(
+        entries.len() - cut.first_kept_entry_index,
+        20,
+        "small messages keep the message count"
+    );
+
+    let mut entries = vec![builder.message(&user("request"))];
+    results(&mut builder, &mut entries, 400_000);
+    let cut = find_cut_point(&entries, 0, entries.len(), 20.0);
+    assert_eq!(
+        entries.len() - cut.first_kept_entry_index,
+        2,
+        "the last call keeps its result"
+    );
+}
+
 #[test]
 fn moves_the_cut_back_to_a_tool_call_when_the_oldest_kept_message_is_its_result() {
     let mut builder = EntryBuilder::new();
@@ -215,7 +255,7 @@ fn keeps_the_latest_twenty_messages_untruncated_after_a_long_turn() {
         entries.push(builder.message(&tool_result_message(
             &format!("tool-{step}"),
             "edit",
-            &format!("edited {step} {}", "z".repeat(30_000)),
+            &format!("edited {step} {}", "z".repeat(3_000)),
         )));
     }
     entries.push(builder.message(&default_assistant("final report")));
@@ -237,7 +277,7 @@ fn keeps_the_latest_twenty_messages_untruncated_after_a_long_turn() {
     let context = build_session_context(&context_entries, LeafSelection::Last);
     let context_text = message_text(&context.messages);
     assert_eq!(context.messages.len(), 21);
-    assert!(context_text.contains(format!("edited 0 {}", "z".repeat(30_000))));
+    assert!(context_text.contains(format!("edited 0 {}", "z".repeat(3_000))));
     assert!(context_text.contains("Yes, add SAE"));
     assert!(context_text.contains("final report"));
 }

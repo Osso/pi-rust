@@ -310,6 +310,11 @@ fn is_hidden_bash_execution(message: &AgentMessage) -> bool {
             .is_some_and(pi_js_compat::js_json::is_truthy)
 }
 
+/// Estimated tokens of recent messages that a compaction keeps. Without this limit foremen kept up
+/// to 55k estimated tokens, mostly tool results, and compacted again after a median of 19 requests.
+const MAX_KEPT_TOKENS: f64 = 20_000.0;
+
+/// The oldest of the newest messages within both limits. The newest message is always kept.
 fn find_recent_messages_start_index(
     entries: &[SessionEntry],
     start_index: usize,
@@ -317,6 +322,8 @@ fn find_recent_messages_start_index(
     keep_recent_messages: f64,
 ) -> usize {
     let mut message_count = 0.0;
+    let mut kept_tokens = 0.0;
+    let mut oldest_kept = None;
     for index in (start_index..end_index).rev() {
         let Some(message) = get_message_from_entry(&entries[index]) else {
             continue;
@@ -324,6 +331,13 @@ fn find_recent_messages_start_index(
         if is_hidden_bash_execution(&message) {
             continue;
         }
+        kept_tokens += estimate_tokens(&message);
+        if let Some(oldest_kept) = oldest_kept
+            && kept_tokens > MAX_KEPT_TOKENS
+        {
+            return oldest_kept;
+        }
+        oldest_kept = Some(index);
         message_count += 1.0;
         if message_count >= keep_recent_messages {
             return index;
