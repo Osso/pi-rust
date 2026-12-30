@@ -119,7 +119,7 @@ pub(super) async fn send(
     if let Some(host) = destination {
         let db = control_db_path().map_err(io::Error::other)?;
         let host = remote_host(&host)?;
-        crate::cli::server_relay::check_remote_session(state, &host, &mail.recipient_session_id).await?;
+        crate::cli::server_relay::check_remote_session(state, &host, &mail.recipient_session_id, false).await?;
         enqueue(db, project, mail, Some(host))?;
         return Ok(JsValue::Null);
     }
