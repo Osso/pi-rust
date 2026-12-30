@@ -151,7 +151,10 @@ fn reply_to_frame(frame: &Scalar, case: Scenario) -> (Scalar, bool) {
     let command = frame["command"]["type"].as_str();
     let data = match (kind, command) {
         ("start_session", _) => scalar!({"session":{"sessionId":case.name}}),
-        ("attach_session", _) => scalar!({"runtimeInstanceId":RUNTIME}),
+        ("attach_session", _) => {
+            assert_eq!(frame["remoteChildQuestions"], true);
+            scalar!({"runtimeInstanceId":RUNTIME,"remoteChildQuestions":true})
+        }
         ("session_rpc", Some("get_state")) => scalar!({"response":{"success":true,"data":{"isStreaming":false}}}),
         ("session_rpc", Some("get_messages")) => scalar!({"response":{"success":true,"data":{"messages":[]}}}),
         ("session_rpc", Some("prompt")) => scalar!({"response":{"success":true}}),
