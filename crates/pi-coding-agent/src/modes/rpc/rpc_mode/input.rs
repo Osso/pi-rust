@@ -320,6 +320,20 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     dispatch_worker_or_session_command(state, &session, command, &tag).await
 }
 
+fn bind_worker_pipe_command(
+    state: &RpcState,
+    session: &AgentSession,
+    command: &JsValue,
+) -> Result<JsValue, CallbackError> {
+    super::worker::bind_daemon_pipe(state, command["computerUse"].as_bool() == Some(true))?;
+    if command["scheduledResume"].as_bool() == Some(true) {
+        crate::core::extensions::types::restore_worker_resume_schedule(session.session_id());
+    }
+    session.refresh_daemon_worker_tools()?;
+    let report = super::worker::read_project_runner_report(&session.session_id());
+    command_response(command, true, report.map(|data| ("data", data)))
+}
+
 async fn dispatch_worker_or_session_command(
     state: &Arc<RpcState>,
     session: &AgentSession,
@@ -340,15 +354,7 @@ async fn dispatch_worker_or_session_command(
                 .is_some();
             command_response(command, true, Some(("data", JsValue::Bool(active)))).map(Some)
         }
-        "bind_worker_pipe" => {
-            super::worker::bind_daemon_pipe(state, command["computerUse"].as_bool() == Some(true))?;
-            if command["scheduledResume"].as_bool() == Some(true) {
-                crate::core::extensions::types::restore_worker_resume_schedule(session.session_id());
-            }
-            session.refresh_daemon_worker_tools()?;
-            let report = super::worker::read_project_runner_report(&session.session_id());
-            command_response(command, true, report.map(|data| ("data", data))).map(Some)
-        }
+        "bind_worker_pipe" => bind_worker_pipe_command(state, session, command).map(Some),
         #[cfg(target_os = "linux")]
         "receive_project_mail" if crate::config::is_project_worker() => {
             let is_accepted = {
