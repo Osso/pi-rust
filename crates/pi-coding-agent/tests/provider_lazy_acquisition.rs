@@ -155,9 +155,13 @@ fn oauth_name(registry: &ModelRegistry, provider: &str) -> Option<String> {
         .map(|oauth| oauth.name().to_owned())
 }
 
-fn assert_outside_registration(registry: &ModelRegistry, present: bool) {
-    assert_eq!(compat::get_api_provider(OUTSIDE_API).is_some(), present);
-    assert_eq!(oauth_name(registry, OUTSIDE).as_deref(), present.then_some("Outside"));
+/// A refresh resets the OAuth list, but keeps api providers that this registry did not add.
+fn assert_outside_registration(registry: &ModelRegistry, oauth_present: bool) {
+    assert!(compat::get_api_provider(OUTSIDE_API).is_some());
+    assert_eq!(
+        oauth_name(registry, OUTSIDE).as_deref(),
+        oauth_present.then_some("Outside")
+    );
 }
 
 async fn assert_registered_state(registry: &ModelRegistry, model: &Model, phase: &str, oauth: &str) {

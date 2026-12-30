@@ -23,12 +23,18 @@ impl ModelRegistry {
         }
         Ok(())
     }
+
+    /// Identifies the api providers that this registry added to the process-wide list.
+    pub(super) fn api_source(&self) -> String {
+        format!("model-registry:{:p}", Arc::as_ptr(&self.state))
+    }
+
     pub(super) fn apply_provider_config(
         &self,
         provider: &str,
         config: &ProviderConfigInput,
     ) -> Result<(), CallbackError> {
-        register_provider_callbacks(provider, config);
+        register_provider_callbacks(provider, config, self.api_source());
         let mut state = lock(&self.state);
         store_registered_request_config(&mut state, provider, config);
         let Some(models) = config.models.as_ref().filter(|models| !models.is_empty()) else {
@@ -51,7 +57,7 @@ impl ModelRegistry {
     }
 }
 
-fn register_provider_callbacks(provider: &str, config: &ProviderConfigInput) {
+fn register_provider_callbacks(provider: &str, config: &ProviderConfigInput, api_source: String) {
     if let Some(oauth) = &config.oauth {
         pi_ai::oauth::register_oauth_provider(Arc::new(RegisteredOAuth {
             id: provider.into(),
@@ -76,7 +82,7 @@ fn register_provider_callbacks(provider: &str, config: &ProviderConfigInput) {
                 },
                 move |model, context, options| simple_stream(model, context, Some(options)),
             ),
-            Some(format!("provider:{provider}")),
+            Some(api_source),
         );
     }
 }

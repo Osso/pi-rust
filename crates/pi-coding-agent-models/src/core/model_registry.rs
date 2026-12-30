@@ -288,7 +288,9 @@ impl ModelRegistry {
             state.model_headers.clear();
             state.error = None;
         }
-        compat::reset_api_providers();
+        // Other registries in this process keep their api providers.
+        compat::unregister_api_providers(&self.api_source());
+        compat::register_built_in_api_providers();
         pi_ai::oauth::reset_oauth_providers();
         self.load_models()?;
         // Frozen393 walks live Map entries; modifiers can insert/delete slots.

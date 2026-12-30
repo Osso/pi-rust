@@ -1,5 +1,8 @@
 //! Behavioral tests for the `agent-session-services` extension wiring.
 
+#[path = "agent_session_reload_models_json.rs"]
+mod reload_models_json;
+
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::sync::Arc;
 

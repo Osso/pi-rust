@@ -1,8 +1,16 @@
-use super::*;
+//! Needs the real `anthropic-messages` provider; `agent_session` tests replace it process-wide.
+use pi_agent_core::agent::types::ThinkingLevel;
+use pi_coding_agent::core::agent_session::PromptOptions;
+use pi_coding_agent::core::auth_storage::AuthStorage;
+use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
+use pi_js_compat::js_json::JsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 

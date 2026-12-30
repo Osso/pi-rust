@@ -64,3 +64,32 @@ async fn headers_only_update_keeps_the_registered_api_key() {
     assert_eq!(api_key.as_ref(), Some(&JsString::from("fixture-key")));
     assert_eq!(headers.unwrap().get("x-proxy"), Some(&Some(JsString::from("enabled"))));
 }
+
+#[test]
+fn refresh_keeps_the_api_providers_of_other_registries() {
+    use pi_coding_agent::core::auth_storage::AuthStorage;
+    use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput};
+
+    let registry_with_api = |api: &str| {
+        let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+        let config = ProviderConfigInput {
+            api: Some(api.into()),
+            stream_simple: Some(std::sync::Arc::new(|_, _, _| {
+                Err(pi_ai::request::CallbackError::new("not called"))
+            })),
+            ..Default::default()
+        };
+        registry.register_provider("shared-name", config).unwrap();
+        registry
+    };
+    let refreshed = registry_with_api("refreshed-registry-api");
+    let _other = registry_with_api("other-registry-api");
+
+    refreshed.refresh().unwrap();
+    assert!(pi_ai::compat::get_api_provider("other-registry-api").is_some());
+    assert!(pi_ai::compat::get_api_provider("refreshed-registry-api").is_some());
+
+    refreshed.unregister_provider("shared-name").unwrap();
+    assert!(pi_ai::compat::get_api_provider("refreshed-registry-api").is_none());
+    assert!(pi_ai::compat::get_api_provider("other-registry-api").is_some());
+}
