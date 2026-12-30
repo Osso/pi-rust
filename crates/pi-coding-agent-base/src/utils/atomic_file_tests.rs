@@ -135,16 +135,18 @@ fn a_read_only_file_still_refuses_the_save() {
 
 #[test]
 fn a_chain_of_as_many_symlinks_as_linux_follows_is_saved_through() {
-    let directory = tempfile::tempdir().unwrap();
-    let real = directory.path().join("settings.json");
+    let temp = tempfile::tempdir().unwrap();
+    // A symlink in the path of the temp directory counts toward the kernel's limit too.
+    let directory = temp.path().canonicalize().unwrap();
+    let real = directory.join("settings.json");
     fs::write(&real, b"{}").unwrap();
     let mut previous = "settings.json".to_owned();
     for hop in 0..MAX_SYMLINK_HOPS {
         let name = format!("link-{hop}");
-        std::os::unix::fs::symlink(&previous, directory.path().join(&name)).unwrap();
+        std::os::unix::fs::symlink(&previous, directory.join(&name)).unwrap();
         previous = name;
     }
-    let outer = directory.path().join(&previous);
+    let outer = directory.join(&previous);
     assert_eq!(fs::read(&outer).unwrap(), b"{}", "Linux opens the chain");
 
     replace_file_atomically(&outer, b"{\"a\":1}", None).unwrap();
