@@ -44,6 +44,7 @@ pub(super) fn stage(
 
 struct File {
     id: JsString,
+    old_cwd: JsString,
     cwd: JsString,
     parent: Option<JsString>,
 }
@@ -62,6 +63,7 @@ impl Stage<'_> {
             plain(&session.path),
             File {
                 id: session.id.clone(),
+                old_cwd: field(&session.summary, "cwd")?.clone(),
                 cwd: cwd.clone(),
                 parent: None,
             },
@@ -76,6 +78,7 @@ impl Stage<'_> {
                 plain(&child),
                 File {
                     id: row.id,
+                    old_cwd: row.cwd,
                     cwd: cwd.clone(),
                     parent: row.parent_session_path,
                 },
@@ -96,7 +99,7 @@ impl Stage<'_> {
         for line in lines {
             let line = line.map_err(io_error)?;
             let line = if line.contains("cwd_changed") {
-                remap_cwd(line, &file.cwd)?
+                remap_cwd(line, &file.old_cwd, &file.cwd)?
             } else {
                 line
             };
@@ -141,13 +144,13 @@ fn reader(source: &str) -> Result<Box<dyn BufRead>, JsString> {
     }
     Ok(Box::new(BufReader::new(file)))
 }
-fn remap_cwd(line: String, cwd: &JsString) -> Result<String, JsString> {
+/// Renames the notes of the moved directory. A note of an earlier directory keeps its name, because
+/// its instructions belong to that directory.
+fn remap_cwd(line: String, old_cwd: &JsString, cwd: &JsString) -> Result<String, JsString> {
     let mut value = parse_lossless(&line).map_err(|e| JsString::from(e.to_string()))?;
-    if !value
-        .get("customType")
-        .and_then(JsValue::as_string)
-        .is_some_and(|s| s == "cwd_changed")
-    {
+    let is_note = value.get("customType").and_then(JsValue::as_string) == Some(&"cwd_changed".into());
+    let note_cwd = value.get("details").and_then(|details| details.get("cwd"));
+    if !is_note || note_cwd.and_then(JsValue::as_string) != Some(old_cwd) {
         return Ok(line);
     }
     if let JsValue::Object(ref mut entry) = value {
@@ -173,12 +176,12 @@ mod tests {
     use super::*;
     use crate::core::session_control_db::WritableSessionMetadata;
 
-    fn session(id: &str, path: &Path, new_cwd: &Path) -> Session {
+    fn session(id: &str, path: &Path, old_cwd: &str, new_cwd: &Path) -> Session {
         Session {
             id: id.into(),
             path: js_string_of(path),
             new_cwd: new_cwd.to_path_buf(),
-            summary: Default::default(),
+            summary: [("cwd".into(), JsValue::String(old_cwd.into()))].into_iter().collect(),
             running: true,
         }
     }
@@ -270,8 +273,13 @@ mod tests {
         )
         .unwrap();
 
-        let (dir, virtual_dir) =
-            stage(&source, project_root, &[session("main-id", &main_path, &new_cwd)], &db).unwrap();
+        let (dir, virtual_dir) = stage(
+            &source,
+            project_root,
+            &[session("main-id", &main_path, &old_cwd, &new_cwd)],
+            &db,
+        )
+        .unwrap();
 
         assert_eq!(virtual_dir.parent(), Some(project_root));
         assert!(
@@ -322,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn moved_directory_note_keeps_its_project_instructions() {
+    fn move_renames_only_notes_of_the_moved_directory_and_keeps_their_instructions() {
         let line = serde_json::json!({
             "type": "custom_message",
             "customType": "cwd_changed",
@@ -330,12 +338,17 @@ mod tests {
             "details": {"previousCwd": "/a", "cwd": "/old"},
         });
 
-        let moved = parse_lossless(remap_cwd(line.to_string(), &"/new".into()).unwrap()).unwrap();
-
+        let moved = remap_cwd(line.to_string(), &"/old".into(), &"/new".into()).unwrap();
         assert_eq!(
-            moved.get("content").and_then(JsValue::as_string),
+            parse_lossless(&moved)
+                .unwrap()
+                .get("content")
+                .and_then(JsValue::as_string),
             Some(&"Working directory changed to /new.\n\nProject rules:\n\nUse tabs.".into())
         );
+
+        let earlier = remap_cwd(line.to_string(), &"/later".into(), &"/new".into()).unwrap();
+        assert_eq!(earlier, line.to_string());
     }
 
     #[test]
@@ -366,7 +379,13 @@ mod tests {
         )
         .unwrap();
 
-        let (dir, _) = stage(&source, project_root, &[session("main-id", &main_path, &new_cwd)], &db).unwrap();
+        let (dir, _) = stage(
+            &source,
+            project_root,
+            &[session("main-id", &main_path, "/old", &new_cwd)],
+            &db,
+        )
+        .unwrap();
         let staged = fs::read_to_string(dir.path().join("child-id.jsonl")).unwrap();
         assert!(staged.contains(&format!("\"cwd\":\"{}\"", new_cwd.display())));
         assert!(!staged.contains("/old"));
@@ -392,7 +411,7 @@ mod tests {
         let result = stage(
             &source,
             Path::new("/home/osso/acme"),
-            &[session("main-id", &main_path, Path::new("/new"))],
+            &[session("main-id", &main_path, "/old", Path::new("/new"))],
             &db,
         );
         assert!(result.is_err());
@@ -414,7 +433,7 @@ mod tests {
         let result = stage(
             &source,
             Path::new("/home/osso/acme"),
-            &[session("a/b", &main_path, Path::new("/new"))],
+            &[session("a/b", &main_path, "/old", Path::new("/new"))],
             &db,
         );
         assert!(result.is_err());
@@ -434,8 +453,8 @@ mod tests {
             &source,
             Path::new("/home/osso/acme"),
             &[
-                session("dup-id", &first, Path::new("/new")),
-                session("dup-id", &second, Path::new("/new")),
+                session("dup-id", &first, "/old", Path::new("/new")),
+                session("dup-id", &second, "/old", Path::new("/new")),
             ],
             &db,
         );
