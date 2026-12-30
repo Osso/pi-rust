@@ -1,6 +1,6 @@
 //! The host relay carries questions as parent requests and returns answers as replies.
 
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsString;
 use rusqlite::{Connection, params};
 
 use super::super::open_questions::write_open_question;

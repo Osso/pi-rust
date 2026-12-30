@@ -801,7 +801,7 @@ fn parent_request_refusal(
         session_path: control::remote_question_store(&mail.sender.session_id),
         message_id: id.clone(),
     };
-    refusal.message["kind"] = "reply".into();
+    refusal.message["kind"] = JsValue::String("reply".into());
     refusal.message["id"] = JsValue::String(id);
     if blocking {
         let body = pi_js_compat::js_json!({"type":"ask_questions_answer", "error":error});
