@@ -551,7 +551,7 @@
           "content": [
             {
               "type": "text",
-              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1."
+              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1. The result arrives by message. Do not poll. Do other work or use wait_agent if available. Ending a sub-agent turn cancels the job, except for foremen."
             }
           ],
           "details": {
@@ -589,7 +589,7 @@
           "content": [
             {
               "type": "text",
-              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1."
+              "text": "ready\n\nCommand moved to background as job bash_1. Detached bash command as background job bash_1. The result arrives by message. Do not poll. Do other work or use wait_agent if available. Ending a sub-agent turn cancels the job, except for foremen."
             }
           ],
           "details": {
