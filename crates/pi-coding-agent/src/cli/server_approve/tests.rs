@@ -9,8 +9,6 @@ use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::SocketAddr;
 use tokio::task::JoinHandle;
 
-mod secret_request;
-
 struct Fixture {
     _dir: tempfile::TempDir,
     name: String,
@@ -137,11 +135,6 @@ impl Fixture {
     }
 
     async fn command(&self, frame: Value) -> Value {
-        self.command_as(crate::cli::server_command::ClientPeer::User, frame)
-            .await
-    }
-
-    async fn command_as(&self, peer: crate::cli::server_command::ClientPeer, frame: Value) -> Value {
         let responses = Arc::new(Mutex::new(Vec::new()));
         let output = Arc::clone(&responses);
         let client = Arc::new(Mutex::new(Client {
@@ -150,7 +143,7 @@ impl Fixture {
             subscriptions: Default::default(),
             hub_client: None,
             via_hub_link: false,
-            peer,
+            peer: crate::cli::server_command::ClientPeer::User,
             peer_details: Default::default(),
         }));
         handle_command(JsValue::from(frame).into_object().unwrap(), client, &self.state).await;

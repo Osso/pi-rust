@@ -334,20 +334,9 @@ async fn hub_lists_secret_prompts_of_online_spokes_only() {
     assert_eq!(all["secretPrompts"], changed["secretPrompts"]);
     assert_eq!(all["revision"], changed["revision"]);
 
-    let answer = json!({"id":"answer","type":"answer_secret_prompt","hostId":"question-spoke",
-        "dialogId":"first","value":"dummy key"});
-    send_question_test_frame(&mut dashboard, &answer).await;
-    let relayed = daemon_event(&mut spoke, |frame| frame["type"] == "answer_secret_prompt").await;
-    assert_eq!(relayed["dialogId"], "first");
-    assert_eq!(relayed["value"], "dummy key");
-    assert_eq!(relayed["callerPeer"], "user");
-
     drop(spoke);
     let offline = daemon_event(&mut dashboard, is_update).await;
     assert_eq!(offline["secretPrompts"], json!([]));
-    let refused = daemon_request(&mut dashboard, answer).await;
-    assert_eq!(refused["error"]["code"], "machine_offline");
-    assert!(!refused.to_string().contains("dummy key"));
     stop_server(&mut server, &hub.socket()).await;
 }
 

@@ -256,11 +256,6 @@ async fn dispatch_session_and_device_command(command: &str, context: &mut Comman
         "get_session_conversation" => handle_get_session_conversation(context),
         "list_questions" => handle_list_questions(context),
         "answer_question" => handle_answer_question(context).await,
-        #[cfg(target_os = "linux")]
-        "answer_secret_prompt" => {
-            super::server_approve::secret_request::handle_answer_secret_prompt(context);
-            Ok(())
-        }
         "ask_question" => handle_ask_question(context),
         "list_asked_questions" => handle_list_asked_questions(context),
         "list_device_requests" | "approve_device" | "deny_device" | "list_devices" | "revoke_device" => {

@@ -2,8 +2,6 @@
 
 The tool prompts for secrets without exposing secret values to the model.
 
-Passphrases for the Secrets Broker use [secret requests of the broker](session-grants.md#secret-requests-of-the-broker-user-request-2026-12-30) instead: this tool passes the value through the session process.
-
 ## What it must do
 
 - [x] Accept exactly one of path/label or record/fields; validate strings and browser field types with the specified messages.
