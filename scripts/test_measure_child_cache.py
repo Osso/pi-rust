@@ -35,9 +35,9 @@ class ChildCacheReport(unittest.TestCase):
                 [sys.executable, "-B", str(SCRIPT), str(root), "--since", "2026-12-30", "--losses"],
                 capture_output=True, text=True, check=True,
             ).stdout.splitlines()
-        self.assertEqual(report[0], "model sessions first_hits first_paid later losses changed lost paid")
+        self.assertEqual(report[0], "model sessions first_hits first_paid later losses changed lost compacted compacted_paid paid")
         self.assertEqual(report[1:], [
-            "luna 2 1 22000 2 1 1 21000 54000",
+            "luna 2 1 22000 2 1 1 21000 1 9000 54000",
             "",
             "model wait later losses lost",
             "luna <1m 1 0 0",

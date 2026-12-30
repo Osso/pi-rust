@@ -5,6 +5,7 @@ Reads session transcripts only. Prints model names and token counts, never text.
 A first request hits when it reads at least 5,000 tokens from the cache.
 A later request loses the cache when it reads over 5,000 tokens less than the previous request held.
 Messages copied from a parent session are skipped; a compaction starts a new comparison.
+"compacted" counts the first requests after a compaction, "compacted_paid" their paid tokens.
 "changed" counts losses where Pi sent another system prompt, tools or reasoning level than before.
 The second table groups later requests by the wait since the previous answer was saved.
 The third table counts all losses per 10 minutes (UTC): many sessions at the same time point to a common cause.
@@ -77,7 +78,10 @@ def add_session(models, waits, losses, session, requests):
             counts["sessions"] += 1
             counts["first_hits"] += cached >= THRESHOLD
             counts["first_paid"] += paid
-        elif previous is not None:
+        elif previous is None:
+            counts["compacted"] += 1
+            counts["compacted_paid"] += paid
+        else:
             lost = min(previous - cached, paid) if previous - cached > THRESHOLD else 0
             for group in (counts, waits[model, wait_label(start - previous_end)]):
                 group["later"] += 1
@@ -124,7 +128,7 @@ def main():
             continue
         session += 1
         add_session(models, waits, losses, session, child_requests(path))
-    columns = ("sessions", "first_hits", "first_paid", "later", "losses", "changed", "lost", "paid")
+    columns = ("sessions", "first_hits", "first_paid", "later", "losses", "changed", "lost", "compacted", "compacted_paid", "paid")
     print("model", *columns)
     for model, counts in sorted(models.items(), key=lambda item: -item[1]["paid"]):
         print(model, *(counts[column] for column in columns))
