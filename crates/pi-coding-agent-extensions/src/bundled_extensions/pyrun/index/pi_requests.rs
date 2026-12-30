@@ -451,29 +451,6 @@ pub(super) fn agent_message_tool(method: &JsString) -> Option<&'static str> {
     }
 }
 
-/// Return the joined text content as an error for a failed tool result or message status.
-pub(super) fn agent_message_result(result: AgentToolResult) -> Result<Option<Value>, HandlerError> {
-    let failed_status = result
-        .details
-        .as_ref()
-        .and_then(|details| details.get("message"))
-        .and_then(|message| message.get("status"))
-        .and_then(Value::as_string)
-        .is_some_and(|status| status == "failed");
-    if result.is_error == Some(true) || failed_status {
-        let texts: Vec<JsString> = result
-            .content
-            .iter()
-            .filter_map(|item| match item {
-                TextOrImageContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            })
-            .collect();
-        return Err(HandlerError::new(JsString::join(texts.iter(), "\n")));
-    }
-    Ok(result.details)
-}
-
 pub(super) fn required_agent_bridge_tool(method: &JsString) -> Option<&'static str> {
     match method.to_utf8().as_deref() {
         Ok("agents.spawn") => Some("spawn_agent"),

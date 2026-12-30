@@ -68,7 +68,7 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
 /// A display name is drawn on one terminal line, so spawn refuses control characters like
 /// rename_agent does and creates no agent (agents-core-runtime.md).
 #[tokio::test]
-async fn spawn_rejects_a_display_name_with_control_characters() {
+async fn bridge_spawn_reports_a_refusal_as_an_error() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
@@ -81,17 +81,13 @@ async fn spawn_rejects_a_display_name_with_control_characters() {
         ..Default::default()
     });
     let before = store.list_agents().len();
-    let result = handler
-        .handle(
-            &json!({"method":"agents.spawn","params":{"prompt":"Write the report","displayName":"evil\u{1b}]2;X\u{7}"}}),
-            &ctx,
-            None,
-            None,
-        )
+    let request =
+        json!({"method":"agents.spawn","params":{"prompt":"Write the report","displayName":"evil\u{1b}]2;X\u{7}"}});
+    let error = handler
+        .handle(&request, &ctx, None, None)
         .await
-        .unwrap();
-    assert_eq!(result["agent"]["id"], json!("spawn_agent"), "{result:?}");
-    assert_eq!(result["dispatched"], json!(false));
+        .expect_err("a refused spawn is an error for the script");
+    assert!(error.to_string().contains("no control or line separator"), "{error}");
     assert_eq!(store.list_agents().len(), before);
 }
 

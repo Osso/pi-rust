@@ -32,6 +32,7 @@ use crate::core::session_manager::{SessionInfo, SessionManager};
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
 
+use super::super::agents_core::runtime_utils::tool_details_or_error;
 use super::eval_tool::{PyrunEvalParams, PyrunPiRequestDispatcher, create_pyrun_eval_executor};
 use super::runner::{PiRequest, PyrunRunner, PyrunRunnerOptions, resolve_pyrun_runner_options};
 
@@ -41,8 +42,7 @@ mod pi_requests;
 use executor::{ForegroundCall, evaluate_in_foreground, runner_config};
 use mailbox_bridge::register_detached_pyrun_bridge;
 use pi_requests::{
-    agent_message_result, agent_message_tool, dispatch_builtin_pyrun_request, normalize_command_run_params,
-    required_agent_bridge_tool,
+    agent_message_tool, dispatch_builtin_pyrun_request, normalize_command_run_params, required_agent_bridge_tool,
 };
 
 const PYRUN_PROMPT_SNIPPET: &str = "Evaluate Python through the canonical Pyrun JSONL runtime adapter";
@@ -190,7 +190,7 @@ pub fn create_pyrun_pi_dispatcher(pi: &ExtensionApi, options: &PyrunExtensionOpt
                 let result = pi
                     .call_tool(tool.to_owned(), request.params.clone(), signal, active_tool_call_id)
                     .await?;
-                return agent_message_result(result);
+                return tool_details_or_error(result);
             }
             if request.method == "commands.run" {
                 let (name, args) = normalize_command_run_params(Some(&request.params))?;

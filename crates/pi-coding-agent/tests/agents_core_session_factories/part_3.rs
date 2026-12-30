@@ -36,9 +36,11 @@ async fn attach_blanks_control_characters_in_a_saved_session_name() {
             None,
         )
         .await
-        .unwrap();
-    assert_eq!(refused["agent"]["id"], json!("attach_session_agent"), "{refused:?}");
-    assert_eq!(refused["dispatched"], json!(false));
+        .expect_err("a refused display name is an error for the script");
+    assert!(
+        refused.to_string().contains("no control or line separator"),
+        "{refused}"
+    );
     assert_eq!(store.list_agents().len(), before);
 
     let refused_type = handler
@@ -49,13 +51,11 @@ async fn attach_blanks_control_characters_in_a_saved_session_name() {
             None,
         )
         .await
-        .unwrap();
-    assert_eq!(
-        refused_type["agent"]["id"],
-        json!("attach_session_agent"),
-        "{refused_type:?}"
+        .expect_err("a refused agent type is an error for the script");
+    assert!(
+        refused_type.to_string().contains("no control or line separator"),
+        "{refused_type}"
     );
-    assert_eq!(refused_type["dispatched"], json!(false));
     assert_eq!(store.list_agents().len(), before);
 
     let details = handler

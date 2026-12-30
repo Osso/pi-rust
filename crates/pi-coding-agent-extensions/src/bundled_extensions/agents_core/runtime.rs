@@ -27,6 +27,7 @@ use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
 use super::control_runtime::OwnedAgentRuntime;
 use super::dispatch_runtime::WaitingDesktopNotificationHandles;
 use super::mailbox_runtime::{OnSessionMessageSent, RuntimeLifecycleMirror};
+use super::runtime_utils::tool_details_or_error;
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentSession, ChildAgentSessionFactory,
     WaitWakeListeners,
@@ -387,7 +388,7 @@ impl MultiAgentPiRequestHandler {
                     js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
                 let result =
                     super::mailbox_runtime::send_agent_message(&self.runtime.store, &params, Some(ctx), None).await?;
-                Ok(result.details.unwrap_or(Value::Null))
+                Ok(tool_details_or_error(result)?.unwrap_or(Value::Null))
             }
             _ => Ok(Value::Null),
         }
@@ -425,7 +426,7 @@ impl MultiAgentPiRequestHandler {
             _marker: std::marker::PhantomData,
         })
         .await?;
-        Ok(result.details.unwrap_or(Value::Null))
+        Ok(tool_details_or_error(result)?.unwrap_or(Value::Null))
     }
 
     async fn dispatch_attach(&self, params: Value, ctx: &ExtensionContext) -> Result<Value, HandlerError> {
@@ -445,7 +446,7 @@ impl MultiAgentPiRequestHandler {
             },
         )
         .await?;
-        Ok(result.details.unwrap_or(Value::Null))
+        Ok(tool_details_or_error(result)?.unwrap_or(Value::Null))
     }
 }
 
