@@ -463,12 +463,13 @@ pub async fn steer_agent(
     let Some(binding) = read_steering_binding(store, ctx)? else {
         return Ok(steering_identity_unavailable(params));
     };
-    if let Some(agent) = store
+    use super::mailbox_runtime::{check_remote_session, remote_agent_destination};
+    let active_agent = store
         .get_agent(&params.agent_id)
-        .filter(|agent| is_active_lifecycle(agent.lifecycle))
-        && let Some(transcript) = &agent.transcript
-        && let Some(host) = &transcript.host
-        && let Some(reason) = super::mailbox_runtime::check_remote_session(host, &transcript.session_id, ctx).await?
+        .filter(|agent| is_active_lifecycle(agent.lifecycle));
+    if let Some(agent) = active_agent
+        && let Some((id, host)) = remote_agent_destination(&agent)
+        && let Some(reason) = check_remote_session(host, id, ctx).await?
     {
         return Ok(steering_tool_result(steering_rejected(
             &agent,

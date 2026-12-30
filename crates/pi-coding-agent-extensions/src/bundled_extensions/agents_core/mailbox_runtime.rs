@@ -104,15 +104,14 @@ pub async fn send_agent_message(
     {
         return Ok(route_error_result(store, params, sender, reason));
     }
-    if is_remote_session_message(params)
+    let remote = is_remote_session_message(params);
+    if remote
         && let (Some(host), Some(id)) = (params.to_host.as_ref(), params.to_session_id.as_ref())
         && let Some(reason) = check_remote_session(host, id, ctx).await?
     {
         return Ok(route_error_result(store, params, sender, reason));
     }
-    if is_remote_session_message(params)
-        || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id))
-    {
+    if remote || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id)) {
         return send_main_runtime_session_message(store, params, ctx, on_session_message_sent);
     }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent).await
@@ -373,34 +372,23 @@ async fn deliver_sent_agent_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
-    let remote_child = params
-        .to_session_id
-        .is_none()
-        .then(|| {
-            store
-                .get_agent(&message.to_agent_id)?
-                .transcript
-                .filter(|transcript| transcript.host.is_some())
-        })
-        .flatten();
-    let delivered = match (params.to_session_id.as_ref(), &remote_child) {
-        (None, Some(target)) => {
-            if let Some(host) = &target.host
-                && let Some(reason) = check_remote_session(host, &target.session_id, ctx).await?
-            {
-                return undelivered_message_result(store, agent, message, params, reason);
-            }
-            enqueue_runtime_session_message(store, message, &target.session_id, ctx, None, target.host.clone())?
-        }
-        (Some(to_session_id), _) => enqueue_runtime_session_message(
-            store,
-            message,
-            to_session_id,
-            ctx,
+    let remote_child = remote_agent_id_destination(store, params);
+    if let Some((id, host)) = &remote_child
+        && let Some(reason) = check_remote_session(host, id, ctx).await?
+    {
+        return undelivered_message_result(store, agent, message, params, reason);
+    }
+    let (session_id, agent_id, host) = match &remote_child {
+        Some((id, host)) => (Some(id), None, Some(host.clone())),
+        None => (
+            params.to_session_id.as_ref(),
             runtime_target_agent_id(params),
             params.to_host.clone(),
-        )?,
-        (None, None) => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
+        ),
+    };
+    let delivered = match session_id {
+        Some(id) => enqueue_runtime_session_message(store, message, id, ctx, agent_id, host)?,
+        None => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
     };
     if !delivered {
         return undelivered_message_result(
@@ -415,7 +403,7 @@ async fn deliver_sent_agent_message(
         callback(message, to_session_id)?;
     }
     let text = match remote_child {
-        Some(child) => session_message_sent_text(child.host.as_ref()),
+        Some((_, host)) => session_message_sent_text(Some(&host)),
         None => {
             JsString::from("Sent message to ")
                 + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
@@ -423,6 +411,23 @@ async fn deliver_sent_agent_message(
         }
     };
     Ok(tool_result(text, json!({"agent": agent, "message": message})))
+}
+
+fn remote_agent_id_destination(
+    store: &MultiAgentStore,
+    params: &SendAgentMessageParams,
+) -> Option<(JsString, JsString)> {
+    if params.to_session_id.is_some() {
+        return None;
+    }
+    let agent = store.get_agent(&params.to_agent_id)?;
+    let (id, host) = remote_agent_destination(&agent)?;
+    Some((id.clone(), host.clone()))
+}
+
+pub(super) fn remote_agent_destination(agent: &AgentSnapshot) -> Option<(&JsString, &JsString)> {
+    let transcript = agent.transcript.as_ref()?;
+    Some((&transcript.session_id, transcript.host.as_ref()?))
 }
 
 /// The error result of a sent message that no runtime mailbox transport accepted.
