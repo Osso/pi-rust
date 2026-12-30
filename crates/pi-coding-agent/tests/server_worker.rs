@@ -128,6 +128,8 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         spawn_error: false,
         pid: None,
         process_identity: None,
+        #[cfg(target_os = "linux")]
+        project_runners: Vec::new(),
         message_updates: Default::default(),
     }
 }
