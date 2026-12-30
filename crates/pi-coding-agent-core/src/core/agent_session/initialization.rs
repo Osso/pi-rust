@@ -309,13 +309,20 @@ impl Inner {
         if !self.is_main_session() {
             return Ok(!self.is_foreman());
         }
-        if !self.no_supervisor && lock(&self.settings_manager).get_supervisor_session_id().is_some() {
+        if self.can_request_goal_review() {
             return Ok(true);
         }
         let has_running_goal = lock(&self.session_manager)
             .has_running_goal()
             .map_err(|error| AgentError::new(error.message().clone()))?;
         Ok(!has_running_goal)
+    }
+
+    /// The host serves the reviews of a managed project with its own Supervisor settings.
+    fn can_request_goal_review(&self) -> bool {
+        !self.no_supervisor
+            && (crate::config::is_project_worker()
+                || lock(&self.settings_manager).get_supervisor_session_id().is_some())
     }
 
     fn is_foreman(&self) -> bool {
