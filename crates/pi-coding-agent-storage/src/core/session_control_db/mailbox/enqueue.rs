@@ -151,6 +151,30 @@ pub fn enqueue_stored_runtime_mailbox_message(
     Ok(result.id)
 }
 
+/// Close the original question and queue its answer together, including answers for the host relay.
+pub fn enqueue_open_question_answer(
+    db: &JsString,
+    parent_path: &JsString,
+    question_id: &JsString,
+    answer: impl FnOnce(&super::super::OpenQuestion) -> EnqueueStoredRuntimeMailboxMessageInput,
+) -> Result<bool, ControlDbError> {
+    let delivery = with_control_db(db, |db| {
+        with_immediate_transaction(db, |db| {
+            let Some(question) = super::super::open_questions::take_open_question(db, parent_path, question_id)? else {
+                return Ok(None);
+            };
+            let input = answer(&question);
+            let delivery = persist_runtime_mailbox_message_in_transaction(db, &input)?;
+            Ok(Some((input.recipient_host, delivery)))
+        })
+    })?;
+    let Some((host, delivery)) = delivery else {
+        return Ok(false);
+    };
+    notify_local_runtime_mailbox_listener(host.as_ref(), delivery.listener.as_ref());
+    Ok(true)
+}
+
 /// Caller owns the transaction and subsequent recipient notification.
 pub fn enqueue_stored_runtime_mailbox_message_in_transaction(
     db: &Connection,

@@ -8,7 +8,7 @@ use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerErro
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, PersistenceTarget, is_active_lifecycle};
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, OpenQuestion, RemoteAgentRef, RuntimeMailboxAddress,
-    RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    RuntimeMailboxMessage, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_open_question_answer,
     parse_remote_agent_ref, remote_question_answer_id, remote_question_store,
     take_runtime_mailbox_messages_for_delivery,
 };
@@ -475,16 +475,12 @@ fn answer_question(
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
     let mailbox = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
     let question_id = answer_message_id(&params.agent_id, &params.request_id);
-    let Some(question) = store.close_question(&question_id).map_err(store_error)? else {
+    if !enqueue_answer(params, &question_id, &mailbox, caller_id.unwrap(), ctx)? {
         return Err(HandlerError::new(js_format!(
             "Could not answer {}: no open question has requestId {}; it is unknown or already answered",
             params.agent_id,
             params.request_id
         )));
-    };
-    if let Err(error) = enqueue_answer(params, &question, &mailbox, caller_id.unwrap(), ctx) {
-        store.open_question(&question).map_err(store_error)?;
-        return Err(error);
     }
     let text = match &mailbox.host {
         Some(host) => js_format!(
@@ -503,30 +499,33 @@ fn answer_question(
 
 fn enqueue_answer(
     params: &AnswerQuestionParams,
-    question: &OpenQuestion,
+    question_id: &JsString,
     mailbox: &AnswerMailbox,
     caller_id: JsString,
     ctx: &ExtensionContext,
-) -> Result<(), HandlerError> {
-    let store_ref = mailbox.answer_ref(question);
+) -> Result<bool, HandlerError> {
     let sender = RuntimeMailboxAddress {
         agent_id: ctx.multi_agent_agent_id()?,
         session_id: ctx.session_manager()?.get_session_id(),
     };
-    enqueue_stored_runtime_mailbox_message(
+    enqueue_open_question_answer(
         &mailbox.persistence.control_db_path,
-        &EnqueueStoredRuntimeMailboxMessageInput {
-            recipient_host: mailbox.host.clone(),
-            recipient: mailbox.recipient.clone(),
-            sender,
-            kind: RuntimeMailboxMessageKind::Reply,
-            message: answer_reply_message(params, &store_ref.message_id, caller_id),
-            store_ref,
-            updated_at: None,
+        &mailbox.persistence.session_path,
+        question_id,
+        |question| {
+            let store_ref = mailbox.answer_ref(question);
+            EnqueueStoredRuntimeMailboxMessageInput {
+                recipient_host: mailbox.host.clone(),
+                recipient: mailbox.recipient.clone(),
+                sender,
+                kind: RuntimeMailboxMessageKind::Reply,
+                message: answer_reply_message(params, &store_ref.message_id, caller_id),
+                store_ref,
+                updated_at: None,
+            }
         },
     )
-    .map_err(handler)?;
-    Ok(())
+    .map_err(handler)
 }
 
 fn answer_reply_message(params: &AnswerQuestionParams, message_id: &JsString, caller_id: JsString) -> Value {

@@ -396,6 +396,33 @@ async fn answer_question_rejects_a_second_answer_without_internal_paths() {
 }
 
 #[tokio::test]
+async fn a_failed_answer_write_leaves_the_original_questions_open_in_order() {
+    let f = Fixture::new().await;
+    ask_nonblocking(&f, "child", "first").await;
+    ask_nonblocking(&f, "child", "second").await;
+    let db = rusqlite::Connection::open(&f.db).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_answer BEFORE INSERT ON multi_agent_mailbox_messages
+        WHEN NEW.message_id = 'ask_questions:child:first'
+        BEGIN SELECT RAISE(ABORT, 'answer write failed'); END;",
+    )
+    .unwrap();
+
+    let error = answer(&f, "first").await.unwrap_err();
+    assert!(error.contains("answer write failed"), "{error:?}");
+    assert!(answer_message_ids(&f).is_empty());
+    let questions = f.store.list_open_questions(&"child".into()).unwrap();
+    assert_eq!(
+        questions.iter().map(|q| q.request_id.clone()).collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+
+    db.execute_batch("DROP TRIGGER reject_answer").unwrap();
+    answer(&f, "first").await.unwrap();
+    assert_eq!(answer_message_ids(&f), [JsString::from("ask_questions:child:first")]);
+}
+
+#[tokio::test]
 async fn mailbox_tools_reject_blank_body_in_the_handler() {
     let f = Fixture::new().await;
     let context = f.context(Some("child"), true).await;

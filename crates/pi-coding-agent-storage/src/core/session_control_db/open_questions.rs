@@ -67,15 +67,23 @@ pub fn delete_open_question(
     session_path: &JsString,
     question_id: &JsString,
 ) -> Result<Option<OpenQuestion>, ControlDbError> {
-    let data: Option<String> = with_control_db(&control_db_path.into(), |db| {
-        Ok(db
-            .query_row(
-                "DELETE FROM multi_agent_open_questions WHERE session_path = ? AND question_id = ? RETURNING data",
-                params![session_path, question_id],
-                |row| row.get(0),
-            )
-            .optional()?)
-    })?;
+    with_control_db(&control_db_path.into(), |db| {
+        take_open_question(db, session_path, question_id)
+    })
+}
+
+pub(super) fn take_open_question(
+    db: &rusqlite::Connection,
+    session_path: &JsString,
+    question_id: &JsString,
+) -> Result<Option<OpenQuestion>, ControlDbError> {
+    let data: Option<String> = db
+        .query_row(
+            "DELETE FROM multi_agent_open_questions WHERE session_path = ? AND question_id = ? RETURNING data",
+            params![session_path, question_id],
+            |row| row.get(0),
+        )
+        .optional()?;
     data.map(|data| decode_open_question(question_id.clone(), &data))
         .transpose()
 }

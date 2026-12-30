@@ -51,7 +51,7 @@ pub(crate) use enqueue::{
     prepare_stored_runtime_mailbox_message, same_mailbox_message_identity,
 };
 pub use enqueue::{
-    enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
+    enqueue_open_question_answer, enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
     enqueue_stored_runtime_mailbox_message_in_transaction,
 };
 pub(super) use listeners::notify_runtime_mailbox_listener;
