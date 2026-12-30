@@ -349,7 +349,7 @@ fn read_question_source(
     use rusqlite::OptionalExtension;
     with_control_db(db, |conn| {
         let mut query = conn.prepare_cached(
-            "SELECT name, CASE WHEN is_subagent = 1 THEN root_ref END FROM session_metadata
+            "SELECT name, CASE WHEN ?2 IS NULL AND is_subagent = 1 THEN root_ref END FROM session_metadata
              WHERE id = ?1 AND archived_at IS NULL AND (?2 IS NULL OR session_path = ?2)
              ORDER BY modified_at DESC, updated_at DESC, session_path DESC LIMIT 1",
         )?;
