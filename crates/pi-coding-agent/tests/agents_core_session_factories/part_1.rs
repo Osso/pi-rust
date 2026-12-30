@@ -531,6 +531,7 @@ async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
                 "restart_self",
                 "resume_session",
                 "loop",
+                "channel_post",
                 "spawn_agent",
             ]
         );
