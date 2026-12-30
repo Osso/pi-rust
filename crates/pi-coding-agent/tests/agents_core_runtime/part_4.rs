@@ -668,7 +668,7 @@ async fn registration_exposes_the_source_tools_and_commands() {
                 "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context. Set host to run the child on another pi server machine."
             ),
             JsString::from(
-                "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions."
+                "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" to try to disprove a claim before completion, and \"reviewer\" for final code review or second opinions."
             ),
             JsString::from(
                 "A main session can spawn a local agentType \"foreman\". Within its goal, a foreman may push, merge, deploy, restart services and spawn any agent type except foreman. It reports to its parent and waits for mail after end_turn."
