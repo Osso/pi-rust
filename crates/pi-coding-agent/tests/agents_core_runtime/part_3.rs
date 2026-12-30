@@ -16,6 +16,7 @@ async fn steer_without_runtime_identity_reports_unavailable_identity() {
         },
         Some(&ctx),
     )
+    .await
     .expect("steer");
     assert_eq!(
         text(&result),
