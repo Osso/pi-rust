@@ -698,3 +698,34 @@ fn try_render_writes_valid_region_without_rendering_surroundings() {
     assert!(!f.region.try_render().unwrap());
     stop_fixture(&f);
 }
+
+/// Pi draws every 50 ms at an idle prompt; each write makes the terminal and compositor draw again.
+#[test]
+fn an_unchanged_frame_writes_nothing_until_the_cursor_changes() {
+    let (terminal, handle) = concrete(24, 4);
+    let tui = TuiRenderer::new(handle);
+    let (editor, editor_state) = test_component(&[&format!("ab{CURSOR_MARKER}c")]);
+    tui.add_child(editor);
+    tui.set_show_hardware_cursor(true);
+    tui.start().unwrap();
+    wait(&tui, &terminal);
+    terminal.borrow_mut().set_capture_cursor_writes(true);
+    let draw = || {
+        terminal.borrow_mut().clear_writes();
+        tui.request_render(false);
+        wait(&tui, &terminal);
+        terminal.borrow().writes().to_utf8_lossy().to_string()
+    };
+
+    draw();
+    assert_eq!(draw(), "");
+
+    set_lines(&editor_state, &[&format!("a{CURSOR_MARKER}bc")]);
+    assert_eq!(draw(), "\x1b[2G\x1b[?25h");
+    assert_eq!(draw(), "");
+
+    tui.set_show_hardware_cursor(false);
+    assert_eq!(draw(), "\x1b[2G\x1b[?25l");
+    assert_eq!(draw(), "");
+    tui.stop().unwrap();
+}

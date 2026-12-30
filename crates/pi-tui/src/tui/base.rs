@@ -20,6 +20,7 @@ impl TuiBase {
             invalidate_requested: Cell::new(false),
             render_requested: Cell::new(false),
             force_render_requested: Cell::new(false),
+            placed_cursor: Cell::new(None),
             immediate_render_scheduled: Cell::new(false),
             render_timer_scheduled: Cell::new(false),
             show_hardware_cursor: Cell::new(
@@ -78,6 +79,14 @@ impl TuiBase {
             self.hide_terminal_cursor();
         }
         self.request_render(false);
+    }
+
+    pub(crate) fn placed_cursor(&self) -> Option<PlacedCursor> {
+        self.inner.placed_cursor.get()
+    }
+
+    pub(crate) fn set_placed_cursor(&self, cursor: PlacedCursor) {
+        self.inner.placed_cursor.set(Some(cursor));
     }
 
     pub fn get_clear_on_shrink(&self) -> bool {
@@ -153,6 +162,7 @@ impl TuiBase {
 
     pub fn start(&self) -> Result<(), CallbackError> {
         self.inner.stopped.set(false);
+        self.inner.placed_cursor.set(None);
         self.inner.render_requested.set(false);
         if let Some(renderer) = self.renderer() {
             renderer.before_terminal_start();

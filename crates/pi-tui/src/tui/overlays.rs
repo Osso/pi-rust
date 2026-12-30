@@ -76,6 +76,7 @@ impl TuiBase {
 
     pub(super) fn hide_terminal_cursor(&self) {
         if !self.inner.stopped.get() {
+            self.inner.placed_cursor.set(None);
             self.inner.terminal.borrow_mut().hide_cursor();
         }
     }

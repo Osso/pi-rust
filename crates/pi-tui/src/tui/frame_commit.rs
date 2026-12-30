@@ -28,6 +28,28 @@ impl RenderFrameState {
     }
 }
 
+/// Terminal cursor state after a frame; the height is part of it because a resize can move the cursor.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlacedCursor {
+    /// Row and column, or `None` when the frame has no cursor.
+    position: Option<(i64, usize)>,
+    visible: bool,
+    height: usize,
+}
+
+impl PlacedCursor {
+    fn for_frame(base: &TuiBase, cursor_pos: Option<CursorPosition>, total_lines: usize, height: usize) -> Self {
+        let position = cursor_pos
+            .filter(|_| total_lines > 0)
+            .map(|cursor| (cursor.row.min(total_lines - 1) as i64, cursor.col));
+        Self {
+            position,
+            visible: position.is_some() && base.get_show_hardware_cursor(),
+            height,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct CommitVariant {
     pub(crate) check_upward_shrink: bool,
@@ -61,7 +83,11 @@ fn full_render(
     }
     let buffer_length = height.max(new_lines.len());
     state.previous_viewport_top = (buffer_length as i64 - height as i64).max(0);
-    position_hardware_cursor(base, state, cursor_pos, new_lines.len());
+    position_hardware_cursor(
+        base,
+        state,
+        PlacedCursor::for_frame(base, cursor_pos, new_lines.len(), height),
+    );
     state.previous_lines = new_lines.to_vec();
     state.previous_kitty_image_ids = collect_kitty_image_ids(new_lines);
     state.previous_width = width as i64;
@@ -118,7 +144,11 @@ fn repaint_viewport_from(base: &TuiBase, state: &mut RenderFrameState, frame: &C
     state.hardware_cursor_row = start_row as i64 + (visible.len() as i64 - 1).max(0);
     state.max_lines_rendered = frame.new_lines.len();
     state.previous_viewport_top = start_row.max(frame.new_lines.len().saturating_sub(frame.height)) as i64;
-    position_hardware_cursor(base, state, frame.cursor_pos, frame.new_lines.len());
+    position_hardware_cursor(
+        base,
+        state,
+        PlacedCursor::for_frame(base, frame.cursor_pos, frame.new_lines.len(), frame.height),
+    );
     state.previous_lines = frame.new_lines.to_vec();
     state.previous_kitty_image_ids = collect_kitty_image_ids(frame.new_lines);
     state.previous_width = frame.width as i64;
@@ -206,7 +236,10 @@ fn commit_unchanged_frame(
     frame: &CommitFrame<'_>,
     prev_viewport_top: i64,
 ) {
-    position_hardware_cursor(base, state, frame.cursor_pos, frame.new_lines.len());
+    let cursor = PlacedCursor::for_frame(base, frame.cursor_pos, frame.new_lines.len(), frame.height);
+    if base.placed_cursor() != Some(cursor) {
+        position_hardware_cursor(base, state, cursor);
+    }
     state.previous_viewport_top = prev_viewport_top;
     state.previous_height = frame.height as i64;
 }
@@ -395,7 +428,11 @@ fn commit_deleted_lines(
         state.cursor_row = target_row;
         state.hardware_cursor_row = target_row;
     }
-    position_hardware_cursor(base, state, frame.cursor_pos, new_len);
+    position_hardware_cursor(
+        base,
+        state,
+        PlacedCursor::for_frame(base, frame.cursor_pos, new_len, frame.height),
+    );
     remember_frame(state, frame);
     state.previous_viewport_top = prev_viewport_top;
     true
@@ -570,7 +607,11 @@ fn commit_changed_buffer(
     state.previous_viewport_top = cursor_move
         .prev_viewport_top
         .max(final_cursor_row - frame.height as i64 + 1);
-    position_hardware_cursor(base, state, frame.cursor_pos, new_len);
+    position_hardware_cursor(
+        base,
+        state,
+        PlacedCursor::for_frame(base, frame.cursor_pos, new_len, frame.height),
+    );
     remember_frame(state, frame);
 }
 
@@ -715,29 +756,18 @@ fn remember_frame(state: &mut RenderFrameState, frame: &CommitFrame<'_>) {
     state.previous_height = frame.height as i64;
 }
 
-fn position_hardware_cursor(
-    base: &TuiBase,
-    state: &mut RenderFrameState,
-    cursor_pos: Option<CursorPosition>,
-    total_lines: usize,
-) {
-    let Some(cursor_pos) = cursor_pos.filter(|_| total_lines > 0) else {
-        base.terminal().borrow_mut().hide_cursor();
-        return;
-    };
-    let target_row = cursor_pos.row.min(total_lines - 1) as i64;
-    let target_col = cursor_pos.col;
-    let row_delta = target_row - state.hardware_cursor_row;
-    let mut buffer = JsString::default();
-    append_vertical_move(&mut buffer, row_delta);
-    buffer.push_str(format!("\x1b[{}G", target_col + 1));
-    if !buffer.is_empty() {
+fn position_hardware_cursor(base: &TuiBase, state: &mut RenderFrameState, cursor: PlacedCursor) {
+    if let Some((row, col)) = cursor.position {
+        let mut buffer = JsString::default();
+        append_vertical_move(&mut buffer, row - state.hardware_cursor_row);
+        buffer.push_str(format!("\x1b[{}G", col + 1));
         base.terminal().borrow_mut().write(&buffer);
+        state.hardware_cursor_row = row;
     }
-    state.hardware_cursor_row = target_row;
-    if base.get_show_hardware_cursor() {
+    if cursor.visible {
         base.terminal().borrow_mut().show_cursor();
     } else {
         base.terminal().borrow_mut().hide_cursor();
     }
+    base.set_placed_cursor(cursor);
 }

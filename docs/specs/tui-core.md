@@ -39,6 +39,7 @@ Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` test
 
 - [x] In Termux, draw a two-row Kitty image that appears after an empty frame on a height-only resize. Do not clear the screen or send a Kitty delete command.
 - [x] On a differential redraw, delete an old Kitty placement in the changed rows before drawing its replacement.
+- [x] A frame that changes no line, cursor position, cursor visibility or height writes nothing to the terminal. An idle Pi wrote the cursor about 19 times each second (`render_region::an_unchanged_frame_writes_nothing_until_the_cursor_changes`).
 
 [Capture-terminal proof](../porting/traceability/tui.md#empty-prior-frame-on-termux-resize).
 

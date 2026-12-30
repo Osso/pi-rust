@@ -356,6 +356,8 @@ struct TuiBaseInner {
     invalidate_requested: Cell<bool>,
     render_requested: Cell<bool>,
     force_render_requested: Cell<bool>,
+    /// Where the last frame left the terminal cursor; `None` after any other cursor change.
+    placed_cursor: Cell<Option<PlacedCursor>>,
     immediate_render_scheduled: Cell<bool>,
     render_timer_scheduled: Cell<bool>,
     show_hardware_cursor: Cell<bool>,
