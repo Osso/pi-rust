@@ -85,7 +85,11 @@ pub(crate) fn split_model_cooldown_scope(scope: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// End of a proxy cooldown of every credential for the model of a failed reply. The saved reply gives
+/// Longest time that one failed reply holds automatic messages. Credentials can return before the
+/// stated reset, and the mailbox deletes messages after 24 hours.
+const MAX_COOLDOWN_HOLD_MS: f64 = 3_600_000.0;
+
+/// End of the message hold for a proxy cooldown of every credential for the model of a failed reply. The saved reply gives
 /// the start and the delay, so a session wake or a restart does not extend the cooldown.
 pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage) -> Option<f64> {
     if message.stop_reason != crate::types::StopReason::Error {
@@ -94,7 +98,9 @@ pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage)
     let delay = message.retry_after_ms.filter(|delay| *delay > 0.0)?;
     let text = message.error_message.as_ref()?.to_utf8_lossy();
     let (_, scope) = text.split_once("All credentials for model ")?;
-    scope.contains(" are cooling down").then_some(message.timestamp + delay)
+    scope
+        .contains(" are cooling down")
+        .then_some(message.timestamp + delay.min(MAX_COOLDOWN_HOLD_MS))
 }
 
 fn capture_number(captures: &pi_js_compat::js_regex::JsCaptures, index: usize) -> Option<f64> {
