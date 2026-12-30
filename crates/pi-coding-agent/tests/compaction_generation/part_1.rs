@@ -997,9 +997,9 @@ async fn typed_user_messages_stay_unchanged_through_three_compactions() {
         summaries[2],
         "Third.\n\n<user-messages>\nThe user's own typed messages, copied by the runtime, oldest first. \
          A later one can replace an earlier one.\n\
-         [2026-12-27T05:54:44.000Z] It shouldn't exist. list and access whatever\n\
-         [2026-12-27T05:54:44.000Z] typed 0\n[2026-12-27T05:54:44.000Z] typed 1\n\
-         [2026-12-27T05:54:44.000Z] typed 2\n</user-messages>"
+         [2026-12-27T05:54Z] It shouldn't exist. list and access whatever\n\
+         [2026-12-27T05:54Z] typed 0\n[2026-12-27T05:54Z] typed 1\n\
+         [2026-12-27T05:54Z] typed 2\n</user-messages>"
     );
     let last_prompt = log.lock().unwrap()[2].prompt.clone();
     assert!(

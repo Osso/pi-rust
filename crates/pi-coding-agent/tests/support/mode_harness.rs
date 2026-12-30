@@ -269,10 +269,15 @@ fn replace_timestamps(line: &str) -> String {
     static DURATION_FIELD: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r#""(startedAt|finishedAt|durationMs)":-?\d+(?:\.\d+)?"#).expect("duration regex")
     });
+    // The time of a user message that a compaction carries, in its text and in its details.
+    static USER_MESSAGE_TIME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(\\n\[|"time":")\d{4}-\d{2}-\d{2}T[\d:.]+Z(\]|")"#).expect("user message time regex")
+    });
     let line = TIMESTAMP_FIELD
         .replace_all(line, r#""timestamp":"<timestamp>""#)
         .into_owned();
     let line = DURATION_FIELD.replace_all(&line, r#""$1":<duration>"#);
+    let line = USER_MESSAGE_TIME.replace_all(&line, "$1<time>$2");
     normalize_tool_start_times(&line)
 }
 

@@ -83,13 +83,13 @@ pub(super) fn retain_recent_messages(mut messages: Vec<TypedUserMessage>) -> Vec
     messages.split_off(messages.len() - kept)
 }
 
-/// The block that follows the summary text; empty without messages.
+/// The block that follows the summary text, with times to the minute; empty without messages.
 pub(super) fn format_user_messages(messages: &[TypedUserMessage]) -> JsString {
     if messages.is_empty() {
         return JsString::default();
     }
     let lines = messages
         .iter()
-        .map(|message| JsString::from("[") + &message.time + "] " + &message.text);
+        .map(|message| JsString::from("[") + message.time.slice(0, "2026-12-27T05:54".len()) + "Z] " + &message.text);
     JsString::from(USER_MESSAGES_OPEN) + JsString::join(lines, "\n") + USER_MESSAGES_CLOSE
 }
