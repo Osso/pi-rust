@@ -18,7 +18,7 @@ Secret values must not reach session files, tool logs or model requests through 
 - [x] Mask streamed output when a value is split across chunks; hold back a possible start of a secret (64 KiB at most) until the next chunk. Show other text at once, also in a line without its end.
 - [x] Mask a secret that has parts in several strings, such as a private key: consecutive strings of a JSON array are masked as the lines of one text, and Pyrun console updates are masked together before Pyrun output is cut, logged or shown.
 - [x] Mask the log of a finished background job before its size and SHA-256 are recorded.
-- [x] Delete the launch file of a Bash job, which holds the whole environment, before its command runs.
+- [x] Pass the environment of a Bash job to its runner through a pipe on stdin, never through a file: a deleted file leaves its bytes in free disk blocks. Delete the launch file, which holds the command text, before the command runs.
 - [x] Create temporary tool, Bash and Pyrun logs with mode 600.
 
 ### Existing files
@@ -35,6 +35,7 @@ Secret values must not reach session files, tool logs or model requests through 
 - `crates/pi-coding-agent/tests/claude_memory_enrich_lifecycle.rs::memory_text_has_no_secret_values`
 - `crates/pi-coding-agent/tests/output_accumulator.rs::masks_a_secret_split_across_chunks_in_the_text_and_the_private_spill_file`
 - `crates/pi-coding-agent/tests/detached_bash_runner/part_1.rs::a_finished_job_log_has_no_secret_values`
+- `crates/pi-coding-agent/tests/detached_bash_runner/part_2.rs::real_pi_binary_finalizes_a_detached_bash_job`: the runner gets the environment on stdin.
 - `crates/pi-coding-agent/tests/sessions_command.rs`: `redact_secrets_*`
 - `crates/pi-coding-agent-storage/src/core/session_control_db/unused_table_tests.rs`
 

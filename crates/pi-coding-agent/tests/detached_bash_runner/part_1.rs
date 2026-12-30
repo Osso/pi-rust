@@ -1,27 +1,5 @@
 use super::*;
 
-#[test]
-fn launch_manifest_enumerates_numeric_environment_names_like_javascript() {
-    let fixture = fixture("2026-07-11T22:00:00.000Z");
-    let mut data = manifest(
-        &fixture,
-        &JsString::from("job"),
-        &JsString::from("activation"),
-        &JsString::from("done"),
-        Vec::new(),
-    );
-    data.env = [
-        ("2".into(), pi_js_compat::js_json!("two")),
-        ("1".into(), pi_js_compat::js_json!("one")),
-        ("10".into(), pi_js_compat::js_json!("ten")),
-    ]
-    .into();
-    let path = fixture.directory.path().join("launch.json");
-    write_detached_bash_launch_manifest(&JsString::from(path.to_str().expect("utf-8 test path")), &data).unwrap();
-    let bytes = fs::read_to_string(path).unwrap();
-    assert!(bytes.contains(r#""env":{"1":"one","2":"two","10":"ten"}"#), "{bytes}");
-}
-
 #[tokio::test]
 async fn a_finished_job_log_has_no_secret_values() {
     pi_js_compat::process_env::set("JOB_LOG_PASSWORD", "job-log-secret-71c9");
@@ -33,14 +11,14 @@ async fn a_finished_job_log_has_no_secret_values() {
     let ownership = register(&fixture, &job_id, test_process_identity("runner"));
     write_detached_bash_activation(&path("activation.json"), &ownership.identity).unwrap();
     write_detached_bash_launch_manifest(&path("launch.json"), &data).unwrap();
-    let result = run_detached_bash_runner(&path("launch.json"), None).await;
+    let result = run_detached_bash_runner(&path("launch.json"), &environment(), None).await;
     pi_js_compat::process_env::remove("JOB_LOG_PASSWORD");
     assert_eq!(result.unwrap().exit_code, Some(0));
     let log = std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&data.artifacts.output_path)).unwrap();
     assert_eq!(log, "a [secret:JOB_LOG_PAS b");
     assert!(
         !fixture.directory.path().join("launch.json").exists(),
-        "the launch file holds the environment"
+        "the launch file holds the command text"
     );
 }
 
@@ -80,7 +58,7 @@ async fn owns_payload_exit_and_commits_one_exact_terminal_input() {
         .to_owned();
     write_detached_bash_launch_manifest(&JsString::from(&manifest_path), &data).expect("manifest");
 
-    let result = run_detached_bash_runner(&JsString::from(&manifest_path), None)
+    let result = run_detached_bash_runner(&JsString::from(&manifest_path), &environment(), None)
         .await
         .expect("run");
     assert_eq!(result.exit_code, Some(0));
@@ -139,7 +117,7 @@ async fn completes_a_foreground_run_without_registering_a_background_job() {
         .to_owned();
     write_detached_bash_launch_manifest(&JsString::from(&manifest_path), &data).expect("manifest");
 
-    let result = run_detached_bash_runner(&JsString::from(&manifest_path), None)
+    let result = run_detached_bash_runner(&JsString::from(&manifest_path), &environment(), None)
         .await
         .expect("run");
     assert_eq!(result.exit_code, Some(0));
@@ -179,7 +157,7 @@ async fn negative_manifest_timeout_expires_before_the_payload_can_complete() {
     data.timeout_ms = js_json::from_value(&pi_js_compat::js_json!(-5000)).unwrap();
     let path: JsString = root.join("launch.json").to_str().unwrap().into();
     write_detached_bash_launch_manifest(&path, &data).unwrap();
-    let result = run_detached_bash_runner(&path, None).await.unwrap();
+    let result = run_detached_bash_runner(&path, &environment(), None).await.unwrap();
     let completion = js_json::parse_lossless(fs::read_to_string(completion_path).unwrap()).unwrap();
     assert_eq!(completion["timedOut"], pi_js_compat::js_json!(true));
     assert_eq!(result.exit_code, None);
@@ -231,7 +209,7 @@ async fn adopts_the_cancelling_revision_terminates_the_payload_group_and_finaliz
 
     let runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&JsString::from(&manifest_path), None).await }
+        async move { run_detached_bash_runner(&JsString::from(&manifest_path), &environment(), None).await }
     });
     let identity_path = std::path::Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(|| identity_path.exists(), "payload identity").await;
@@ -319,7 +297,7 @@ async fn answers_status_requests_while_the_payload_runs() {
 
     let runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&JsString::from(&manifest_path), None).await }
+        async move { run_detached_bash_runner(&JsString::from(&manifest_path), &environment(), None).await }
     });
     let identity_path = std::path::Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(|| identity_path.exists(), "payload identity").await;

@@ -6,7 +6,7 @@ use pi_js_compat::js_json::JsString;
 
 use crate::bundled_extensions::pyrun::detached_runner::run_detached_pyrun_runner;
 use crate::cli_entry::{CliMain, run_cli_entry};
-use crate::core::detached_bash_runner::run_detached_bash_runner;
+use crate::core::detached_bash_runner::{read_detached_bash_payload_env, run_detached_bash_runner};
 use crate::internal_runner::DetachedRunnerHost;
 use crate::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use crate::utils::chalk::Chalk;
@@ -17,7 +17,8 @@ struct CliDetachedRunnerHost;
 impl DetachedRunnerHost for CliDetachedRunnerHost {
     fn run_bash<'a>(&'a self, manifest_path: &'a JsString) -> BoxFuture<'a, Result<(), JsString>> {
         Box::pin(async move {
-            run_detached_bash_runner(manifest_path, None)
+            let env = read_detached_bash_payload_env(std::io::stdin()).map_err(|error| error.message().clone())?;
+            run_detached_bash_runner(manifest_path, &env, None)
                 .await
                 .map(|_| ())
                 .map_err(|error| error.message().clone())

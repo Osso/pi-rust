@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::utils::paths::{node_basename, node_extname, node_join};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
 use sha2::{Digest, Sha256};
 
 use crate::core::detached_bash_runner::{DetachedBashLaunchManifestData, write_detached_bash_launch_manifest};
@@ -492,6 +492,7 @@ fn launch_detached_bash_job(
     let process_identity = crate::core::detached_bash_runner::launch_detached_bash_runner(
         &manifest_path,
         &options.owner_session_id,
+        &input.env,
         computer_use,
         None,
     )
@@ -523,11 +524,6 @@ fn bash_launch_manifest(
         command: input.command.clone(),
         control_db_path: options.control_db_path.clone(),
         cwd: input.cwd.clone(),
-        env: input
-            .env
-            .iter()
-            .map(|(name, value)| (name.clone(), JsValue::String(value.clone())))
-            .collect(),
         foreground_completion_path: node_join(&artifacts.directory, "foreground-completed"),
         runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
             agent_id: Some(job_id.clone()),

@@ -64,7 +64,7 @@ pub(crate) use signals::recorded_bash_status;
 pub use signals::{signal_name, terminate_foreground_runner};
 
 /// Launch manifest schema version.
-pub const DETACHED_BASH_LAUNCH_VERSION: i64 = 3;
+pub const DETACHED_BASH_LAUNCH_VERSION: i64 = 4;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
 const FOREGROUND_BASH_CANCELLATION_MARKER: &str = "foreground-cancelled";
 const LAUNCH_MANIFEST_TIMEOUT_MS: u64 = 30_000;
@@ -80,11 +80,6 @@ pub struct DetachedBashLaunchManifestData {
     pub command: JsString,
     pub control_db_path: JsString,
     pub cwd: JsString,
-    #[serde(
-        serialize_with = "js_json::serialize_object",
-        deserialize_with = "js_json::deserialize_object"
-    )]
-    pub env: JsObject,
     pub foreground_completion_path: JsString,
     pub runner_address: RuntimeMailboxAddress,
     pub session_path: JsString,
@@ -204,7 +199,7 @@ pub fn get_detached_bash_runner_invocation(
     Ok(DetachedBashRunnerInvocation { args, executable })
 }
 
-/// Detached runner command with a cleared environment and null stdio.
+/// Detached runner command with a cleared environment; stdin carries the payload environment.
 fn detached_runner_command(
     invocation: &DetachedBashRunnerInvocation,
     directory: &JsString,
@@ -225,7 +220,7 @@ fn detached_runner_command(
                 .into_iter()
                 .filter_map(|(key, value)| value.map(|value| (encode_node_utf8(&key), encode_node_utf8(&value)))),
         )
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     command
@@ -235,6 +230,7 @@ fn detached_runner_command(
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
     session_id: &JsString,
+    payload_env: &[(JsString, JsString)],
     computer_use: bool,
     cgroup: Option<&str>,
 ) -> Result<ProcessIdentity, DetachedBashRunnerError> {
@@ -265,19 +261,52 @@ pub fn launch_detached_bash_runner(
     // Read the identity before the reaper starts: a runner that exits at once stays a zombie,
     // and its `/proc` entry stays readable, until it is reaped.
     let identity = read_process_identity(child.id());
-    // `unref()`: Node still reaps the exited runner, so wait off-thread instead of leaving a zombie.
-    std::thread::spawn(move || child.wait());
+    // Off-thread: the runner may start later than the pipe fills, and an exited runner must be reaped.
+    // A runner that dies early breaks the pipe; its own error file or exit reports the failure.
+    let mut stdin = child.stdin.take().expect("the runner stdin is always piped");
+    let env_json = payload_env_json(payload_env);
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(env_json.as_bytes());
+        drop(stdin);
+        child.wait()
+    });
     identity.map_err(|error| DetachedBashRunnerError::new(error.message.to_utf8_lossy()))
+}
+
+fn payload_env_json(env: &[(JsString, JsString)]) -> String {
+    let object: JsObject = env
+        .iter()
+        .map(|(name, value)| (name.clone(), JsValue::String(value.clone())))
+        .collect();
+    js_json::stringify_lossless(&JsValue::Object(object))
+}
+
+/// Reads the payload environment that `launch_detached_bash_runner` writes to the runner's stdin.
+/// It can hold secrets, so it never goes through a file.
+pub fn read_detached_bash_payload_env(
+    mut input: impl std::io::Read,
+) -> Result<Vec<(JsString, JsString)>, DetachedBashRunnerError> {
+    let mut text = String::new();
+    input.read_to_string(&mut text)?;
+    let invalid = || DetachedBashRunnerError::new("Invalid detached Bash environment on stdin".to_owned());
+    let parsed = js_json::parse_lossless(&text).map_err(|_| invalid())?;
+    parsed
+        .as_object()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|(name, value)| Ok((name.clone(), value.as_string().ok_or_else(invalid)?.clone())))
+        .collect()
 }
 
 /// `runDetachedBashRunner`.
 pub async fn run_detached_bash_runner(
     manifest_path: &JsString,
+    payload_env: &[(JsString, JsString)],
     now: Option<&(dyn Fn() -> JsString + Sync)>,
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
-    let mut payload = spawn_detached_bash_payload(&manifest)?;
-    // The manifest holds the whole environment, secrets included, and only this runner reads it.
+    let mut payload = spawn_detached_bash_payload(&manifest, payload_env)?;
+    // The command text can hold secrets, and only this runner reads the manifest.
     fs::remove_file(encode_node_utf8(manifest_path))?;
     let cancellation_path = detached_bash_foreground_cancellation_path(&manifest.data.artifacts.directory);
     if !exists_sync(&cancellation_path) {
@@ -299,23 +328,13 @@ pub async fn run_detached_bash_runner(
 
 fn spawn_detached_bash_payload(
     manifest: &DetachedBashLaunchManifest,
+    env: &[(JsString, JsString)],
 ) -> Result<crate::core::detached_job_bootstrap::GatedDetachedPayload, DetachedBashRunnerError> {
-    let env = manifest
-        .data
-        .env
-        .iter()
-        .map(|(name, value)| {
-            let value = value.as_string().ok_or_else(|| {
-                DetachedBashRunnerError::new(js_format!("Detached Bash environment value must be a string: {}", name))
-            })?;
-            Ok((name.clone(), value.clone()))
-        })
-        .collect::<Result<Vec<_>, DetachedBashRunnerError>>()?;
     let mut payload = spawn_gated_detached_payload(&GatedDetachedPayloadInput {
         args: &manifest.data.args,
         command: &manifest.data.command,
         cwd: &manifest.data.cwd,
-        env: Some(&env),
+        env: Some(env),
         identity_path: &node_join(
             &manifest.data.artifacts.directory,
             crate::core::runtime_process::PAYLOAD_IDENTITY_FILE,

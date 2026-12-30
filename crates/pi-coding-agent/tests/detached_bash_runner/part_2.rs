@@ -75,7 +75,7 @@ async fn rejects_non_object_and_invalid_launch_manifests_with_context() {
     let path_text = path.to_str().expect("utf-8 test path");
 
     fs::write(&path, "null").expect("non-object manifest");
-    let error = run_detached_bash_runner(&JsString::from(path_text), None)
+    let error = run_detached_bash_runner(&JsString::from(path_text), &environment(), None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -85,8 +85,8 @@ async fn rejects_non_object_and_invalid_launch_manifests_with_context() {
         ))
     );
 
-    fs::write(&path, r#"{"version":3,"checksum":"bad"}"#).expect("invalid manifest");
-    let error = run_detached_bash_runner(&JsString::from(path_text), None)
+    fs::write(&path, r#"{"version":4,"checksum":"bad"}"#).expect("invalid manifest");
+    let error = run_detached_bash_runner(&JsString::from(path_text), &environment(), None)
         .await
         .unwrap_err();
     assert_eq!(
@@ -122,7 +122,7 @@ async fn waits_for_a_live_activation_intent_before_settling_a_foreground_exit() 
     .expect("activation intent");
     let runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&manifest_path, None).await }
+        async move { run_detached_bash_runner(&manifest_path, &environment(), None).await }
     });
     wait_for(|| completion_path.exists(), "foreground completion").await;
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -164,7 +164,7 @@ async fn foreground_cancellation_marker_kills_the_payload_group() {
 
     let mut runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&manifest_path, None).await }
+        async move { run_detached_bash_runner(&manifest_path, &environment(), None).await }
     });
     let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(|| ready_path.exists() && payload_path.exists(), "payload ready").await;
@@ -209,7 +209,7 @@ async fn kills_a_payload_that_ignores_sigterm_after_timeout_grace() {
 
     let mut runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&manifest_path, None).await }
+        async move { run_detached_bash_runner(&manifest_path, &environment(), None).await }
     });
     let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(|| ready_path.exists() && payload_path.exists(), "payload ready").await;
@@ -251,7 +251,7 @@ async fn waits_for_surviving_child_after_payload_leader_exits_on_sigterm() {
 
     let mut runner = tokio::spawn({
         let manifest_path = manifest_path.clone();
-        async move { run_detached_bash_runner(&manifest_path, None).await }
+        async move { run_detached_bash_runner(&manifest_path, &environment(), None).await }
     });
     let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(
@@ -334,7 +334,7 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
         &job_id,
         &JsString::from(&activation_path),
         &JsString::from(&foreground_completion_path),
-        vec!["-c".into(), "printf detached-ok".into()],
+        vec!["-c".into(), "printf \"$PIPED_VALUE\"".into()],
     );
     let ownership = register(&fixture, &job_id, test_process_identity("runner"));
     write_detached_bash_activation(&JsString::from(&activation_path), &ownership.identity).expect("activation");
@@ -352,7 +352,7 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
         .arg("--internal-detached-bash-runner")
         .arg(&manifest_path)
         .env_clear()
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     if let Some(home) = std::env::var_os("HOME") {
@@ -361,9 +361,9 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
     if let Some(path) = std::env::var_os("PATH") {
         command.env("PATH", path);
     }
-    let child = command.spawn().expect("spawn pi");
+    let mut child = command.spawn().expect("spawn pi");
+    send_payload_env(&mut child, &serde_json::json!({ "PIPED_VALUE": "detached-ok" }));
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut child = child;
     let status = loop {
         if let Some(status) = child.try_wait().expect("wait for pi") {
             break status;
@@ -439,15 +439,15 @@ fn bash_gap_manifest_preserves_fractional_and_integer_timeout_bytes() {
     let cases = [
         (
             1.0,
-            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1,"version":3,"checksum":"74c53262a52e8360fa95e1073c97e0df3870153f7b1adbaf54e2c96268be366f"}"#,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1,"version":4,"checksum":"9b75817629811286faf6c70e38b2a31a51b026088331197672a3f356713f54d0"}"#,
         ),
         (
             1.25,
-            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1.25,"version":3,"checksum":"87ef6712dfb666ecc51e1a1121b45519aba8ea4ef776ab0e91a19af0c30a6146"}"#,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":1.25,"version":4,"checksum":"cf4789c4150451f577c63606a9061c71fd621b56bb48fef1836160d8848f35d5"}"#,
         ),
         (
             -1.25,
-            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","env":{},"foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":-1.25,"version":3,"checksum":"fa91ac6ab314e0ae18031f9477dcf656bc8d8582b18260c220c740d98e4f76e7"}"#,
+            r#"{"activationPath":"activation","args":["-c","true"],"artifacts":{"directory":"job","outputPath":"job/output.log"},"command":"/bin/bash","controlDbPath":"control.sqlite","cwd":"/repo","foregroundCompletionPath":"done.json","runnerAddress":{"agentId":"job","sessionId":"main"},"sessionPath":"session.jsonl","timeoutMs":-1.25,"version":4,"checksum":"d611d608e62b9f4aee8e8d5653cdb96ec8d99b41110bf1bc6d3e2ae0ecb762f8"}"#,
         ),
     ];
     for (timeout, expected) in cases {

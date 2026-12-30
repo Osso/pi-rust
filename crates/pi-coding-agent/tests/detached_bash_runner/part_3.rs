@@ -201,7 +201,7 @@ async fn terminal_input_and_restored_bash_stream_a_96_mib_log() {
         None,
     )
     .expect("terminal");
-    let terminal_growth_kib = peak_rss_kib() - before;
+    let terminal_growth_kib = peak_rss_kib().saturating_sub(before);
 
     let tool = restored_tool(&fixture, "completed", None, Path::new(&output_path));
     let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -221,7 +221,7 @@ async fn terminal_input_and_restored_bash_stream_a_96_mib_log() {
         )
         .await
         .expect("restored result");
-    let tool_growth_kib = peak_rss_kib() - before;
+    let tool_growth_kib = peak_rss_kib().saturating_sub(before);
 
     assert_eq!(terminal.output.size, ZEROS as i64 + 5);
     assert_eq!(terminal.output.sha256, SHA256);

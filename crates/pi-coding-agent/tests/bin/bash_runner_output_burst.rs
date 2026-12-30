@@ -3,7 +3,7 @@
 use pi_agent_core::agent::AgentTool;
 use pi_agent_core::agent::types::AgentToolUpdateCallback;
 use pi_ai::request::BoxFuture;
-use pi_coding_agent::core::detached_bash_runner::run_detached_bash_runner;
+use pi_coding_agent::core::detached_bash_runner::{read_detached_bash_payload_env, run_detached_bash_runner};
 use pi_coding_agent::core::detached_job_runner::{
     DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions,
 };
@@ -24,7 +24,8 @@ struct RunnerHost;
 impl DetachedRunnerHost for RunnerHost {
     fn run_bash<'a>(&'a self, path: &'a JsString) -> BoxFuture<'a, Result<(), JsString>> {
         Box::pin(async move {
-            run_detached_bash_runner(path, None)
+            let env = read_detached_bash_payload_env(std::io::stdin()).map_err(|error| error.message().clone())?;
+            run_detached_bash_runner(path, &env, None)
                 .await
                 .map(|_| ())
                 .map_err(|error| error.message().clone())

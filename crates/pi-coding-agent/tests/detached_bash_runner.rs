@@ -1,6 +1,6 @@
 //! `core/detached-bash-runner.ts` behavioral tests at the real process boundary.
 
-use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -46,15 +46,9 @@ fn test_process_identity(name: &str) -> ProcessIdentity {
     }
 }
 
-fn environment() -> JsObject {
-    let mut env = JsObject::new();
-    if let Some(path) = std::env::var_os("PATH") {
-        env.insert(
-            "PATH".into(),
-            JsValue::String(JsString::from(path.to_str().expect("utf-8 test path"))),
-        );
-    }
-    env
+fn environment() -> Vec<(JsString, JsString)> {
+    let path = std::env::var("PATH").expect("utf-8 PATH");
+    vec![("PATH".into(), path.into())]
 }
 
 struct Fixture {
@@ -150,7 +144,6 @@ fn manifest(
             .expect("utf-8 test path")
             .to_owned()
             .into(),
-        env: environment(),
         foreground_completion_path: foreground_completion_path.into(),
         runner_address: RuntimeMailboxAddress {
             agent_id: Some(job_id.into()),
@@ -232,7 +225,11 @@ fn detached_runner_process_entry() {
         .build()
         .expect("runtime");
     runtime
-        .block_on(run_detached_bash_runner(&JsString::from(&manifest_path), None))
+        .block_on(run_detached_bash_runner(
+            &JsString::from(&manifest_path),
+            &environment(),
+            None,
+        ))
         .expect("runner process");
 }
 
@@ -270,6 +267,12 @@ impl LoopingRunner {
     }
 }
 
+/// Writes the payload environment to the runner's stdin, as the launcher does.
+fn send_payload_env(runner: &mut std::process::Child, env: &serde_json::Value) {
+    let mut stdin = runner.stdin.take().expect("runner stdin");
+    std::io::Write::write_all(&mut stdin, env.to_string().as_bytes()).expect("payload environment");
+}
+
 /// Spawns a registered detached Bash runner and waits until its payload writes output.
 fn spawn_looping_runner(fixture: &Fixture) -> LoopingRunner {
     let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
@@ -284,16 +287,18 @@ fn spawn_looping_runner(fixture: &Fixture) -> LoopingRunner {
     );
     let manifest_path = path_in_fixture("launch.json");
     write_detached_bash_launch_manifest(&JsString::from(&manifest_path), &data).expect("manifest");
-    let runner = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+    let mut runner = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
         .arg("--internal-detached-bash-runner")
         .arg(&manifest_path)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("spawn pi");
+    let path = std::env::var("PATH").expect("utf-8 PATH");
+    send_payload_env(&mut runner, &serde_json::json!({ "PATH": path }));
     let runner_identity = read_process_identity(runner.id()).expect("runner identity");
     let ownership = fixture
         .controller

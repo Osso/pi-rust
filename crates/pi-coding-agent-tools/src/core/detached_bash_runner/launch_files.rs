@@ -203,13 +203,7 @@ fn has_valid_detached_bash_launch_manifest_shape(object: &JsObject) -> bool {
         .get("artifacts")
         .and_then(JsValue::as_object)
         .is_some_and(|artifacts| has_string_field(artifacts, "directory") && has_string_field(artifacts, "outputPath"));
-    let env_is_valid = object.get("env").and_then(JsValue::as_object).is_some();
     let runner_address_is_valid = object.get("runnerAddress").and_then(JsValue::as_object).is_some();
 
-    version_matches
-        && strings_are_valid
-        && args_are_valid
-        && artifacts_are_valid
-        && env_is_valid
-        && runner_address_is_valid
+    version_matches && strings_are_valid && args_are_valid && artifacts_are_valid && runner_address_is_valid
 }
