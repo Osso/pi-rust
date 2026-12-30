@@ -57,7 +57,7 @@ fn claude_bridge_skills_use_mcp_read_name_and_replace_only_the_first_instruction
         count("Use the read tool (mcp__custom-tools__read) to load a skill's file"),
         1
     );
-    assert!(rendered.contains("Example: Use the read tool to load a skill&apos;s file."));
+    assert!(rendered.contains("Example: Use the read tool to load a skill's file."));
     assert_eq!(render_skills(&[], true), None);
     assert_eq!(render_skills(std::slice::from_ref(&skill), false), None);
 }

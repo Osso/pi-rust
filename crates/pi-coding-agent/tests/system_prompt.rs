@@ -105,7 +105,7 @@ fn custom_prompt_appends_context_rules_and_skills() {
     .unwrap();
 
     assert!(prompt.starts_with("Custom prompt.\n\nAppended.\n\n<project_context>"));
-    assert!(prompt.contains("<name>visible-skill</name>"));
+    assert!(prompt.contains("- visible-skill"));
     assert!(prompt.ends_with("Current working directory: /repo/project"));
 }
 

@@ -296,15 +296,14 @@ fn rebases_nested_ignore_patterns_and_escaped_literal_directory_names() {
     }
 }
 
-#[test]
-fn formats_visible_skills_as_xml() {
-    let skill = pi_coding_agent::core::skills::Skill {
-        name: "test-skill".to_owned().into(),
-        description: "A skill with <special> & \"characters\".".to_owned().into(),
-        file_path: "/path/to/skill/SKILL.md".to_owned().into(),
-        base_dir: "/path/to/skill".to_owned().into(),
+fn prompt_skill(name: &str, description: &str, file_path: &str) -> pi_coding_agent::core::skills::Skill {
+    pi_coding_agent::core::skills::Skill {
+        name: name.into(),
+        description: description.into(),
+        file_path: file_path.into(),
+        base_dir: file_path.trim_end_matches("/SKILL.md").into(),
         source_info: pi_coding_agent::core::source_info::create_synthetic_source_info(
-            &JsString::from("/path/to/skill/SKILL.md"),
+            &JsString::from(file_path),
             &pi_coding_agent::core::source_info::SyntheticSourceInfoOptions {
                 source: "test".to_owned().into(),
                 scope: None,
@@ -313,13 +312,37 @@ fn formats_visible_skills_as_xml() {
             },
         ),
         disable_model_invocation: false,
-    };
+    }
+}
 
-    let prompt = format_skills_for_prompt(std::slice::from_ref(&skill));
-    assert!(prompt.contains("<available_skills>"));
-    assert!(prompt.contains("<name>test-skill</name>"));
-    assert!(prompt.contains("&lt;special&gt;"));
-    assert!(prompt.contains("&quot;characters&quot;"));
-    assert!(prompt.contains("<location>/path/to/skill/SKILL.md</location>"));
+#[test]
+fn skill_list_names_the_shared_root_once_and_other_paths_in_full() {
+    let mut hidden = prompt_skill("hidden", "Hidden.", "/skills/hidden/SKILL.md");
+    hidden.disable_model_invocation = true;
+    let prompt = format_skills_for_prompt(&[
+        prompt_skill("local", "Project skill.", "/project/skills/local/SKILL.md"),
+        prompt_skill("commit", "Use <now> & \"later\".", "/skills/commit/SKILL.md"),
+        hidden,
+        prompt_skill("plan-md", "Plan.", "/skills/plan.md/SKILL.md"),
+        prompt_skill("verify", "Verify.", "/skills/verify/SKILL.md"),
+    ])
+    .to_utf8_lossy();
     assert!(prompt.starts_with("\n\nThe following skills provide specialized instructions"));
+    let list = &prompt[prompt.find("<available_skills>").unwrap()..];
+    assert_eq!(
+        list,
+        "<available_skills>\n\
+         Skill file: /skills/<name>/SKILL.md, unless a path follows the name.\n\
+         - local (/project/skills/local/SKILL.md): Project skill.\n\
+         - commit: Use &lt;now&gt; &amp; \"later\".\n\
+         - plan-md (/skills/plan.md/SKILL.md): Plan.\n\
+         - verify: Verify.\n\
+         </available_skills>"
+    );
+}
+
+#[test]
+fn skill_list_without_a_shared_root_gives_each_path() {
+    let prompt = format_skills_for_prompt(&[prompt_skill("plan-md", "Plan.", "/skills/plan.md/SKILL.md")]);
+    assert!(prompt.contains("<available_skills>\n- plan-md (/skills/plan.md/SKILL.md): Plan.\n</available_skills>"));
 }

@@ -23,3 +23,5 @@ Default prompts show only selected tools with truthy snippets; deduplicated guid
 When `wait_agent` and at least one of `bash` or `pyrun_eval` are selected, the default prompt states the 10-minute default for detachment and notes that [mail or steering](agent-mailbox-tools.md#what-it-must-do) or a [restart](agent-session-runtime.md#what-it-must-do) can detach a call sooner. It distinguishes a job ID from a result, points to `wait_agent` for [completion notices](agent-session-detached-tools.md#what-it-must-do), and tells the agent to check the result or log before retrying.
 
 A Rust-only injected clock controls tests without changing production wall-clock behavior. Both runtimes receive identical fixed milliseconds/time zones; prompt output is never date-normalized.
+
+- [x] 2026-12-30: The skill list names the most common skill root once and gives each skill one line, `- name: description`. A skill that is not at `<root>/<name>/SKILL.md` also shows its full path. Reason: repeated paths and XML tags were 10,100 of 21,900 characters of the list for 63 skills, and every request reads them.

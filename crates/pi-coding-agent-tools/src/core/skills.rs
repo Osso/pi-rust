@@ -452,31 +452,46 @@ pub fn format_skills_for_prompt(skills: &[Skill]) -> JsString {
     if visible.is_empty() {
         return JsString::default();
     }
+    let root = most_common_skill_root(&visible);
     let mut lines: Vec<JsString> = vec![
         "\n\nThe following skills provide specialized instructions for specific tasks.".into(),
         "Use the read tool to load a skill's file when the task matches its description.".into(),
         "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.".into(),
         "".into(), "<available_skills>".into(),
     ];
+    if let Some(root) = &root {
+        lines.push(
+            JsString::from("Skill file: ") + escape_xml(root) + "/<name>/SKILL.md, unless a path follows the name.",
+        );
+    }
     for skill in visible {
-        lines.extend([
-            "  <skill>".into(),
-            JsString::from("    <name>") + escape_xml(&skill.name) + "</name>",
-            JsString::from("    <description>") + escape_xml(&skill.description) + "</description>",
-            JsString::from("    <location>") + escape_xml(&skill.file_path) + "</location>",
-            "  </skill>".into(),
-        ]);
+        let mut line = JsString::from("- ") + escape_xml(&skill.name);
+        if root.is_none() || named_skill_root(skill) != root {
+            line = line + " (" + escape_xml(&skill.file_path) + ")";
+        }
+        lines.push(line + ": " + escape_xml(&skill.description));
     }
     lines.push("</available_skills>".into());
     JsString::join(lines, "\n")
 }
 
+/// The directory that holds `<name>/SKILL.md`, or `None` when the skill is stored under another name.
+fn named_skill_root(skill: &Skill) -> Option<JsString> {
+    skill
+        .file_path
+        .strip_suffix(JsString::from("/") + skill.name.clone() + "/SKILL.md")
+}
+
+fn most_common_skill_root(skills: &[&Skill]) -> Option<JsString> {
+    let mut counts = IndexMap::<JsString, usize>::new();
+    for root in skills.iter().filter_map(|skill| named_skill_root(skill)) {
+        *counts.entry(root).or_default() += 1;
+    }
+    counts.into_iter().max_by_key(|(_, count)| *count).map(|(root, _)| root)
+}
+
 fn escape_xml(text: &JsString) -> JsString {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 fn warning(message: impl Into<JsString>, path: &JsString) -> ResourceDiagnostic {
