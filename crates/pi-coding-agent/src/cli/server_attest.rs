@@ -123,7 +123,7 @@ enum Request {
     Root(RootRequest),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ProcessRequest {
     pub(super) pid: u32,

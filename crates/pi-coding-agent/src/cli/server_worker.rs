@@ -38,7 +38,7 @@ pub use process::{WorkerResume, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
 pub(crate) use project::{host_project_file, project_location, saved_project, valid_project_id};
 #[cfg(target_os = "linux")]
-pub(crate) use project::{project_mapping_row, project_owner_uid, read_projects_mapping, saved_project_summaries};
+pub(crate) use project::{project_owner_uid, read_projects_mapping, saved_project_summaries};
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);

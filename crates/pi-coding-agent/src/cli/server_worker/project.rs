@@ -35,7 +35,7 @@ pub(crate) fn read_projects_mapping() -> std::io::Result<String> {
 }
 
 /// The `(uid, root)` fields of `project`'s mapping row.
-pub(crate) fn project_mapping_row<'a>(mapping: &'a str, project: &str) -> Option<(&'a str, &'a str)> {
+fn project_mapping_row<'a>(mapping: &'a str, project: &str) -> Option<(&'a str, &'a str)> {
     mapping.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         if fields.next() != Some(project) {

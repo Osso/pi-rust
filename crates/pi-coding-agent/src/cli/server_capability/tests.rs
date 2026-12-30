@@ -636,7 +636,7 @@ async fn project_detached_runner_signs_only_for_its_reporting_session() {
 
     map_uid(uid);
     assert_eq!(probe().await["code"], "unknown_session", "no report");
-    let stale = js_json::js_json!({"projectRunners":[{"pid":runner.pid,"startTimeTicks":runner.start_time_ticks + 1}]});
+    let stale = js_json!({"projectRunners":[{"pid":runner.pid,"startTimeTicks":runner.start_time_ticks + 1}]});
     record_host_report(&worker, &stale).await;
     assert_eq!(probe().await["code"], "unknown_session", "wrong start time");
 

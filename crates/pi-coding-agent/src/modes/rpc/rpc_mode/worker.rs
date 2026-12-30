@@ -30,7 +30,7 @@ pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(
     Ok(())
 }
 
-pub(super) fn project_runner_report(session_id: &JsString) -> Option<JsValue> {
+pub(super) fn read_project_runner_report(session_id: &JsString) -> Option<JsValue> {
     if !crate::config::is_project_worker() {
         return None;
     }
@@ -39,7 +39,10 @@ pub(super) fn project_runner_report(session_id: &JsString) -> Option<JsValue> {
     match report {
         Ok(data) => data,
         Err(error) => {
-            eprintln!("pi worker: read detached runners for {session_id}: {error}");
+            eprintln!(
+                "pi worker: read detached runners for {}: {error}",
+                session_id.to_utf8_lossy()
+            );
             None
         }
     }

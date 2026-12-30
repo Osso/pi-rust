@@ -53,7 +53,7 @@ mod host {
             }
             worker.cwd.clone()
         };
-        let context = cwd.clone();
+        let context = cwd.to_utf8_lossy();
         let result = tokio::task::spawn_blocking(move || read_host_report(&cwd, &report))
             .await
             .unwrap_or_else(|error| Err(io::Error::other(error)));
