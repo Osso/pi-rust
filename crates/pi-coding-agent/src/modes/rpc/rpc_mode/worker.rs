@@ -30,6 +30,21 @@ pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(
     Ok(())
 }
 
+pub(super) fn project_runner_report(session_id: &JsString) -> Option<JsValue> {
+    if !crate::config::is_project_worker() {
+        return None;
+    }
+    use crate::cli::server_worker::{control_db_path, project_runners::read_local_report};
+    let report = control_db_path().and_then(|db| read_local_report(&db, session_id));
+    match report {
+        Ok(data) => data,
+        Err(error) => {
+            eprintln!("pi worker: read detached runners for {session_id}: {error}");
+            None
+        }
+    }
+}
+
 /// Binds the pipe the daemon bound before this process re-executed itself.
 pub(super) fn rebind_restarted_daemon_pipe(state: &RpcState) -> Result<(), CallbackError> {
     let binding = pi_js_compat::process_env::get(WORKER_PIPE_ENV);

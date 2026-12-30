@@ -45,6 +45,12 @@ pub(crate) fn project_mapping_row<'a>(mapping: &'a str, project: &str) -> Option
     })
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn project_owner_uid(mapping: &str, project: &str) -> Option<u32> {
+    let (uid, _) = project_mapping_row(mapping, project)?;
+    uid.parse().ok()
+}
+
 /// The host file behind a project file recorded at its in-sandbox `/home/osso/<project>` path.
 /// Symlinks are resolved, and the result must stay under the project's mapped root.
 pub(crate) fn host_project_file(project: &str, path: &JsString) -> Result<JsString, JsString> {

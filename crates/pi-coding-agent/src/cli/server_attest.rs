@@ -1,6 +1,6 @@
 //! Linux session process attestation over a dedicated abstract socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener as StdUnixListener};
@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::cli::server_command::ServerState;
+use crate::cli::server_command::{ServerState, SharedWorker};
 use crate::cli::server_hub_requests::HubRequest;
 use crate::core::runtime_process::{ProcessIdentity, read_live_process_parent};
 use crate::core::session_control_db::{
@@ -394,14 +394,45 @@ fn chain_is_live(chain: &ProcessChain) -> bool {
         .all(|(identity, parent)| read_live_process_parent(identity.pid).as_ref() == Some(&(identity.clone(), *parent)))
 }
 
-/// Project workers own their metadata; the host can attest only their live registration.
-pub(super) fn live_worker_session(request: ProcessRequest, workers: &WorkerSnapshot) -> Option<JsString> {
-    let registered = workers()
-        .into_iter()
-        .map(|(process, id)| ((process.pid, process.start_time_ticks), id))
-        .collect();
-    let (id, chain) = match_ancestor(request, &registered)?;
-    chain_is_live(&chain).then(|| id.clone())
+/// Project signing accepts runner reports only for the lifetime of their worker registration.
+pub(super) fn project_process_session(
+    request: ProcessRequest,
+    state: &ServerState,
+) -> Option<(JsString, SharedWorker)> {
+    let workers = state.workers.lock().expect("server worker map lock").clone();
+    let (live, runners) = project_processes(&workers);
+    // A report must not override the ancestry of a registered worker.
+    let matched = match_ancestor(request, &live).or_else(|| match_ancestor(request, &runners))?;
+    let (id, chain) = matched;
+    if !chain_is_live(&chain) {
+        return None;
+    }
+    Some((id.clone(), Arc::clone(workers.get(id)?)))
+}
+
+fn project_processes(
+    workers: &indexmap::IndexMap<JsString, SharedWorker>,
+) -> (RegisteredProcesses, RegisteredProcesses) {
+    let mut live = RegisteredProcesses::new();
+    let mut runners = RegisteredProcesses::new();
+    let mut conflicting = HashSet::new();
+    for (id, worker) in workers {
+        let worker = worker.lock().expect("worker state lock");
+        if id.is_empty() || &worker.session_id != id || worker.session_path.is_none() {
+            continue;
+        }
+        if let Some(process) = &worker.process_identity {
+            live.insert((process.pid, process.start_time_ticks), id.clone());
+        }
+        for runner in &worker.project_runners {
+            let key = (runner.pid, runner.start_time_ticks);
+            if runners.insert(key, id.clone()).is_some() {
+                conflicting.insert(key);
+            }
+        }
+    }
+    runners.retain(|key, _| !conflicting.contains(key));
+    (live, runners)
 }
 
 fn match_ancestor(request: ProcessRequest, registered: &RegisteredProcesses) -> Option<(&JsString, ProcessChain)> {

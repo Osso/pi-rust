@@ -609,6 +609,79 @@ async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
 }
 
 #[tokio::test]
+async fn project_detached_runner_signs_only_for_its_reporting_session() {
+    use crate::cli::server_worker::project_runners::{read_local_report, record_host_report};
+    use crate::core::session_control_db::serialize_process_identity;
+    use pi_js_compat::js_json;
+
+    if !run_with_project_mapping() {
+        return;
+    }
+    // The outer test process is the runner. This requester is its child, not a child of the worker.
+    let runner_pid = rustix::process::getppid().unwrap().as_raw_nonzero().get() as u32;
+    let runner = read_process_identity(runner_pid).unwrap();
+    let mut worker_process = tokio::process::Command::new("sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let fixture = fixture_for(false, true);
+    register_fixture_worker(&fixture.state, "root", worker_process.id().unwrap(), true);
+    let root = JsString::from("root");
+    let worker = fixture.state.workers.lock().unwrap()[&root].clone();
+    let uid = rustix::process::getuid().as_raw();
+    let mapping = std::env::var_os("PI_PROJECTS_MAPPING").unwrap();
+    let map_uid = |owner| std::fs::write(&mapping, format!("alpha {owner} /alpha\n")).unwrap();
+    let probe = || sign(&fixture, "niri", json!({"action":"probe"}));
+
+    map_uid(uid);
+    assert_eq!(probe().await["code"], "unknown_session", "no report");
+    let stale = js_json::js_json!({"projectRunners":[{"pid":runner.pid,"startTimeTicks":runner.start_time_ticks + 1}]});
+    record_host_report(&worker, &stale).await;
+    assert_eq!(probe().await["code"], "unknown_session", "wrong start time");
+
+    let private_db: JsString = fixture._dir.path().join("project.sqlite").to_str().unwrap().into();
+    with_control_db(&private_db, |conn| {
+        conn.execute("INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES ('/runner.jsonl','pyrun-1',?, 'now')", [json!({"agentType":"background","detached":true}).to_string()])?;
+        conn.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity,owner_session_id) VALUES ('/runner.jsonl','pyrun-1',?,'sibling')", [serialize_process_identity(&runner)])?;
+        Ok(())
+    }).unwrap();
+    assert!(
+        read_local_report(&private_db, &root).unwrap().is_none(),
+        "another session's runner"
+    );
+    assert_eq!(probe().await["code"], "unknown_session");
+    with_control_db(&private_db, |conn| {
+        conn.execute("UPDATE multi_agent_runtime_owners SET owner_session_id='root'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let report = read_local_report(&private_db, &root).unwrap().unwrap();
+    map_uid(uid + 2);
+    record_host_report(&worker, &report).await;
+    map_uid(uid);
+    assert_eq!(
+        probe().await["code"],
+        "unknown_session",
+        "wrong runner UID at bind time"
+    );
+
+    record_host_report(&worker, &report).await;
+    let key = key_fingerprint(&fixture.name).await.unwrap();
+    let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
+    let reply = probe().await;
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public);
+    assert_eq!(payload["sessionId"], "root");
+    assert_eq!(payload["rootRef"], "test-host/root");
+    fixture.allowed.store(false, Ordering::SeqCst);
+    assert_eq!(probe().await["code"], "not_allowed");
+
+    fixture.state.workers.lock().unwrap().shift_remove(&root);
+    assert_eq!(probe().await["code"], "unknown_session", "registration removed");
+    worker_process.kill().await.unwrap();
+}
+
+#[tokio::test]
 async fn each_token_has_a_fresh_nonce() {
     let fixture = fixture(true);
     let first = sign(&fixture, "browser", browser_op()).await;

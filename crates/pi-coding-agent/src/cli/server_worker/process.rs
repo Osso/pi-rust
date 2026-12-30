@@ -283,6 +283,8 @@ pub(super) fn build_worker_state(
         spawn_error: false,
         pid: None,
         process_identity: None,
+        #[cfg(target_os = "linux")]
+        project_runners: Vec::new(),
         message_updates: MessageUpdateThrottle::default(),
     }))
 }

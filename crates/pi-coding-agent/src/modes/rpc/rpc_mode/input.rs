@@ -346,7 +346,8 @@ async fn dispatch_worker_or_session_command(
                 crate::core::extensions::types::restore_worker_resume_schedule(session.session_id());
             }
             session.refresh_daemon_worker_tools()?;
-            command_response(command, true, None).map(Some)
+            let report = super::worker::project_runner_report(&session.session_id());
+            command_response(command, true, report.map(|data| ("data", data))).map(Some)
         }
         #[cfg(target_os = "linux")]
         "receive_project_mail" if crate::config::is_project_worker() => {

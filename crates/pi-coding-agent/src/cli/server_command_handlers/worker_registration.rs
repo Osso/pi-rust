@@ -212,19 +212,7 @@ pub(super) async fn verify_worker_start(
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
-    let computer_use = (worker.lock().expect("worker state lock").request_queue.as_ref()).map(|q| q.computer_use);
-    if let Some(computer_use) = computer_use {
-        let mut bind = rpc_command_frame("bind_worker_pipe");
-        bind.insert("computerUse".into(), JsValue::Bool(computer_use));
-        bind.insert(
-            "scheduledResume".into(),
-            JsValue::Bool(has_scheduled_resume(resume_session_id)?),
-        );
-        let bound = rpc_command_until_exit(worker, bind).await?;
-        if bound["success"].as_bool() != Some(true) {
-            return Err(worker_startup_error(&bound));
-        }
-    }
+    bind_starting_worker(worker, resume_session_id).await?;
     let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
     let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
     if worker.lock().expect("worker state lock").project_worker {
@@ -233,6 +221,26 @@ pub(super) async fn verify_worker_start(
     }
     worker.lock().expect("worker state lock").session_path = session_path;
     Ok(session_id)
+}
+
+async fn bind_starting_worker(worker: &SharedWorker, resume_session_id: Option<&JsString>) -> Result<(), JsString> {
+    let computer_use = (worker.lock().expect("worker state lock").request_queue.as_ref()).map(|q| q.computer_use);
+    let Some(computer_use) = computer_use else {
+        return Ok(());
+    };
+    let mut bind = rpc_command_frame("bind_worker_pipe");
+    bind.insert("computerUse".into(), JsValue::Bool(computer_use));
+    bind.insert(
+        "scheduledResume".into(),
+        JsValue::Bool(has_scheduled_resume(resume_session_id)?),
+    );
+    let bound = rpc_command_until_exit(worker, bind).await?;
+    if bound["success"].as_bool() != Some(true) {
+        return Err(worker_startup_error(&bound));
+    }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_worker::project_runners::record_host_report(worker, &bound["data"]).await;
+    Ok(())
 }
 
 pub(super) fn read_worker_start_state(

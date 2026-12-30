@@ -334,6 +334,9 @@ pub struct Worker {
     pub pid: Option<u32>,
     /// Kernel start-time identity captured at spawn, not reconstructed from a later PID.
     pub process_identity: Option<crate::core::runtime_process::ProcessIdentity>,
+    /// Host identities of detached runners reported by this project worker when it bound its pipe.
+    #[cfg(target_os = "linux")]
+    pub project_runners: Vec<crate::core::runtime_process::ProcessIdentity>,
     pub stdin: Option<Arc<AsyncMutex<ChildStdin>>>,
     pub session_id: JsString,
     pub session_path: Option<JsString>,

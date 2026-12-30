@@ -17,7 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
-use super::server_attest::{ProcessRequest, WorkerSnapshot, live_worker_session, resolve_process, worker_snapshot};
+use super::server_attest::{ProcessRequest, project_process_session, resolve_process, worker_snapshot};
 use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation, random_nonce};
 use super::server_command::ServerState;
 use super::server_daemon::project_models::{Relay, bind_relay};
@@ -308,14 +308,14 @@ async fn attest(
         pid,
         start_time: identity.start_time_ticks,
     };
-    let workers = worker_snapshot(Arc::clone(&signer.state));
     if let Some(uid) = project_uid {
         let state = Arc::clone(&signer.state);
         let host = signer.host.clone();
-        return tokio::task::spawn_blocking(move || project_session(request, &workers, &state, uid, &host, deploy))
+        return tokio::task::spawn_blocking(move || project_session(request, &state, uid, &host, deploy))
             .await
             .map_err(|error| error.to_string());
     }
+    let workers = worker_snapshot(Arc::clone(&signer.state));
     let db = signer.db.clone();
     let reply = tokio::task::spawn_blocking(move || resolve_process(request, &db, &workers))
         .await
@@ -357,13 +357,12 @@ fn deploy_project_id(state: &ServerState, session: &JsString, uid: u32) -> Optio
 
 fn project_session(
     request: ProcessRequest,
-    workers: &WorkerSnapshot,
     state: &ServerState,
     uid: u32,
     host: &str,
     deploy: bool,
 ) -> Option<AttestedSession> {
-    let session = live_worker_session(request, workers)?;
+    let (session, attested_worker) = project_process_session(request, state)?;
     let deploy_project = if deploy {
         Some(deploy_project_id(state, &session, uid)?)
     } else {
@@ -371,6 +370,9 @@ fn project_session(
         None
     };
     let worker = super::server_command_handlers::find_worker(state, &session)?;
+    if !Arc::ptr_eq(&worker, &attested_worker) {
+        return None;
+    }
     let worker = worker.lock().expect("worker lock");
     let id = session.to_utf8_lossy();
     let label = worker.name.as_ref().unwrap_or(&session).to_utf8_lossy();

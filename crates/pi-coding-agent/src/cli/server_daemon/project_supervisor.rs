@@ -3,7 +3,7 @@ use super::{
     ServerState,
     project_models::{Relay, bind_relay},
 };
-use crate::cli::server_worker::{control_db_path, project_location, project_mapping_row, read_projects_mapping};
+use crate::cli::server_worker::{control_db_path, project_location, project_owner_uid, read_projects_mapping};
 use crate::core::session_control_db::{SupervisorRequestKind, SupervisorResponse};
 use crate::supervisor::client::{
     RequestSupervisorDecisionInput, SupervisorClientDependencies, request_supervisor_decision_with_dependencies,
@@ -82,8 +82,7 @@ pub(in crate::cli) fn registered_project(state: &ServerState, id: &JsString) -> 
 }
 
 fn authorized(mapping: &str, project: &str, uid: u32) -> bool {
-    let owner = project_mapping_row(mapping, project).and_then(|(owner, _)| owner.parse::<u32>().ok());
-    owner == Some(uid)
+    project_owner_uid(mapping, project) == Some(uid)
 }
 
 pub(in crate::cli) fn authenticate(
