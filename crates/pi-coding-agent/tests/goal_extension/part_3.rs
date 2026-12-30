@@ -629,17 +629,36 @@ async fn session_goal_reports_permanent_provider_error_when_retry_disabled() {
 
 #[tokio::test(start_paused = true)]
 async fn goal_provider_retry_permanent_error_still_skips() {
-    let harness = retry_harness("provider-retry-permanent").await;
+    for error in ["401 invalid_api_key", "402 insufficient_quota: your balance is empty"] {
+        let harness = retry_harness("provider-retry-permanent").await;
+        harness.run_agent_end(vec![provider_error(error, None)]).await;
+        advance_retry_seconds(1).await;
+        assert_retry_status(
+            &harness,
+            "Goal continuation skipped: the model turn ended with an error.",
+        );
+        advance_retry_seconds(1800).await;
+        assert_retry_count(&harness, 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_waits_for_the_stated_reset_of_a_usage_limit() {
+    let harness = retry_harness("provider-retry-usage-limit").await;
     harness
-        .run_agent_end(vec![provider_error("401 invalid_api_key", None)])
+        .run_agent_end(vec![provider_error(
+            "You have hit your ChatGPT usage limit (pro plan). Try again in ~95 min.",
+            None,
+        )])
         .await;
-    advance_retry_seconds(1).await;
     assert_retry_status(
         &harness,
-        "Goal continuation skipped: the model turn ended with an error.",
+        "Goal continuation paused: provider limited or unavailable; retrying in 95m 0s",
     );
-    advance_retry_seconds(1800).await;
+    advance_retry_seconds(95 * 60 - 1).await;
     assert_retry_count(&harness, 0);
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 1);
 }
 
 #[tokio::test(start_paused = true)]

@@ -11,7 +11,7 @@ use crate::utils::provider_retry::{ProviderErrorHeaders, ProviderRequestError};
 
 pub use crate::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
 
-const RETRY_AFTER_TEXT_PATTERN: &str = r"\b(?:(?:try again|retry) in|reset after)\s+(?=\d+\s*[hm]|\d+(?:\.\d+)?\s*s)(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?\s*(?:(\d+(?:\.\d+)?)\s*s)?\b";
+const RETRY_AFTER_TEXT_PATTERN: &str = r"\b(?:(?:try again|retry) in|reset after)\s+~?(?=\d+\s*[hm]|\d+(?:\.\d+)?\s*s)(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in(?:ute)?s?)?)?\s*(?:(\d+(?:\.\d+)?)\s*s)?\b";
 const RETRY_INFO_DELAY_PATTERN: &str = r#""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s""#;
 
 fn retry_after_text_pattern() -> &'static JsRegex {

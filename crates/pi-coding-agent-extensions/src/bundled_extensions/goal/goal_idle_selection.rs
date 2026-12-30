@@ -48,11 +48,11 @@ where
     if let Some(message) = find_last_assistant_message(options.event)
         && message.stop_reason == StopReason::Error
     {
-        if is_temporary_provider_error(message) {
-            let delay = message
-                .retry_after_ms
-                .filter(|ms| ms.is_finite() && *ms > 0.0)
-                .or_else(|| get_retry_after_ms_from_text(message.error_message.as_ref()));
+        let delay = message
+            .retry_after_ms
+            .filter(|ms| ms.is_finite() && *ms > 0.0)
+            .or_else(|| get_retry_after_ms_from_text(message.error_message.as_ref()));
+        if is_temporary_provider_error(message, delay) {
             (options.schedule_retry)(goal, GoalRetry::Provider(delay))?;
         } else {
             (options.clear_retry)();
@@ -69,10 +69,12 @@ where
     Ok(Some(goal))
 }
 
-/// Limits, account cooldowns, lost connections and server errors end by themselves.
-fn is_temporary_provider_error(message: &AssistantMessage) -> bool {
+/// Limits, account cooldowns, lost connections and server errors end by themselves. A used-up quota
+/// does so only when the provider states its reset; an empty balance has none.
+fn is_temporary_provider_error(message: &AssistantMessage, reported_delay: Option<f64>) -> bool {
     let classification = classify_provider_error(message);
-    if classification.retryable || classification.rate_limited {
+    let quota_resets = classification.quota_exhausted && reported_delay.is_some();
+    if classification.retryable || classification.rate_limited || quota_resets {
         return true;
     }
     if classification.kind == ProviderErrorKind::NonRetryable {
