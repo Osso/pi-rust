@@ -35,6 +35,8 @@ const READ_FILES_OPEN: &str = "\n\n<read-files>\n";
 const READ_FILES_CLOSE: &str = "\n</read-files>";
 const MODIFIED_FILES_OPEN: &str = "\n\n<modified-files>\n";
 const MODIFIED_FILES_CLOSE: &str = "\n</modified-files>";
+pub(super) const USER_MESSAGES_OPEN: &str = "\n\n<user-messages>\nThe user's own typed messages, copied by the runtime, oldest first. A later one can replace an earlier one.\n";
+pub(super) const USER_MESSAGES_CLOSE: &str = "\n</user-messages>";
 
 /// File paths touched by a session branch or compaction range.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,12 +133,13 @@ fn retain_recent_paths(paths: Vec<JsString>) -> Vec<JsString> {
     paths.into_iter().skip(first_kept).collect()
 }
 
-/// Remove the trailing file-operation suffix before carrying a summary forward.
-pub fn strip_file_operations(summary: &JsString) -> JsString {
+/// Remove the trailing blocks that the runtime appended before carrying a summary forward.
+pub fn strip_runtime_blocks(summary: &JsString) -> JsString {
     let mut stripped = summary.clone();
     for (opening, closing) in [
         (MODIFIED_FILES_OPEN, MODIFIED_FILES_CLOSE),
         (READ_FILES_OPEN, READ_FILES_CLOSE),
+        (USER_MESSAGES_OPEN, USER_MESSAGES_CLOSE),
     ] {
         if !stripped.ends_with(closing) {
             continue;

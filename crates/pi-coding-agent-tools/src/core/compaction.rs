@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 pub use self::utils::{
     FileLists, FileOperations, MAX_SUMMARY_FILE_LIST_ENTRIES, SUMMARIZATION_SYSTEM_PROMPT, add_summary_file_ops,
     compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations, serialize_conversation,
-    strip_file_operations, summarization_failure_reason,
+    strip_runtime_blocks, summarization_failure_reason,
 };
 use crate::core::session_manager::{
     CompactionEntry, KnownSessionEntry, LeafSelection, SessionEntry, build_session_context,
@@ -43,6 +43,8 @@ use crate::core::session_manager::{
 pub struct CompactionDetails {
     pub read_files: Vec<JsString>,
     pub modified_files: Vec<JsString>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_messages: Vec<TypedUserMessage>,
 }
 
 /// Runtime source used for a compaction, for logging.
@@ -471,11 +473,13 @@ pub fn find_cut_point(
 }
 
 mod summary;
+mod user_messages;
 pub(crate) use summary::complete_summary_once;
 pub use summary::{
     CachedSummaryRequest, CompactionSummaryOptions, GenerateSummaryOptions, MaterializeCompactionSummaryOptions,
     MaterializeCompactionSummaryResult, compact, generate_summary, materialize_compaction_summary,
 };
+pub use user_messages::TypedUserMessage;
 
 /// Data prepared for compaction, before any LLM call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -495,6 +499,9 @@ pub struct CompactionPreparation {
     pub previous_summary: Option<JsString>,
     /// File operations extracted from `messages_to_summarize`.
     pub file_ops: FileOperations,
+    /// What the user typed, up to the first kept entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_messages: Vec<TypedUserMessage>,
     pub settings: CompactionSettings,
 }
 
@@ -528,6 +535,9 @@ pub fn prepare_compaction(
 
     let mut file_ops = create_file_ops();
     let has_new_history = !messages_to_summarize.is_empty();
+    let mut user_messages = previous_compaction.as_ref().map_or_else(Vec::new, |(entry, _)| {
+        user_messages::stored_user_messages(entry.details.as_deref())
+    });
     let previous_summary = previous_compaction
         .map(|(entry, _)| reuse_previous_summary(&entry, has_new_history, &mut file_ops))
         .transpose()?;
@@ -537,6 +547,11 @@ pub fn prepare_compaction(
         cut_point.first_kept_entry_index,
         &mut file_ops,
     )?;
+    user_messages.extend(
+        path_entries[boundary_start..cut_point.first_kept_entry_index]
+            .iter()
+            .filter_map(user_messages::typed_user_message),
+    );
     Ok(Some(CompactionPreparation {
         first_kept_entry_id,
         messages_to_summarize,
@@ -545,6 +560,7 @@ pub fn prepare_compaction(
         tokens_before,
         previous_summary,
         file_ops,
+        user_messages: user_messages::retain_recent_messages(user_messages),
         settings,
     }))
 }
@@ -618,7 +634,8 @@ fn reuse_previous_summary(
         return Ok(entry.summary.clone());
     }
     let lists = compute_file_lists(file_ops);
-    let suffix = format_file_operations(&lists.read_files, &lists.modified_files);
+    let suffix = user_messages::format_user_messages(&user_messages::stored_user_messages(entry.details.as_deref()))
+        + format_file_operations(&lists.read_files, &lists.modified_files);
     Ok(entry
         .summary
         .strip_suffix(suffix)

@@ -1,5 +1,6 @@
 //! Summary requests, response handling and compaction summary generation.
 
+use super::user_messages::format_user_messages;
 use super::utils::CONSTRAINT_SOURCE_RULE;
 use super::*;
 
@@ -318,6 +319,7 @@ const CONTINUATION_SUMMARIZATION_GUIDANCE: &str = "Continuation rules:
 - Represent ambiguity or missing intent explicitly rather than inventing a goal, assignment, or authorization.
 - Preserve user-stated goals and constraints, reasons for decisions, current status, unresolved blockers, next steps, and exact artifacts needed to continue.
 - Prefer the latest confirmed state over superseded state. Record unresolved contradictions explicitly.
+- The runtime adds the user's typed messages (`<user-messages>`) and the file lists after your summary. Do not copy these blocks; state which requirements in them still apply and which a later message replaced.
 - Do not invent completion, evidence, file changes, commands, test results, or deployment state.
 - Prioritize the current task, then parked tasks, then only earlier history needed to continue.";
 
@@ -635,7 +637,7 @@ async fn generate_split_turn_summary(
         preparation
             .previous_summary
             .as_ref()
-            .map_or_else(|| JsString::from("No prior history."), strip_file_operations)
+            .map_or_else(|| JsString::from("No prior history."), strip_runtime_blocks)
     } else {
         generate_summary(&build_history_summary_options(preparation, options)).await?
     };
@@ -680,7 +682,9 @@ pub async fn compact(
     let started_at = now_millis();
     let summary_result = generate_compaction_summary(preparation, options).await?;
     let file_lists = compute_file_lists(&preparation.file_ops);
-    let summary = summary_result + format_file_operations(&file_lists.read_files, &file_lists.modified_files);
+    let summary = summary_result
+        + format_user_messages(&preparation.user_messages)
+        + format_file_operations(&file_lists.read_files, &file_lists.modified_files);
 
     if preparation.first_kept_entry_id.is_empty() {
         return Err(CompactionError::new(
@@ -702,14 +706,18 @@ pub async fn compact(
             model: model.id.clone(),
         }),
         provider_native: None,
-        details: Some(compaction_details_value(file_lists)?),
+        details: Some(compaction_details_value(file_lists, &preparation.user_messages)?),
     })
 }
 
-fn compaction_details_value(file_lists: FileLists) -> Result<Value, CompactionError> {
+fn compaction_details_value(
+    file_lists: FileLists,
+    user_messages: &[TypedUserMessage],
+) -> Result<Value, CompactionError> {
     pi_js_compat::js_json::to_value(&CompactionDetails {
         read_files: file_lists.read_files,
         modified_files: file_lists.modified_files,
+        user_messages: user_messages.to_vec(),
     })
     .map_err(|failure| CompactionError::new(failure.to_string()))
 }

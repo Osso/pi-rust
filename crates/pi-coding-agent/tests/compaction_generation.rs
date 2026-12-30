@@ -170,6 +170,7 @@ fn preparation() -> CompactionPreparation {
         tokens_before: 42_000.0,
         previous_summary: None,
         file_ops,
+        user_messages: Vec::new(),
         settings: CompactionSettings {
             threshold_tokens: None,
             enabled: true,
