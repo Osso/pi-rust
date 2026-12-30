@@ -454,7 +454,7 @@ fn publish_accepted_steering(
     Ok(AgentSteeringRequestResult::Ok { agent, message })
 }
 
-pub fn steer_agent(
+pub async fn steer_agent(
     store: &Arc<MultiAgentStore>,
     runtime_handles: &MultiAgentRuntimeHandles,
     params: &SteerAgentParams,
@@ -463,6 +463,19 @@ pub fn steer_agent(
     let Some(binding) = read_steering_binding(store, ctx)? else {
         return Ok(steering_identity_unavailable(params));
     };
+    if let Some(agent) = store
+        .get_agent(&params.agent_id)
+        .filter(|agent| is_active_lifecycle(agent.lifecycle))
+        && let Some(transcript) = &agent.transcript
+        && let Some(host) = &transcript.host
+        && let Some(reason) = super::mailbox_runtime::check_remote_session(host, &transcript.session_id, ctx).await?
+    {
+        return Ok(steering_tool_result(steering_rejected(
+            &agent,
+            &params.message,
+            &reason.to_utf8_lossy(),
+        )));
+    }
     let steered = request_agent_steering(
         store,
         &AgentSteeringRequest {

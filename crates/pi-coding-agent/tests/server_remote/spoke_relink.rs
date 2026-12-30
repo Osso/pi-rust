@@ -141,6 +141,30 @@ impl LinkedPair {
         parent_and_child(&mut self.model).await
     }
 
+    async fn delete_spoke_child(&mut self) {
+        use pi_coding_agent::core::session_control_db::list_active_session_metadata_by_id;
+        use pi_coding_agent::core::session_delete::{SessionDeleteResult, delete_session_tree};
+        let manifest = self.spoke_machine.path("agent/server-sessions.json");
+        let owned: Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+        let id = owned[0]["sessionId"].as_str().unwrap();
+        let db = self.spoke_machine.path("state/control.sqlite");
+        let db = db.to_str().unwrap().into();
+        let rows = list_active_session_metadata_by_id(&db, &id.into()).unwrap();
+        let attached = self
+            .spoke_client
+            .checked("attach_session", json!({"sessionId":id,"mode":"observe"}))
+            .await;
+        self.spoke_client
+            .checked(
+                "stop_session",
+                json!({"sessionId":id,"runtimeInstanceId":attached["runtimeInstanceId"]}),
+            )
+            .await;
+        // The public session directory deliberately hides remote children.
+        let deleted = delete_session_tree(&rows[0].session_path, Some(&db)).await;
+        assert!(matches!(deleted, SessionDeleteResult::Success { .. }), "{deleted:?}");
+    }
+
     async fn finish_child_and_parent(mut self, child: ModelRequest) {
         let parent = self.finish_child(child).await;
         parent
@@ -198,6 +222,37 @@ async fn steer_agent_reaches_a_remote_child_by_agent_id() {
 #[tokio::test]
 async fn send_agent_message_reaches_a_remote_child_by_agent_id() {
     remote_child_receives_mail("send_agent_message", "toAgentId", "MAIL-THE-REMOTE-CHILD").await;
+}
+
+#[tokio::test]
+async fn agent_id_mail_and_steering_reject_a_deleted_remote_session() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (mut parent, child) = pair.spawn_remote_child().await;
+    let id = spawned_agent_id(&parent);
+    pair.delete_spoke_child().await;
+    drop(child);
+
+    let mut results = Vec::new();
+    for (tool, params) in [
+        ("steer_agent", json!({"agentId":id,"message":"steer deleted child"})),
+        (
+            "send_agent_message",
+            json!({"toAgentId":id,"body":"mail deleted child"}),
+        ),
+    ] {
+        parent.respond(None, tool, params).await;
+        parent = pair.model.next().await;
+        assert!(is_parent(&parent));
+        results.push(last_message(&parent));
+    }
+    assert!(
+        results.iter().all(|text| text.contains("unknown_session")),
+        "{results:?}"
+    );
+    parent
+        .respond(Some("The child is gone."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
 }
 
 const ASK_TEXT: &str = "Which remote fixture value should I use?";

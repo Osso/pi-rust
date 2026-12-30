@@ -105,8 +105,8 @@ pub async fn send_agent_message(
         return Ok(route_error_result(store, params, sender, reason));
     }
     if is_remote_session_message(params)
-        && let Some(ctx) = ctx
-        && let Some(reason) = check_remote_session(params, ctx).await?
+        && let (Some(host), Some(id)) = (params.to_host.as_ref(), params.to_session_id.as_ref())
+        && let Some(reason) = check_remote_session(host, id, ctx).await?
     {
         return Ok(route_error_result(store, params, sender, reason));
     }
@@ -115,25 +115,22 @@ pub async fn send_agent_message(
     {
         return send_main_runtime_session_message(store, params, ctx, on_session_message_sent);
     }
-    send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
+    send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent).await
 }
 
 /// Ordinary workers enqueue in their own store. Check the destination over the daemon pipe first.
-async fn check_remote_session(
-    params: &SendAgentMessageParams,
-    ctx: &ExtensionContext,
+pub(super) async fn check_remote_session(
+    host: &JsString,
+    session_id: &JsString,
+    ctx: Option<&ExtensionContext>,
 ) -> Result<Option<JsString>, HandlerError> {
-    let Some(host) = params
-        .to_host
-        .as_ref()
-        .filter(|h| !h.units().contains(&u16::from(b'@')))
-    else {
+    let Some(ctx) = ctx.filter(|_| !host.units().contains(&u16::from(b'@'))) else {
         return Ok(None);
     };
     let Some(rpc) = ctx.hub_worker_rpc()? else {
         return Ok(None);
     };
-    let payload = json!({"toHost":host,"recipientSessionId":params.to_session_id});
+    let payload = json!({"toHost":host,"recipientSessionId":session_id});
     Ok(rpc.request("hub_check_mailbox_session", payload).await.err())
 }
 
@@ -241,7 +238,7 @@ fn blocking_open_question(
     Ok(questions.into_iter().find(|question| question.blocking))
 }
 
-fn send_agent_message_from_current_sender(
+async fn send_agent_message_from_current_sender(
     store: &Arc<MultiAgentStore>,
     params: &SendAgentMessageParams,
     ctx: Option<&ExtensionContext>,
@@ -266,7 +263,7 @@ fn send_agent_message_from_current_sender(
     }
     match send_mailbox_message_as(store, &sender_id, params)? {
         crate::core::multi_agent_store::MailboxMessageCommandResult::Ok { agent, message } => {
-            deliver_sent_agent_message(store, &agent, &message, params, ctx, on_session_message_sent)
+            deliver_sent_agent_message(store, &agent, &message, params, ctx, on_session_message_sent).await
         }
         other => Ok(mailbox_send_failure_result(&other, &sender_id, params)),
     }
@@ -368,7 +365,7 @@ fn validate_explicit_runtime_target(
     )))
 }
 
-fn deliver_sent_agent_message(
+async fn deliver_sent_agent_message(
     store: &Arc<MultiAgentStore>,
     agent: &AgentSnapshot,
     message: &AgentMailboxMessage,
@@ -388,6 +385,11 @@ fn deliver_sent_agent_message(
         .flatten();
     let delivered = match (params.to_session_id.as_ref(), &remote_child) {
         (None, Some(target)) => {
+            if let Some(host) = &target.host
+                && let Some(reason) = check_remote_session(host, &target.session_id, ctx).await?
+            {
+                return undelivered_message_result(store, agent, message, params, reason);
+            }
             enqueue_runtime_session_message(store, message, &target.session_id, ctx, None, target.host.clone())?
         }
         (Some(to_session_id), _) => enqueue_runtime_session_message(
@@ -401,7 +403,13 @@ fn deliver_sent_agent_message(
         (None, None) => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
     };
     if !delivered {
-        return undelivered_message_result(store, agent, message, params);
+        return undelivered_message_result(
+            store,
+            agent,
+            message,
+            params,
+            "runtime mailbox transport is unavailable.",
+        );
     }
     if let (Some(to_session_id), Some(callback)) = (params.to_session_id.as_ref(), on_session_message_sent) {
         callback(message, to_session_id)?;
@@ -423,6 +431,7 @@ fn undelivered_message_result(
     agent: &AgentSnapshot,
     message: &AgentMailboxMessage,
     params: &SendAgentMessageParams,
+    reason: impl Into<JsString>,
 ) -> Result<AgentToolResult, HandlerError> {
     let failed_message = mark_failed_mailbox_transport_message(store, message)?;
     let prefix = if params.to_session_id.is_some() {
@@ -432,7 +441,8 @@ fn undelivered_message_result(
     };
     let error = JsString::from(prefix)
         + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
-        + ": runtime mailbox transport is unavailable.";
+        + ": "
+        + &reason.into();
     Ok(error_tool_result(
         error,
         json!({"agent": agent, "message": failed_message}),
