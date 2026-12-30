@@ -206,6 +206,29 @@ async fn sdk_sse_error_with_empty_message_uses_serialized_error() {
     );
 }
 
+async fn sent_prompt_cache_key(system_prompt: &str, stream: Value) -> Value {
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::json(500, r#"{"error":{"message":"stop"}}"#)]);
+    let options = stream_options(&stream, &json!({}), fetch.clone(), None);
+    let model = serde_json::from_value(base_model("openai", "gpt-5.5", false)).expect("model");
+    let context =
+        json!({"systemPrompt": system_prompt, "messages": [{"role": "user", "content": "hi", "timestamp": 1}]});
+    let context = serde_json::from_value(context).expect("context");
+    collect_stream(self::stream(model, context, options)).await;
+    let body = fetch.requests()[0].body.clone().expect("request body");
+    serde_json::from_slice::<Value>(body.as_ref()).expect("body json")["prompt_cache_key"].clone()
+}
+
+#[tokio::test]
+async fn sessions_with_equal_instructions_share_a_prompt_cache_key() {
+    let session = |id: &str| json!({"maxRetries": 0, "sessionId": id});
+    let first = sent_prompt_cache_key("Explore", session("one")).await;
+    assert_eq!(first.as_str().map(str::len), Some(64));
+    assert_eq!(sent_prompt_cache_key("Explore", session("two")).await, first);
+    assert_ne!(sent_prompt_cache_key("Implement", session("one")).await, first);
+    let uncached = json!({"maxRetries": 0, "sessionId": "one", "cacheRetention": "none"});
+    assert_eq!(sent_prompt_cache_key("Explore", uncached).await, Value::Null);
+}
+
 /// Thinking off (no requested effort) still tells a reasoning model to skip reasoning: the model's
 /// `off` mapping, else `"none"`; an explicit null mapping omits `reasoning` (QA r70).
 #[tokio::test]

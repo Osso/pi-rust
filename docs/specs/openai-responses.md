@@ -14,6 +14,7 @@ The direct Azure OpenAI adapter is not part of this contract. See the [direct-pr
 - [x] Clear a streamed image preview when an image-generation item or terminal response output reports failure.
 - [x] For every `response.incomplete`, finalize response metadata and set `length` before checking the reason; return an error for reasons other than `max_output_tokens`, even when status is absent.
 - [x] After a successful terminal event, drop unfinished tool calls only for `length`; otherwise return the frozen unfinished-call error.
+- [x] When a request has a session ID and caching is not off, `prompt_cache_key` is the hash of the system prompt and tools, so sessions with equal instructions share the provider cache. The provider finds a cached prefix only under the same key (measured 2026-12-30). Test: `sessions_with_equal_instructions_share_a_prompt_cache_key`.
 - [x] Send `session-id` and `x-client-request-id` for nonempty cache-affinity session IDs, unless compat disables `session-id`.
 - [x] End SSE iteration without yielding a partial frame when the transport rejects with an `AbortError` object or an object whose message contains `FetchRequestCanceledException`, even without a caller abort signal. A bare string with that marker is not an abort.
 - [x] Defer the blank line from the second CR in a `\r\r` SSE frame terminator until another framed segment or clean EOF resolves it. Do not yield that pending frame on body-read rejection. A `\n\n` frame already yielded stays delivered.

@@ -5,7 +5,6 @@ use pi_js_compat::js_json::{JsObject, JsValue};
 use std::sync::Arc;
 
 use crate::api::lazy::{LazyApi, lazy_api};
-use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
     OpenAIResponsesStreamOptions, ResponsesFailure, append_reasoning_params, convert_responses_messages,
     convert_responses_tools, open_responses_stream, process_responses_stream, push_responses_done, scale_usage_cost,
@@ -112,7 +111,7 @@ pub fn build_params(
     params.insert("model".into(), JsValue::String(model.id.clone().into()));
     params.insert("input".into(), JsValue::Array(messages));
     params.insert("stream".into(), JsValue::Bool(true));
-    insert_prompt_cache_params(&mut params, stream_options, compat);
+    insert_prompt_cache_params(&mut params, context, stream_options, compat);
     params.insert("store".into(), JsValue::Bool(false));
     insert_routing_and_output_limit(&mut params, model, stream_options);
     insert_request_options(&mut params, context, options, stream_options);
@@ -125,12 +124,18 @@ pub fn build_params(
     Ok(JsValue::Object(params))
 }
 
-fn insert_prompt_cache_params(params: &mut JsObject, stream_options: &StreamOptions, compat: &ResolvedCompat) {
+/// The key is the hash of the system prompt and tools, not the session ID: the provider finds a cached
+/// prefix only under the same key, so sub-agents with equal instructions must share it.
+fn insert_prompt_cache_params(
+    params: &mut JsObject,
+    context: &Context,
+    stream_options: &StreamOptions,
+    compat: &ResolvedCompat,
+) {
     let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
-    if cache_retention != CacheRetention::None
-        && let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_ref())
-    {
-        params.insert("prompt_cache_key".into(), JsValue::String(key));
+    if cache_retention != CacheRetention::None && stream_options.session_id.is_some() {
+        let key = context.prefix_hash(None);
+        params.insert("prompt_cache_key".into(), JsValue::String(key.into()));
     }
     if let Some(retention) = get_prompt_cache_retention(compat, cache_retention) {
         params.insert("prompt_cache_retention".into(), JsValue::String(retention.into()));
