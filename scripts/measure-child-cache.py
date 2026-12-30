@@ -5,6 +5,7 @@ Reads session transcripts only. Prints model names and token counts, never text.
 A first request hits when it reads at least 5,000 tokens from the cache.
 A later request loses the cache when it reads over 5,000 tokens less than the previous request held.
 Messages copied from a parent session are skipped; a compaction starts a new comparison.
+"changed" counts losses where Pi sent another system prompt, tools or reasoning level than before.
 The second table groups later requests by the wait since the previous answer was saved.
 The third table counts all losses per 10 minutes (UTC): many sessions at the same time point to a common cause.
 """
@@ -31,7 +32,7 @@ def entries(path):
 
 
 def child_requests(path):
-    """Return the session's own (model, paid, cached, total, start, end) requests, None for a compaction; [] for a main session."""
+    """Return the session's own (model, paid, cached, total, start, end, prefix) requests, None for a compaction; [] for a main session."""
     child, created, requests = False, None, []
     for entry in entries(path):
         if entry.get("type") == "session":
@@ -51,7 +52,7 @@ def child_requests(path):
         if paid + cached:
             end = iso_time(entry["timestamp"]).timestamp()
             start = message["timestamp"] / 1000 if "timestamp" in message else end
-            requests.append((message.get("model"), paid, cached, paid + cached, start, end))
+            requests.append((message.get("model"), paid, cached, paid + cached, start, end, message.get("requestPrefixHash")))
     return requests if child else []
 
 
@@ -64,12 +65,12 @@ def ten_minutes(seconds):
 
 
 def add_session(models, waits, times, requests):
-    previous, previous_end, first, lost_times = None, None, True, []
+    previous, previous_end, previous_prefix, first, lost_times = None, None, None, True, []
     for request in requests:
         if request is None:
             previous = None
             continue
-        model, paid, cached, total, start, end = request
+        model, paid, cached, total, start, end, prefix = request
         counts = models[model]
         counts["paid"] += paid
         if first:
@@ -83,8 +84,9 @@ def add_session(models, waits, times, requests):
                 group["losses"] += lost > 0
                 group["lost"] += lost
             if lost:
+                counts["changed"] += prefix != previous_prefix
                 lost_times.append((ten_minutes(start), lost))
-        previous, previous_end, first = total, end, False
+        previous, previous_end, previous_prefix, first = total, end, prefix, False
     for slot, lost in lost_times:
         times[slot]["losses"] += 1
         times[slot]["lost"] += lost
@@ -109,7 +111,7 @@ def main():
         if created < options.since or (options.until is not None and created >= options.until):
             continue
         add_session(models, waits, times, child_requests(path))
-    columns = ("sessions", "first_hits", "first_paid", "later", "losses", "lost", "paid")
+    columns = ("sessions", "first_hits", "first_paid", "later", "losses", "changed", "lost", "paid")
     print("model", *columns)
     for model, counts in sorted(models.items(), key=lambda item: -item[1]["paid"]):
         print(model, *(counts[column] for column in columns))
