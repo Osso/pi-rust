@@ -41,7 +41,7 @@ fn detached_output_keeps_the_truncation_footer() {
     );
     assert!(
         output.contains(
-            "Command moved to background as job background. Background job started. A message with the result arrives"
+            "Command moved to background as job background. Background job started. The result arrives by message."
         ),
         "{output:?}"
     );

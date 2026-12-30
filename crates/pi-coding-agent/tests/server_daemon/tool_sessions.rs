@@ -303,7 +303,7 @@ fn background_output_path(result: &serde_json::Value) -> String {
     let text = result["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("Pyrun evaluation moved to background as job"), "{text}");
     let (_, path) = text.split_once("Output will be written to ").unwrap();
-    path.trim_end_matches('.').to_owned()
+    path.split_once(". ").unwrap().0.to_owned()
 }
 
 /// Waits for the remote-job notice queued for the caller host.

@@ -161,7 +161,7 @@ fn lifecycle_trace_reads_cyclic_orphan_and_duplicate_transcript_entries_and_skip
         json!(trace.events),
         json!([
             {"kind":"agent_snapshot","lifecycle":"running","revision":1,"source":"control_db","timestamp":time,"timestampSource":"agent.updatedAt"},
-            {"kind":"parent_agent_start","entryId":"start","lifecycle":"running","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"},
+            {"kind":"parent_agent_start","entryId":"~pi-legacy-1:start","lifecycle":"running","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"},
             {"kind":"parent_agent_start","entryId":"start","lifecycle":"waiting_for_input","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"},
             {"kind":"child_end_turn","entryId":"end","reason":"Orphaned result","source":"child_transcript","timestamp":time,"timestampSource":"entry.timestamp","toolCallId":"end-call"},
             {"kind":"parent_agent_complete","entryId":"complete","lifecycle":"completed","source":"parent_transcript","timestamp":time,"timestampSource":"entry.timestamp"}
