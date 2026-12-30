@@ -75,7 +75,7 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 17] = [
         "Use pi.commands.list() to list slash commands and pi.commands.run(name, args=\"\") to run registered slash commands from Pyrun.",
     ),
     PyrunJsonl(
-        "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time, collections, glob, hashlib, shutil, struct and difflib are preloaded; import other modules.",
+        "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time, collections, hashlib and difflib are preloaded; import other modules.",
     ),
     AnyRunner(
         "When a bwrap sandbox profile is active, Pyrun executes inside that sandbox and Pi bridge helpers are unavailable.",
