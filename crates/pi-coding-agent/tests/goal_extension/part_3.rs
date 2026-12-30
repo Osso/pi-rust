@@ -760,3 +760,38 @@ async fn goal_commands_propagate_notification_errors() {
         assert_eq!(error.message, "notification failed");
     }
 }
+
+/// Incident 2026-12-30: a plain reply ended the turn, so the review saw only the objective and always continued.
+#[tokio::test(start_paused = true)]
+async fn idle_reviews_get_the_final_reply_of_the_ended_turn() {
+    let harness = harness(
+        "final-reply",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "the host is offline".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Deploy to aso").await;
+    harness.idle.store(true, Ordering::SeqCst);
+    let turn = vec![
+        assistant_message("I check the host.", "toolUse"),
+        assistant_message("Host aso is offline. Nothing else is left.", "stop"),
+    ];
+    harness.run_agent_end(turn).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 1);
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(55 * 60)).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let payloads = harness.review_payloads.lock().unwrap();
+    assert_eq!(payloads.len(), 2, "the wait ends with a second review");
+    for (kind, payload) in payloads.iter() {
+        assert_eq!(kind, "goal_idle_review");
+        assert_eq!(
+            payload["finalReply"],
+            json!("Host aso is offline. Nothing else is left.")
+        );
+    }
+}

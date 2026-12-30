@@ -93,14 +93,9 @@ async fn review_idle_turn(options: &GoalAgentEndOptions, goal: &Goal) -> Result<
             evidence_count: 0,
         });
     }
-    let mut payload = pi_js_compat::js_json::JsObject::new();
-    payload.insert(
-        "objective".into(),
-        pi_js_compat::js_json::JsValue::String(goal.objective.clone()),
-    );
     (options.review_goal)(GoalReviewInput {
         kind: GoalReviewKind::GoalIdleReview,
-        payload,
+        payload: super::goal_turn::idle_review_payload(goal.objective.clone(), &options.event.messages),
         ctx: options.ctx.clone(),
     })
     .await

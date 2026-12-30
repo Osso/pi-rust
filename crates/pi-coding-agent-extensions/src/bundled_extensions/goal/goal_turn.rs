@@ -2,7 +2,9 @@
 
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::{AssistantContent, StopReason};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
+use crate::core::assistant_narration::get_assistant_content_text;
 use crate::core::extensions::types::AgentEndEvent;
 
 /// `findLastAssistantMessage`.
@@ -35,4 +37,25 @@ pub fn did_last_assistant_return_empty(event: &AgentEndEvent) -> bool {
         .iter()
         .any(|part| matches!(part, AssistantContent::ToolCall(_)));
     text.trim().is_empty() && !has_tool_call
+}
+
+/// The last visible reply of the turn. It says why the session stopped when no `end_turn` reason exists.
+fn final_reply(turn: &[AgentMessage]) -> Option<JsString> {
+    turn.iter()
+        .rev()
+        .filter_map(AgentMessage::as_assistant)
+        .find_map(|message| {
+            let text = JsString::join(message.content.iter().filter_map(get_assistant_content_text), "\n");
+            (!text.trim().is_empty()).then_some(text)
+        })
+}
+
+/// What an idle review learns from the ended turn itself.
+pub fn idle_review_payload(objective: JsString, turn: &[AgentMessage]) -> JsObject {
+    let mut payload = JsObject::new();
+    payload.insert("objective".into(), JsValue::String(objective));
+    if let Some(reply) = final_reply(turn) {
+        payload.insert("finalReply".into(), JsValue::String(reply));
+    }
+    payload
 }

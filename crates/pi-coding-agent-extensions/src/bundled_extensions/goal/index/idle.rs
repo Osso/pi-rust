@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::super::goal_scheduling::WAIT_REVIEW_DELAY;
+use super::super::goal_turn::idle_review_payload;
 use super::super::supervisor_review::failed_review_delay;
 use super::*;
 
@@ -188,11 +189,10 @@ pub(super) fn create_idle_goal_scheduler(
     let append = status.append_callback();
     let scheduler = create_goal_scheduler(GoalSchedulingOptions {
         pi: pi.clone(),
-        review_goal: Arc::new(move |ctx, goal: Goal, _turn, wake_evidence| {
+        review_goal: Arc::new(move |ctx, goal: Goal, turn, wake_evidence| {
             let review = review.clone();
             Box::pin(async move {
-                let mut payload = Map::new();
-                payload.insert("objective".into(), Value::String(goal.objective));
+                let mut payload = idle_review_payload(goal.objective, &turn);
                 if let Some(evidence) = wake_evidence {
                     payload.insert("wakeEvidence".into(), evidence);
                 }
