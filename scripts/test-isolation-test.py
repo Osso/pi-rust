@@ -22,7 +22,7 @@ import termios
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-HELPER = "/home/osso/.cargo/bin/claude-memory"
+HELPER = "/usr/local/bin/claude-memory"
 
 
 def interactive(command, environment, work, capture):
@@ -180,7 +180,7 @@ subprocess.run(['/usr/bin/python3', '-c', 'import tempfile; f = tempfile.Tempora
 for line in pathlib.Path('/proc/self/status').read_text().splitlines():
     if line.startswith(('CapInh:', 'CapAmb:', 'CapEff:')):
         assert int(line.split()[1], 16) == 0, line
-helper = subprocess.run(['/home/osso/.cargo/bin/claude-memory', 'runner-probe'], capture_output=True, text=True, check=True)
+helper = subprocess.run(['/usr/local/bin/claude-memory', 'runner-probe'], capture_output=True, text=True, check=True)
 assert helper.stdout.strip() == 'test helper: invocation recorded', helper
 assert pathlib.Path(os.environ["LITERAL_FIXTURE"]).read_text() == "parent fixture"
 class Handler(http.server.BaseHTTPRequestHandler):

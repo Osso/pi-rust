@@ -22,13 +22,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-MAX_FILE_BYTES = 1024**3
+MAX_FILE_BYTES = 2 * 1024**3
 GOLDEN_BLESS_ENV = "PI_BLESS_MODE_GOLDENS"
 GOLDEN_DIRECTORY = ROOT / "crates/pi-coding-agent/tests/fixtures/modes"
 # Set for every guarded process. A guard that sees it is nested and shares its
 # parent's private TMPDIR; the outermost guard never exposes the host TMPDIR.
 NESTED_MARKER = "PI_TEST_GUARD_NESTED"
-HELPER = "/home/osso/.cargo/bin/claude-memory"
+HELPER = "/usr/local/bin/claude-memory"
 
 
 def bind(arguments, source, writable=False):
@@ -274,9 +274,10 @@ def launch(command):
         GOLDEN_DIRECTORY.mkdir(parents=True, exist_ok=True)
         bind(arguments, GOLDEN_DIRECTORY, writable=True)
     arguments.extend(["--ro-bind", str(ROOT / "scripts/test-worker-scope.py"), "/usr/bin/systemd-run"])
-    arguments.extend(
-        ["--ro-bind", str(helper), HELPER, "--chdir", str(Path.cwd()), "--"]
-    )
+    # The root is read-only, so only an installed helper can be (and needs to be) masked.
+    if Path(HELPER).exists():
+        arguments += ["--ro-bind", str(helper), HELPER]
+    arguments += ["--chdir", str(Path.cwd()), "--"]
     arguments.extend(
         ["/usr/bin/python3", str(Path(__file__).resolve()), "--enter", *command]
     )

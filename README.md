@@ -110,7 +110,7 @@ cargo build --locked --target-dir target -p pi-coding-agent --bin pi
 python3 scripts/test-isolation-test.py target/debug/pi
 ```
 
-The launcher masks `/home/osso/.cargo/bin/claude-memory` with a child-only,
+The launcher masks `/usr/local/bin/claude-memory` with a child-only,
 read-only controlled helper. `helper.jsonl` records actual argv/PIDs; the normal
 shutdown hook still logs its start and the stub's stdout. Product hook and stats
 semantics are unchanged. Host helper files are never overwritten. Each test gets
