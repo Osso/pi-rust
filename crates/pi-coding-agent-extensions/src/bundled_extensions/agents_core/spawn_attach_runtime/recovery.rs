@@ -102,16 +102,19 @@ fn dispatch_recovered_agent(
     Ok(())
 }
 
-/// A child that waits on an open blocking question resumes with the parent's answer, and the
-/// reopened parent receives that question again (QA r145 EEC O3, user decision 2026-12-11).
-/// Other children resume from their saved context.
+/// A local child waits for its answer before the parent can resume it. A remote child owns its
+/// own wait and resumes on the answer relay; the parent only reattaches to it.
 fn recovery_prompt(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<AttachedPrompt, HandlerError> {
+    let recovery = || AttachedPrompt::Recovery(CRASH_RECOVERY_PROMPT.into());
+    if remote_child_host(agent).is_some() {
+        return Ok(recovery());
+    }
     let questions = input
         .store
         .list_open_questions(&agent.id)
         .map_err(|error| HandlerError::new(error.message))?;
     let Some(question) = questions.into_iter().rfind(|question| question.blocking) else {
-        return Ok(AttachedPrompt::Recovery(CRASH_RECOVERY_PROMPT.into()));
+        return Ok(recovery());
     };
     super::super::question_relay_tools::redeliver_open_question(&input.store, &question, &input.ctx)?;
     Ok(AttachedPrompt::AnswerTo(question))
@@ -119,11 +122,15 @@ fn recovery_prompt(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<
 
 fn recovery_session_factory(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Option<AttachedSessionFactory> {
     let transcript = agent.transcript.as_ref()?;
-    if transcript.host.as_ref().is_some_and(|host| !host.is_empty()) {
+    if remote_child_host(agent).is_some() {
         return Some(create_remote_attached_session_factory(Arc::clone(&input.store)));
     }
     transcript.path.as_ref()?;
     input.create_attached_session.clone()
+}
+
+fn remote_child_host(agent: &AgentSnapshot) -> Option<&JsString> {
+    agent.transcript.as_ref()?.host.as_ref().filter(|host| !host.is_empty())
 }
 
 fn recover_and_publish_dead_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<(), HandlerError> {

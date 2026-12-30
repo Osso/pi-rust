@@ -20,6 +20,7 @@ struct LinkedPair {
     watcher: Client,
     prompt: tokio::task::JoinHandle<Value>,
     hub_machine: Machine,
+    parent_id: String,
 }
 
 impl LinkedPair {
@@ -34,6 +35,7 @@ impl LinkedPair {
         let mut watcher = hub_machine.connect().await;
         watcher.checked("list_machines", json!({})).await;
         let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
+        let parent_id = parent.id.clone();
         let prompt = tokio::spawn(async move {
             let command = json!({"type":"prompt","message":format!("{PARENT_MARK} delegate")});
             let fields = json!({"sessionId":parent.id,"runtimeInstanceId":parent.runtime,"command":command});
@@ -48,7 +50,33 @@ impl LinkedPair {
             watcher,
             prompt,
             hub_machine,
+            parent_id,
         }
+    }
+
+    async fn restart_hub(self) -> Self {
+        drop(self.watcher);
+        self.hub.stop().await;
+        let (hub, mut watcher) = self.hub_machine.start_daemon().await;
+        wait_online(&mut watcher, SPOKE).await;
+        Self { hub, watcher, ..self }
+    }
+
+    async fn resume_parent(&mut self) {
+        let attached = self
+            .watcher
+            .checked("attach_session", json!({"sessionId":self.parent_id,"mode":"control"}))
+            .await;
+        self.watcher
+            .checked(
+                "session_rpc",
+                json!({
+                    "sessionId": self.parent_id,
+                    "runtimeInstanceId": attached["runtimeInstanceId"],
+                    "command": {"type":"prompt","message":"Resume the open question."},
+                }),
+            )
+            .await;
     }
 
     async fn drop_link(&mut self) {
@@ -296,6 +324,40 @@ async fn a_remote_child_gets_its_blocking_answer_after_a_spoke_restart() {
     assert_parent_question_once(&parent, &id);
     parent
         .respond(Some("Parent done."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
+}
+
+#[tokio::test]
+async fn parent_daemon_restart_reattaches_a_child_with_an_open_question() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let (id, parent) = open_blocking_question(&mut pair).await;
+    parent
+        .respond(Some("I saw the question."), "end_turn", json!({"reason":"wait"}))
+        .await;
+
+    let mut pair = pair.restart_hub().await;
+    pair.resume_parent().await;
+    let parent = pair.model.next().await;
+    assert!(is_parent(&parent));
+    assert!(parent.body["messages"].to_string().contains(ASK_TEXT));
+    answer_child(parent, &id).await;
+    let (parent, child) = parent_and_child(&mut pair.model).await;
+    assert!(
+        last_message(&parent).contains("Queued answer"),
+        "{}",
+        last_message(&parent)
+    );
+    assert_child_answer(&child);
+    parent
+        .respond(Some("Answer queued."), "end_turn", json!({"reason":"wait"}))
+        .await;
+    let parent = tokio::time::timeout(std::time::Duration::from_secs(8), pair.finish_child(child))
+        .await
+        .expect("The restarted parent did not reattach the remote child and see its completion");
+    assert_parent_question_once(&parent, &id);
+    parent
+        .respond(Some("Done."), "end_turn", json!({"reason":"done"}))
         .await;
     pair.finish().await;
 }
