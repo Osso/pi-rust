@@ -33,8 +33,13 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # Four machines each run a quarter of the tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
       - run: scripts/ci-setup.sh
-      - run: ./run-tests.sh all --locked --no-fail-fast
+      - run: ./run-tests.sh all --locked --no-fail-fast --partition slice:${{ matrix.part }}/4
