@@ -2325,7 +2325,9 @@ async fn assert_archive_rejects_wake(fixture: &RealDaemonFixture, client: &mut C
 
 #[tokio::test]
 async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
-    use pi_coding_agent::core::session_control_db::{ReleasePermission, list_idle_unloaded_session_paths};
+    use pi_coding_agent::core::session_control_db::{
+        ReleasePermission, list_idle_unloaded_session_paths, read_authsudo_generation,
+    };
     use pi_js_compat::js_json::JsString;
 
     let fixture = RealDaemonFixture::new();
@@ -2363,6 +2365,12 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
         assert!(!permission.read(&db, &path_js, &id_js, "file-manager").unwrap());
     }
     assert_saved_archive_state(&fixture, &id, true);
+    let root = format!(
+        "{}/{id}",
+        pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy()
+    );
+    let generation = read_authsudo_generation(&db, &root).unwrap();
+    assert_eq!(generation, 1, "archiving ends the authsudo approvals of the session");
 
     drop(client);
     fixture.stop(&mut server).await;

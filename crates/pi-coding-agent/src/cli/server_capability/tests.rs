@@ -201,6 +201,7 @@ pub(in crate::cli) fn run_with_project_mapping() -> bool {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
+            .env("PI_CODING_AGENT_DIR", dir.path())
             .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
             .env("PI_PROJECT_SESSIONS", dir.path().join("sessions"))
             .env("PI_PROJECT_NETWORK_COMMAND", "false")

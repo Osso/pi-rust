@@ -19,7 +19,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolve_process, worker_snapshot};
+use super::server_attest::{ProcessRequest, WorkerSnapshot, attest_process, bind_listener, worker_snapshot};
 use super::server_command::{CommandContext, DirectQuestion, PublishUpdates, ServerState};
 use super::server_question_handlers::direct_answered_summary;
 use super::server_question_utils::direct_question_summary;
@@ -361,11 +361,12 @@ async fn attested_session(
     };
     let db = approver.db.clone();
     let workers = Arc::clone(&approver.workers);
-    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &workers))
+    let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let host = local.clone();
+    let attested = tokio::task::spawn_blocking(move || attest_process(process, &db, &host, &workers))
         .await
         .map_err(|_| json!({"status":"error"}))?;
     if authsudo && attested["status"] == "known" {
-        let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
         let root = attested["rootRef"].as_str().unwrap_or_default();
         let reason = if attested["state"] != "active" {
             Some("attested session is not active")

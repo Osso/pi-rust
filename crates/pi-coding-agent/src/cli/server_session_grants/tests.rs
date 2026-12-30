@@ -313,6 +313,73 @@ async fn authsudo_list_and_revoke_use_raw_messagepack_without_a_worker() {
     assert_eq!(list().await["data"], json!({"status":"unavailable"}));
 }
 
+/// Incident 2026-12-30: a project session has no host control row, so its grant was always refused.
+#[tokio::test]
+async fn authsudo_grant_works_for_a_project_session_until_it_is_archived() {
+    use crate::cli::server_attest::{ProcessRequest, attest_process};
+    if !crate::cli::server_capability::tests::run_with_project_mapping() {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let db = JsString::from(temp.path().join("control.sqlite").to_str().unwrap());
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let saved = crate::cli::server_restore::owned_sessions_path()
+        .unwrap()
+        .to_utf8_lossy();
+    let save = |archived: bool| {
+        let record = json!({"sessionId":"kernel","cwd":"/home/osso/osso-kernel","name":"Osso Kernel",
+            "projectFile":"/home/osso/osso-kernel/kernel.jsonl","archived":archived});
+        std::fs::write(&saved, json!([record]).to_string()).unwrap();
+    };
+    save(false);
+    let daemons = GrantDaemons {
+        authd: temp.path().join("authd.sock"),
+        ..Default::default()
+    };
+    let state = state();
+    let process = register_worker(&state, "kernel");
+    let root = format!("{host}/kernel");
+    let expected = json!({"PiGrant":[root,{"Grant":[process.pid,process.start_time_ticks]}]});
+    let listener = UnixListener::bind(&daemons.authd).unwrap();
+    let server = thread::spawn(move || {
+        let mut stream = accept(&listener);
+        let request: Value = rmp_serde::from_read(&mut stream).unwrap();
+        assert_eq!(request, expected);
+        stream
+            .write_all(&rmp_serde::to_vec(&json!({"State":true})).unwrap())
+            .unwrap();
+    });
+    let granted = call_with_state(&db, &daemons, authsudo_frame("kernel", "grant"), &state).await;
+    assert_eq!(granted["data"], json!({"status":"ok","granted":true}), "{granted}");
+    server.join().unwrap();
+
+    let worker = process.clone();
+    let workers: crate::cli::server_attest::WorkerSnapshot =
+        Arc::new(move || vec![(worker.clone(), JsString::from("kernel"))]);
+    let attest = |process: &ProcessIdentity| {
+        let request = ProcessRequest {
+            pid: process.pid,
+            start_time: process.start_time_ticks,
+        };
+        attest_process(request, &db, &host, &workers)
+    };
+    let known = attest(&process);
+    assert_eq!(
+        (&known["status"], &known["rootRef"], &known["authsudoGeneration"]),
+        (&json!("known"), &json!(root), &json!(0)),
+        "{known}"
+    );
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let below = crate::core::runtime_process::read_process_identity(child.id()).unwrap();
+    assert_eq!(attest(&below), json!({"status":"unknown"}));
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    save(true);
+    let refused = call_with_state(&db, &daemons, authsudo_frame("kernel", "list"), &state).await;
+    assert_eq!(refused["error"]["code"], "not_allowed", "{refused}");
+}
+
 /// Incident 2026-12-30: another host reported only "grant off" for every refused check.
 #[tokio::test]
 async fn authsudo_grant_check_names_why_it_refuses() {
@@ -538,7 +605,10 @@ fn start_archive_daemons(
         .unwrap();
         assert!(Path::new(&path).exists());
         assert_eq!(
-            read_session_identity(&fixture.db, &id.into()).unwrap().unwrap().state,
+            crate::core::session_control_db::read_session_identity(&fixture.db, &id.into())
+                .unwrap()
+                .unwrap()
+                .state,
             "active"
         );
         ARCHIVE_CALLS.fetch_add(1, Ordering::SeqCst);

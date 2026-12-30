@@ -16,10 +16,11 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_command::{ServerState, SharedWorker};
 use crate::cli::server_hub_requests::HubRequest;
-use crate::core::runtime_process::{ProcessIdentity, read_live_process_parent};
+use crate::cli::server_session_identity::read_local_identity;
+use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive, read_live_process_parent};
 use crate::core::session_control_db::{
-    SessionCapability, list_session_capability, read_foreign_root_state, read_server_runner_identities,
-    read_session_capability, read_session_identity,
+    SessionCapability, SessionIdentity, list_session_capability, read_foreign_root_state,
+    read_server_runner_identities, read_session_capability, read_session_identity,
 };
 
 const LIMIT: usize = 4096;
@@ -254,7 +255,7 @@ pub(super) async fn origin_local_network(origin: &HubRequest, host: &str, root_h
 fn resolve(request: Request, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
     match request {
         Request::Root(request) => resolve_root(&request.root_ref, db, host),
-        Request::Process(request) => resolve_process(request, db, workers),
+        Request::Process(request) => attest_process(request, db, host, workers),
     }
 }
 
@@ -273,7 +274,7 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
             Err(error) => database_error(error),
         };
     }
-    match read_session_identity(db, &id.into()) {
+    match read_local_identity(db, &id.into(), host) {
         Ok(Some(identity)) => {
             // The root's own flags only: its path is its metadata row, sub-agents do not inherit here.
             let deployments = root_allows_deployments(db, &identity);
@@ -282,7 +283,7 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
             })
         }
         Ok(None) => json!({"state":"deleted"}),
-        Err(error) => database_error(error),
+        Err(error) => identity_error(&error),
     }
 }
 
@@ -290,11 +291,7 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
 const ATTESTED_FLAGS: [SessionCapability; 2] = [SessionCapability::LocalNetwork, SessionCapability::WarpAccess];
 
 /// Whether the root session itself (not an ancestor) has `flag` on.
-fn root_flag(
-    db: &JsString,
-    identity: &crate::core::session_control_db::SessionIdentity,
-    flag: SessionCapability,
-) -> bool {
+fn root_flag(db: &JsString, identity: &SessionIdentity, flag: SessionCapability) -> bool {
     match list_session_capability(db, flag) {
         Ok(rows) => rows.iter().any(|row| {
             encode_node_utf8(&row.session_path) == identity.session_path
@@ -308,7 +305,7 @@ fn root_flag(
 }
 
 /// Whether the root session may sign a deployment, so that appfw lets it reach the Release Manager.
-fn root_allows_deployments(db: &JsString, identity: &crate::core::session_control_db::SessionIdentity) -> bool {
+fn root_allows_deployments(db: &JsString, identity: &SessionIdentity) -> bool {
     let (id, path) = (
         identity.session_id.as_str().into(),
         identity.session_path.as_str().into(),
@@ -337,7 +334,11 @@ fn root_reply(
 }
 
 fn database_error(error: crate::core::session_control_db::ControlDbError) -> Value {
-    eprintln!("pi server: attestation control DB: {}", error.message().to_utf8_lossy());
+    identity_error(error.message())
+}
+
+fn identity_error(message: &JsString) -> Value {
+    eprintln!("pi server: attestation control DB: {}", message.to_utf8_lossy());
     json!({"status":"error"})
 }
 
@@ -358,6 +359,27 @@ fn read_registered_processes(
     Ok(registered)
 }
 
+/// Also knows the worker process of a managed project session, so that authd can verify a grant.
+/// Processes below that worker run in the project's sandbox and stay unknown.
+pub(super) fn attest_process(request: ProcessRequest, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
+    let reply = resolve_process(request, db, workers);
+    if reply["status"] != "unknown" {
+        return reply;
+    }
+    let requested = |identity: &ProcessIdentity| {
+        (identity.pid, identity.start_time_ticks) == (request.pid, request.start_time)
+            && is_process_identity_alive(identity)
+    };
+    let Some((_, session)) = workers().into_iter().find(|(identity, _)| requested(identity)) else {
+        return reply;
+    };
+    match read_local_identity(db, &session, host) {
+        Ok(Some(identity)) => process_reply(&identity, db),
+        Ok(None) => reply,
+        Err(error) => identity_error(&error),
+    }
+}
+
 pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
     let registered = match read_registered_processes(db, workers) {
         Ok(registered) => registered,
@@ -367,23 +389,25 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &
         return json!({"status":"unknown"});
     };
     match read_session_identity(db, session) {
-        Ok(Some(identity)) if chain_is_live(&chain) => {
-            let mut reply = serde_json::to_value(&identity).expect("session identity is serializable");
-            if identity.state == "active" {
-                reply["authsudoGeneration"] = json!(identity.authsudo_generation);
-                for flag in ATTESTED_FLAGS {
-                    match read_session_capability(db, flag, identity.session_path.as_str()) {
-                        Ok(enabled) => reply[flag.field()] = json!(enabled),
-                        Err(error) => return database_error(error),
-                    }
-                }
-            }
-            reply["status"] = json!("known");
-            reply
-        }
+        Ok(Some(identity)) if chain_is_live(&chain) => process_reply(&identity, db),
         Ok(_) => json!({"status":"unknown"}),
         Err(error) => database_error(error),
     }
+}
+
+fn process_reply(identity: &SessionIdentity, db: &JsString) -> Value {
+    let mut reply = serde_json::to_value(identity).expect("session identity is serializable");
+    if identity.state == "active" {
+        reply["authsudoGeneration"] = json!(identity.authsudo_generation);
+        for flag in ATTESTED_FLAGS {
+            match read_session_capability(db, flag, identity.session_path.as_str()) {
+                Ok(enabled) => reply[flag.field()] = json!(enabled),
+                Err(error) => return database_error(error),
+            }
+        }
+    }
+    reply["status"] = json!("known");
+    reply
 }
 
 type ProcessChain = Vec<(ProcessIdentity, u32)>;
@@ -774,7 +798,7 @@ mod tests {
         let identity = read_process_identity(pid).unwrap();
         let start = identity.start_time_ticks;
         let workers = Arc::new(move || vec![(identity.clone(), JsString::from("tool"))]);
-        let ttl = Duration::from_millis(80);
+        let ttl = Duration::from_millis(500);
         let (name, task) = fixture_listener_with_hub(&db, workers, hub, ttl);
         let root = || call(&name, b"{\"rootRef\":\"origin-host/origin-root\"}\n");
         for enabled in [false, true, false, true] {

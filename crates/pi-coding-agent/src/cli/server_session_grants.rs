@@ -11,8 +11,8 @@ use secrets_broker_client::{Client, ClientError, TransportStage};
 use serde_json::{Value, json};
 
 use super::server_command::CommandContext;
+use super::server_session_identity::read_local_identity;
 use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive};
-use crate::core::session_control_db::read_session_identity;
 use pi_coding_agent_base::server_wire::server_host_id;
 
 const SHORT_DEADLINE: Duration = Duration::from_secs(2);
@@ -196,7 +196,8 @@ async fn session_grants_with(
         context.fail("not_server_session", "Session grants need pi server");
         return Ok(());
     }
-    let Some(identity) = read_session_identity(db, &session_id.into()).map_err(|error| error.message().clone())? else {
+    let host = server_host_id().to_utf8_lossy();
+    let Some(identity) = read_local_identity(db, &session_id.into(), &host)? else {
         context.fail("not_found", "Session metadata not found");
         return Ok(());
     };
@@ -222,9 +223,9 @@ pub(in crate::cli) async fn check_remote_authsudo(context: &CommandContext<'_>) 
         .and_then(JsValue::as_string)
         .ok_or_else(|| JsString::from("Missing authsudo root session"))?;
     let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-    let root = format!("{}/{}", server_host_id().to_utf8_lossy(), id.to_utf8_lossy());
-    let eligible = read_session_identity(&db, id)
-        .map_err(|error| error.message().clone())?
+    let host = server_host_id().to_utf8_lossy();
+    let root = format!("{host}/{}", id.to_utf8_lossy());
+    let eligible = read_local_identity(&db, id, &host)?
         .is_some_and(|identity| identity.is_main && identity.state == "active" && identity.root_ref == root);
     let grant = if eligible {
         authsudo_grant(&GrantDaemons::default().authd, &root).await
@@ -276,11 +277,12 @@ async fn handle_authsudo(
         context.fail("not_allowed", "A fresh authsudo signature is required");
         return Ok(());
     }
-    let Some(identity) = read_session_identity(db, &id.into()).map_err(|error| error.message().clone())? else {
+    let host = server_host_id().to_utf8_lossy();
+    let Some(identity) = read_local_identity(db, &id.into(), &host)? else {
         context.fail("not_found", "Session metadata not found");
         return Ok(());
     };
-    let local_root = format!("{}/{id}", server_host_id().to_utf8_lossy());
+    let local_root = format!("{host}/{id}");
     if !identity.is_main || identity.state != "active" || identity.root_ref != local_root {
         context.fail("not_allowed", "Authsudo needs an active local main session");
         return Ok(());

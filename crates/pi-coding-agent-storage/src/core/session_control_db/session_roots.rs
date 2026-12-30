@@ -183,6 +183,31 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
     })
 }
 
+pub fn read_authsudo_generation(db_path: &JsString, root_ref: &str) -> Result<u64, ControlDbError> {
+    with_control_db(db_path, |db| {
+        Ok(db
+            .query_row(
+                "SELECT generation FROM authsudo_root_generations WHERE root_ref = ?",
+                [root_ref],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(0))
+    })
+}
+
+/// Ends the approvals of a root without a metadata row; the archive triggers do it for the others.
+pub fn advance_authsudo_generation(db_path: &JsString, root_ref: &str) -> Result<(), ControlDbError> {
+    with_control_db(db_path, |db| {
+        db.execute(
+            "INSERT INTO authsudo_root_generations(root_ref, generation) VALUES (?, 1)
+             ON CONFLICT(root_ref) DO UPDATE SET generation = generation + 1",
+            [root_ref],
+        )?;
+        Ok(())
+    })
+}
+
 /// State and approval generation of a root session that lives on another host, as seen from its
 /// local descendants: `active` while any local session of the tree is not archived, `archived`
 /// when all are, and `deleted` when this host has no session of the tree.

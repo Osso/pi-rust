@@ -71,6 +71,8 @@ pub mod server_session_agents;
 mod server_session_flag_commands;
 #[cfg(target_os = "linux")]
 mod server_session_grants;
+#[cfg(target_os = "linux")]
+mod server_session_identity;
 pub mod server_spoke_link;
 mod server_stall_log;
 mod server_subscription_quota;

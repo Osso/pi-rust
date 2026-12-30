@@ -13,10 +13,11 @@ use crate::cli::server_worker::{
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
-    ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, clear_session_stop_reason,
-    list_resume_session_metadata, list_session_health, remove_deleted_sessions_control_data,
+    ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, advance_authsudo_generation,
+    clear_session_stop_reason, list_resume_session_metadata, list_session_health, remove_deleted_sessions_control_data,
     retain_control_db_connection, write_session_name,
 };
+use pi_coding_agent_base::server_wire::server_host_id;
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
@@ -315,7 +316,11 @@ fn clear_managed_markers(control_db: &JsString, target: &ManagedSessionTarget) -
 
 async fn archive_managed(db: &JsString, target: &ManagedSessionTarget) -> Result<(), JsString> {
     run_managed_helper(target, "archive", None).await?;
-    if let Err(error) = set_project_archived(&target.id, &target.path, true) {
+    let root = format!("{}/{}", server_host_id().to_utf8_lossy(), target.id.to_utf8_lossy());
+    let archived = advance_authsudo_generation(db, &root)
+        .map_err(|error| error.message().clone())
+        .and_then(|()| set_project_archived(&target.id, &target.path, true));
+    if let Err(error) = archived {
         return Err(match run_managed_helper(target, "restore", None).await {
             Ok(()) => js_format!("{}; the helper restore rolled back the archive", error),
             Err(recovery) => js_format!("{}; helper rollback also failed: {}", error, recovery),
