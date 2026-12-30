@@ -20,9 +20,13 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use super::server_attest::{ProcessRequest, WorkerSnapshot, attest_process, bind_listener, worker_snapshot};
-use super::server_command::{CommandContext, DirectQuestion, PublishUpdates, ServerState};
+use super::server_command::{ClientPeer, CommandContext, DirectQuestion, PublishUpdates, ServerState};
 use super::server_question_handlers::direct_answered_summary;
 use super::server_question_utils::direct_question_summary;
+
+pub(super) mod secret_request;
+
+use secret_request::SecretRequest;
 
 const BROKER_USER: &str = "secrets-broker";
 /// authd runs as root and asks for authsudo calls of attested sessions.
@@ -288,8 +292,10 @@ fn approval_peer(stream: &UnixStream, peer_uids: &[u32]) -> Option<u32> {
 
 async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, authsudo: bool) {
     let reply = match read_request(&mut stream).await {
-        Some(request) => ask(&mut stream, request, &approver, authsudo).await,
-        None => Some(json!({"status":"error"})),
+        Some(Request::Approval(request)) => ask(&mut stream, request, &approver, authsudo).await,
+        // Root is refused: an approved root command of an agent must not look like the broker.
+        Some(Request::Secret(request)) if !authsudo => secret_request::ask(&mut stream, request, &approver).await,
+        _ => Some(json!({"status":"error"})),
     };
     let Some(reply) = reply else { return };
     if let Err(error) = stream.write_all(format!("{reply}\n").as_bytes()).await
@@ -300,21 +306,39 @@ async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, authsudo:
     }
 }
 
-async fn read_request(stream: &mut UnixStream) -> Option<ApprovalRequest> {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Secret(SecretRequest),
+    Approval(ApprovalRequest),
+}
+
+impl Request {
+    fn is_valid(&self) -> bool {
+        match self {
+            Self::Secret(request) => request.is_valid(),
+            Self::Approval(request) => request.is_valid(),
+        }
+    }
+}
+
+async fn read_request(stream: &mut UnixStream) -> Option<Request> {
     let mut bytes = Vec::with_capacity(1024);
     let mut reader = BufReader::new(stream).take((LIMIT + 1) as u64);
     let read = tokio::time::timeout(REQUEST_DEADLINE, reader.read_until(b'\n', &mut bytes)).await;
     if !matches!(read, Ok(Ok(_))) || bytes.len() > LIMIT || bytes.last() != Some(&b'\n') {
         return None;
     }
-    serde_json::from_slice::<ApprovalRequest>(&bytes)
-        .ok()
-        .filter(ApprovalRequest::is_valid)
+    serde_json::from_slice::<Request>(&bytes).ok().filter(Request::is_valid)
 }
 
 /// Shows the prompt until a decision, the timeout or the broker's disconnect; `None` means no reply.
 async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver, authsudo: bool) -> Option<Value> {
-    let (session_id, root_ref) = match attested_session(&request, approver, authsudo).await {
+    let process = ProcessRequest {
+        pid: request.pid,
+        start_time: request.start_time,
+    };
+    let (session_id, root_ref) = match attested_session(process, approver, authsudo).await {
         Ok(identity) => identity,
         Err(reply) => return Some(reply),
     };
@@ -349,14 +373,10 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
 }
 
 async fn attested_session(
-    request: &ApprovalRequest,
+    process: ProcessRequest,
     approver: &Approver,
     authsudo: bool,
 ) -> Result<(JsString, JsString), Value> {
-    let process = ProcessRequest {
-        pid: request.pid,
-        start_time: request.start_time,
-    };
     let db = approver.db.clone();
     let workers = Arc::clone(&approver.workers);
     let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
