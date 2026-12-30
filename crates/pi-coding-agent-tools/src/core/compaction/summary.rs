@@ -78,7 +78,9 @@ const CACHED_SUMMARIZATION_PROMPT: &str = "This is an automatic request from the
 
 Reply with the summary text only. In this reply, do not call tools and do not answer or act on the conversation.
 
-If the conversation starts with an earlier summary, update it: keep what is still current and drop what is superseded. The most recent messages stay in the context after your summary, so cover them only as the current state.";
+If the conversation starts with an earlier summary, update it: keep what is still current and drop what is superseded. The most recent messages stay in the context after your summary, so cover them only as the current state.
+
+A tool call at the end of the conversation with the result `No result provided` is still running. Its real result follows your summary: do not report the call as failed or without a result, and do not ask to repeat it.";
 
 const COMPACTION_MATERIALIZATION_PROMPT: &str = "Write the complete plaintext continuation summary represented by the preceding compaction checkpoint.
 

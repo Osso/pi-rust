@@ -68,6 +68,8 @@ async fn idle_summary_extends_the_request_of_the_last_turn() {
     // The model must not record this request as a user decision to stop work.
     assert!(instruction.contains("automatic request from the Pi runtime, not from the user"));
     assert!(instruction.contains("work continues"));
+    // Speculative generation starts while the tools of the last reply run.
+    assert!(instruction.contains("with the result `No result provided` is still running"));
     assert!(!instruction.to_lowercase().contains("pause the work"), "{instruction}");
     assert_eq!(summary_options.reasoning, turn_options.reasoning);
     assert_eq!(summary_options.thinking_budgets, turn_options.thinking_budgets);
