@@ -21,3 +21,7 @@ sudo cp -L /usr/bin/fdfind /usr/local/bin/fd
 # The test sandbox (scripts/test-sandbox.py) needs unprivileged user namespaces.
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 curl -LsSf https://get.nexte.st/0.9.151/linux | tar zxf - -C "$HOME/.cargo/bin"
+curl -LsSf https://astral.sh/uv/0.9.18/install.sh | sh
+"$HOME/.local/bin/uv" tool install "git+https://github.com/Osso/pyrun@9ff2d69c98df7d8fa4da8f7ddfd90092ceb52665"
+# The test sandbox hides the home directory; it finds the runner through PATH.
+echo "$HOME/.local/bin" >> "$GITHUB_PATH"
