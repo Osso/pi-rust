@@ -163,6 +163,30 @@ async fn retry_after_header_is_kept_on_the_responses_failure() {
     assert_responses_failure_retry_delay(response, 1500.0).await;
 }
 
+/// Answers of the proxy when the last Codex login is used up: first the upstream error, then its own cooldown.
+#[tokio::test]
+async fn used_up_codex_logins_hold_messages_until_the_stated_reset() {
+    for body in [
+        r#"{"error":{"message":"The usage limit has been reached","plan_type":"pro","resets_at":1798669236,"resets_in_seconds":7200,"type":"usage_limit_reached"}}"#,
+        r#"{"error":{"code":"model_cooldown","last_upstream_error":"usage_limit_reached: The usage limit has been reached","message":"All credentials for model gpt-6.2-sol are cooling down via provider codex (last error: usage_limit_reached: The usage limit has been reached)","model":"gpt-6.2-sol","provider":"codex","reset_seconds":7200,"reset_time":"1h59m59s"}}"#,
+    ] {
+        let fetch = RecordingFetch::new(vec![
+            ScriptedResponse::json(429, body).with_header("retry-after", "1800"),
+        ]);
+        let options = stream_options(&json!({"maxRetries": 0}), &json!({}), fetch, None);
+        let model = serde_json::from_value(base_model("proxy", "gpt-6.2-sol", true)).expect("model");
+        let context = serde_json::from_value(json!({"messages": []})).expect("context");
+        let (_, failure) = collect_stream(stream(model, context, options)).await;
+        let failure: pi_ai::types::AssistantMessage = serde_json::from_value(failure).expect("failed reply");
+        assert_eq!(failure.retry_after_ms, Some(1_800_000.0), "{body}");
+        assert_eq!(
+            pi_ai::utils::retry_after::model_credential_cooldown_until(&failure),
+            Some(failure.timestamp + 1_800_000.0),
+            "{body}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn retry_after_from_streamed_error_text_is_kept_on_the_responses_failure() {
     let response = ScriptedResponse::sse(&[

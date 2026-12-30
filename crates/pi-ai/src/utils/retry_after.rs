@@ -89,17 +89,19 @@ pub(crate) fn split_model_cooldown_scope(scope: &str) -> Option<(&str, &str)> {
 /// stated reset, and the mailbox deletes messages after 24 hours.
 const MAX_COOLDOWN_HOLD_MS: f64 = 3_600_000.0;
 
-/// End of the message hold for a proxy cooldown of every credential for the model of a failed reply. The saved reply gives
-/// the start and the delay, so a session wake or a restart does not extend the cooldown.
+/// End of the message hold after a reply failed because every credential of the model is cooling down or the quota
+/// is used up, with a stated reset. The saved reply gives the start and the delay, so a session wake or a restart
+/// does not extend the hold.
 pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage) -> Option<f64> {
     if message.stop_reason != crate::types::StopReason::Error {
         return None;
     }
     let delay = message.retry_after_ms.filter(|delay| *delay > 0.0)?;
     let text = message.error_message.as_ref()?.to_utf8_lossy();
-    let (_, scope) = text.split_once("All credentials for model ")?;
-    scope
-        .contains(" are cooling down")
+    let cooling_down = text
+        .split_once("All credentials for model ")
+        .is_some_and(|(_, scope)| scope.contains(" are cooling down"));
+    (cooling_down || crate::utils::retry::classify_provider_error(message).quota_exhausted)
         .then_some(message.timestamp + delay.min(MAX_COOLDOWN_HOLD_MS))
 }
 
