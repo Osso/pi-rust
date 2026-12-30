@@ -42,7 +42,8 @@ mod stop_reason;
 mod unused_table_tests;
 pub use session_roots::{
     RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_server_runner_identities,
-    read_session_identity, read_session_root_ref, register_server_session, tool_session_caller,
+    read_session_identity, read_session_root_ref, read_session_runner_identities, register_server_session,
+    tool_session_caller,
 };
 pub use stop_reason::{
     SESSION_STOP_REASON_IDLE_UNLOAD, clear_idle_unload_on_start, clear_session_stop_reason,

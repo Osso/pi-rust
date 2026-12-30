@@ -4,7 +4,7 @@ use pi_js_compat::js_json::{self, JsString, JsValue};
 use serde::{Deserialize, Serialize};
 
 use crate::core::runtime_process::is_process_identity_alive;
-use crate::core::session_control_db::{ControlDbError, read_server_runner_identities};
+use crate::core::session_control_db::{ControlDbError, read_session_runner_identities};
 
 const FIELD: &str = "projectRunners";
 
@@ -16,11 +16,11 @@ struct ReportedRunner {
 }
 
 pub(crate) fn read_local_report(db: &JsString, session_id: &JsString) -> Result<Option<JsValue>, ControlDbError> {
-    let runners = read_server_runner_identities(db)?;
+    let runners = read_session_runner_identities(db, session_id)?;
     let report: Vec<_> = runners
         .into_iter()
-        .filter(|(identity, owner)| owner == session_id && is_process_identity_alive(identity))
-        .map(|(identity, _)| ReportedRunner {
+        .filter(is_process_identity_alive)
+        .map(|identity| ReportedRunner {
             pid: identity.pid,
             start_time_ticks: identity.start_time_ticks,
         })

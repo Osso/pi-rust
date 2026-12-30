@@ -652,7 +652,8 @@ async fn project_detached_runner_signs_only_for_its_reporting_session() {
     );
     assert_eq!(probe().await["code"], "unknown_session");
     with_control_db(&private_db, |conn| {
-        conn.execute("UPDATE multi_agent_runtime_owners SET owner_session_id='root'", [])?;
+        // The project's own database has the session row, and nothing there marks it as server-managed.
+        conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at,server_managed) VALUES ('/runner.jsonl','root','/tmp','Fix login','test-host/root','now','now',0,'','now',0)", [])?;
         Ok(())
     })
     .unwrap();

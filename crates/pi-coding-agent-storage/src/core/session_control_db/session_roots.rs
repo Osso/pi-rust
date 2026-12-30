@@ -207,10 +207,30 @@ pub fn read_foreign_root_state(db_path: &JsString, root_ref: &str) -> Result<(&'
 pub fn read_server_runner_identities(
     db_path: &JsString,
 ) -> Result<Vec<(crate::core::runtime_process::ProcessIdentity, JsString)>, ControlDbError> {
+    // A managed project session has no metadata row in the host database (its state is launcher-owned);
+    // its runners resolve through the owner session id recorded on the owner row.
+    query_runner_identities(db_path, "(s.server_managed = 1 OR s.id IS NULL)")
+}
+
+/// The recorded runners of one session in the control DB of its own worker. A managed project's DB
+/// has the session row, but only the host marks sessions as server-managed.
+pub fn read_session_runner_identities(
+    db_path: &JsString,
+    session_id: &JsString,
+) -> Result<Vec<crate::core::runtime_process::ProcessIdentity>, ControlDbError> {
+    let runners = query_runner_identities(db_path, "1")?;
+    Ok(runners
+        .into_iter()
+        .filter_map(|(identity, owner)| (owner == *session_id).then_some(identity))
+        .collect())
+}
+
+fn query_runner_identities(
+    db_path: &JsString,
+    condition: &str,
+) -> Result<Vec<(crate::core::runtime_process::ProcessIdentity, JsString)>, ControlDbError> {
     with_control_db(db_path, |db| {
-        // A managed project session has no metadata row (its state is launcher-owned);
-        // its runners resolve through the owner session id recorded on the owner row.
-        let mut statement = db.prepare("SELECT o.process_identity, COALESCE(s.id, o.owner_session_id) FROM multi_agent_runtime_owners o LEFT JOIN session_metadata s ON s.session_path = o.session_path JOIN multi_agent_agents a ON a.session_path = o.session_path AND a.agent_id = o.agent_id WHERE (s.server_managed = 1 OR s.id IS NULL) AND o.process_identity IS NOT NULL AND COALESCE(s.id, o.owner_session_id) IS NOT NULL AND json_valid(a.data) AND json_extract(a.data, '$.agentType') = 'background'")?;
+        let mut statement = db.prepare(&format!("SELECT o.process_identity, COALESCE(s.id, o.owner_session_id) FROM multi_agent_runtime_owners o LEFT JOIN session_metadata s ON s.session_path = o.session_path JOIN multi_agent_agents a ON a.session_path = o.session_path AND a.agent_id = o.agent_id WHERE {condition} AND o.process_identity IS NOT NULL AND COALESCE(s.id, o.owner_session_id) IS NOT NULL AND json_valid(a.data) AND json_extract(a.data, '$.agentType') = 'background'"))?;
         let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         rows.map(|row| {
             let (identity, id) = row?;
