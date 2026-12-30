@@ -45,8 +45,15 @@ printf 'late\n'
         let pids = std::fs::read_to_string(cwd.join("pids")).unwrap();
         let (shell, sleep) = pids.split_once(' ').unwrap();
         for pid in [shell, sleep] {
-            let live = pi_coding_agent::core::runtime_process::read_live_process_parent(pid.parse().unwrap());
-            assert!(live.is_none(), "{mode} left process {pid} running");
+            // A killed process ends shortly after the signal, before its own 6 s sleep.
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while pi_coding_agent::core::runtime_process::read_live_process_parent(pid.parse().unwrap()).is_some() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{mode} left process {pid} running"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 }

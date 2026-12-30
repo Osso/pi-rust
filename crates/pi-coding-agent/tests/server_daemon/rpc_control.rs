@@ -616,6 +616,13 @@ async fn repin5_server_attach_retains_line_separators_and_hidden_name_reminder()
         "Summarize this log:\n{}end of log",
         "build step ok\u{2028}".repeat(600_000)
     );
+    // The prompt is over the compaction threshold, and the mock provider answers one request.
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"set_auto_compaction","enabled":false}),
+    )
+    .await;
     worker_rpc(&mut client, &session, json!({"type":"prompt","message":prompt})).await;
     let (request, context) = provider.request().await;
     assert_eq!(count_user_text(&context, "end of log"), 1);
