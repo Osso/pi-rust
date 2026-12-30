@@ -27,4 +27,5 @@ curl -LsSf https://astral.sh/uv/0.9.18/install.sh | sh
 echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 # The project worker tests mount over the paths of a managed project host.
 sudo mkdir -p /opt/pi-project/models
+echo '{}' | sudo tee /opt/pi-project/models/preferences.json >/dev/null
 sudo touch /opt/pi-project/pi-rust
