@@ -423,11 +423,11 @@ async fn navigate_tree_moves_leaf_and_returns_editor_text() {
     let entries = fixture.session.session_manager().get_entries();
     assert_eq!(
         entries.len(),
-        4,
-        "restriction context + user + assistant + end_turn result"
+        5,
+        "restriction context + prompt basis + user + assistant + end_turn result"
     );
     assert_eq!(entries[0].parent_id(), None);
-    for (index, role) in [(1, "user"), (2, "assistant"), (3, "toolResult")] {
+    for (index, role) in [(2, "user"), (3, "assistant"), (4, "toolResult")] {
         let known = entries[index].known().expect("known message");
         let pi_coding_agent::core::session_manager::KnownSessionEntry::Message(message) = known.as_ref() else {
             panic!("expected message at index {index}");
@@ -438,13 +438,14 @@ async fn navigate_tree_moves_leaf_and_returns_editor_text() {
         assert_eq!(pair[1].parent_id(), pair[0].id());
     }
     assert_restriction_context(&entries[0], "first");
-    let user_entry = entries[1].known().expect("known user entry");
+    assert_prompt_basis(&entries[1]);
+    let user_entry = entries[2].known().expect("known user entry");
     let pi_coding_agent::core::session_manager::KnownSessionEntry::Message(user) = user_entry.as_ref() else {
-        panic!("expected user message after restriction context");
+        panic!("expected user message after prompt basis");
     };
     assert_eq!(user.message.role(), "user");
-    assert_eq!(entries[1].parent_id(), entries[0].id());
-    let user_entry_id = entries[1].id().expect("user entry id").to_owned();
+    assert_eq!(entries[2].parent_id(), entries[1].id());
+    let user_entry_id = entries[2].id().expect("user entry id").to_owned();
     let result = fixture
         .session
         .navigate_tree(&user_entry_id, NavigateTreeOptions::default())
@@ -452,8 +453,8 @@ async fn navigate_tree_moves_leaf_and_returns_editor_text() {
         .expect("navigate");
     assert!(!result.cancelled);
     assert_eq!(result.editor_text.as_ref(), Some(&JsString::from("first")));
-    // Frozen :6129-6132 branches to the user's parent, which is the restriction context.
-    assert_eq!(fixture.session.session_manager().get_leaf_id(), entries[0].id());
+    // Frozen :6129-6132 branches to the user's parent, which is the prompt basis.
+    assert_eq!(fixture.session.session_manager().get_leaf_id(), entries[1].id());
     assert!(fixture.session.messages().is_empty());
 }
 
@@ -533,19 +534,20 @@ async fn navigate_tree_summarizes_the_abandoned_branch_and_attaches_the_summary(
     let entries = fixture.session.session_manager().get_entries();
     assert_eq!(
         entries.len(),
-        8,
-        "two restriction contexts and two user/assistant/end_turn triples"
+        9,
+        "two restriction contexts, one prompt basis and two user/assistant/end_turn triples"
     );
     assert_eq!(entries[0].parent_id(), None);
     assert_restriction_context(&entries[0], "first");
-    assert_restriction_context(&entries[4], "second");
+    assert_prompt_basis(&entries[1]);
+    assert_restriction_context(&entries[5], "second");
     for (index, role) in [
-        (1, "user"),
-        (2, "assistant"),
-        (3, "toolResult"),
-        (5, "user"),
-        (6, "assistant"),
-        (7, "toolResult"),
+        (2, "user"),
+        (3, "assistant"),
+        (4, "toolResult"),
+        (6, "user"),
+        (7, "assistant"),
+        (8, "toolResult"),
     ] {
         let known = entries[index].known().expect("known message");
         let KnownSessionEntry::Message(message) = known.as_ref() else {
@@ -556,7 +558,7 @@ async fn navigate_tree_summarizes_the_abandoned_branch_and_attaches_the_summary(
     for pair in entries.windows(2) {
         assert_eq!(pair[1].parent_id(), pair[0].id());
     }
-    let first_user_entry = entries[1].id().expect("first user entry").to_owned();
+    let first_user_entry = entries[2].id().expect("first user entry").to_owned();
     let abandoned_leaf_id = fixture
         .session
         .session_manager()
@@ -587,7 +589,7 @@ async fn navigate_tree_summarizes_the_abandoned_branch_and_attaches_the_summary(
     };
     assert!(summary.summary.contains("BRANCH SUMMARY"));
     // Frozen :6129-6132,6154-6158 attaches the summary at the target user's parent.
-    assert_eq!(summary.parent_id.as_ref(), entries[0].id());
+    assert_eq!(summary.parent_id.as_ref(), entries[1].id());
     // Frozen `branchWithSummary` records the pre-navigation leaf in `fromId`.
     assert_eq!(summary.from_id, abandoned_leaf_id);
     assert_eq!(summary.from_hook, Some(false));

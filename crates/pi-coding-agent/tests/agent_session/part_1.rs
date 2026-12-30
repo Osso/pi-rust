@@ -652,9 +652,14 @@ async fn prompt_persists_user_and_assistant_messages() {
 
     // Frozen agent-session.ts:2785-2800,3083 persists authorization before the user message.
     let entries = fixture.session.session_manager().get_entries();
-    assert_eq!(entries.len(), 4, "restriction context + all three messages");
+    assert_eq!(
+        entries.len(),
+        5,
+        "restriction context + prompt basis + all three messages"
+    );
     assert_restriction_context(&entries[0], "hi");
-    for (entry, message) in entries[1..].iter().zip(&messages) {
+    assert_prompt_basis(&entries[1]);
+    for (entry, message) in entries[2..].iter().zip(&messages) {
         let known = entry.known().expect("known message entry");
         let pi_coding_agent::core::session_manager::KnownSessionEntry::Message(persisted) = known.as_ref() else {
             panic!("expected a message entry");

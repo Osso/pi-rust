@@ -71,6 +71,14 @@ pub(super) fn assert_restriction_context(entry: &pi_coding_agent::core::session_
     );
 }
 
+pub(super) fn assert_prompt_basis(entry: &pi_coding_agent::core::session_manager::SessionEntry) {
+    let known = entry.known().expect("known prompt basis entry");
+    let pi_coding_agent::core::session_manager::KnownSessionEntry::Custom(basis) = known.as_ref() else {
+        panic!("expected prompt basis entry");
+    };
+    assert_eq!(basis.custom_type, "system_prompt_basis");
+}
+
 /// Stores the session goal as JSON. With a running goal a plain reply does not end the turn.
 pub(super) fn store_goal(fixture: &Fixture, goal: &str) {
     fixture
