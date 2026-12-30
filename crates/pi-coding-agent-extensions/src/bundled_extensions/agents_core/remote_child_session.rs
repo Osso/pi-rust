@@ -97,7 +97,7 @@ impl RemoteChildSession {
         if self.attached_after.load(Ordering::SeqCst) >= relinks {
             return Ok(());
         }
-        let runtime_instance_id = attach_session(&self.hub(), &self.host, &self.session_id).await?;
+        let runtime_instance_id = attach_session(&self.hub(), &self.host, &self.session_id, false).await?;
         self.record_attachment(runtime_instance_id, relinks);
         Ok(())
     }
@@ -117,7 +117,7 @@ impl RemoteChildSession {
         let relinks = self.events.borrow().relinks;
         let attached = async {
             hub.request("list_machines", pi_js_compat::js_json!({})).await?;
-            attach_session(&hub, &self.host, &self.session_id).await
+            attach_session(&hub, &self.host, &self.session_id, false).await
         }
         .await;
         match attached {
@@ -372,15 +372,19 @@ fn host_link_status(frame: &JsValue, host: &JsString) -> Option<bool> {
     Some(machine.get("status").and_then(JsValue::as_string)? == "online")
 }
 
-async fn attach_session(hub: &HubConnection, host: &JsString, session_id: &JsString) -> Result<JsString, JsString> {
-    let attached = hub
-        .request(
-            "attach_session",
-            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control","remoteChildQuestions":true}),
-        )
-        .await?;
+async fn attach_session(
+    hub: &HubConnection,
+    host: &JsString,
+    session_id: &JsString,
+    require_questions: bool,
+) -> Result<JsString, JsString> {
+    let mut request = pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control"});
+    if require_questions {
+        request["remoteChildQuestions"] = JsValue::Bool(true);
+    }
+    let attached = hub.request("attach_session", request).await?;
     let runtime_id = field_string(attached.get("runtimeInstanceId"))?;
-    if attached["remoteChildQuestions"].as_bool() == Some(true) {
+    if !require_questions || attached["remoteChildQuestions"].as_bool() == Some(true) {
         return Ok(runtime_id);
     }
     let reason = js_format!(
@@ -478,7 +482,9 @@ struct RemoteChildAttachment {
 }
 
 async fn attach_remote_child(input: RemoteChildAttachment) -> Result<Arc<dyn ChildAgentSession>, JsString> {
-    let runtime_instance_id = attach_session(&input.hub, &input.host, &input.session_id).await?;
+    // Only a new child, about to receive its first prompt, needs capability negotiation.
+    let require_questions = input.parent_address.is_some();
+    let runtime_instance_id = attach_session(&input.hub, &input.host, &input.session_id, require_questions).await?;
     let child = RemoteChildSession::new(input, runtime_instance_id);
     // Subscribes this connection to `machine_updated`, which reports the host's link drops.
     child.hub().request("list_machines", pi_js_compat::js_json!({})).await?;

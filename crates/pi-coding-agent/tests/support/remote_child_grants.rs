@@ -151,6 +151,10 @@ fn reply_to_frame(frame: &Scalar, case: Scenario) -> (Scalar, bool) {
     let command = frame["command"]["type"].as_str();
     let data = match (kind, command) {
         ("start_session", _) => scalar!({"session":{"sessionId":case.name}}),
+        ("attach_session", _) if case.reattach => {
+            assert!(frame.get("remoteChildQuestions").is_none(), "{frame}");
+            scalar!({"runtimeInstanceId":RUNTIME})
+        }
         ("attach_session", _) => {
             assert_eq!(frame["remoteChildQuestions"], true);
             scalar!({"runtimeInstanceId":RUNTIME,"remoteChildQuestions":true})
