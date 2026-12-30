@@ -55,8 +55,6 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs` unit tests
 - `crates/pi-coding-agent/tests/supervisor_inspect_session.rs` for the shared inspection implementation
 
-## Task tracker TLS
-
 ## Known gaps (current cycle)
 
 - Memory use still depends on the largest JSONL record and the sizes of the 30 retained messages.

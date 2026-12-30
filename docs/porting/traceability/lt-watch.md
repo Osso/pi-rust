@@ -10,7 +10,7 @@ Source: local user extension, not part of the common TS pin. The fixture `crates
 | `AbortSignal.timeout(15_000)` | `stalled_initial_request_times_out_after_fifteen_seconds_without_seeding_cursor`: held socket, still pending at 14 seconds, timeout warning at 15, no cursor |
 | `lastError`, first poll before info, empty batch | `warn_once_per_error_until_success_then_warn_again`: repeated 503, different 403, success writes zero, repeat 403 warns again |
 
-The defaults are `https://tasks.localdomain` and 60 seconds. The watcher uses the [same scoped root as Supervisor requests](../../specs/supervisor-session.md#task-tracker-tls). The tests use only `127.0.0.1`, a disposable token, in-memory auth and sessions, and private directories inside the repository test sandbox. No production query or real model turn is part of this proof.
+The default interval is 60 seconds. The TypeScript version used HTTP and a token file; since 2026-12-30 the watcher runs `lt` (see [the spec](../../specs/lt-watch.md)). The tests answer the `lt` calls themselves and use in-memory auth and sessions, and private directories inside the repository test sandbox. No production query or real model turn is part of this proof.
 
 The source updates its in-memory cursor before sending and writes the file after sending, not transactionally. The port keeps this order. Malformed event/config types, extreme timer inputs, and OS fault details are outside the normal-input contract.
 
