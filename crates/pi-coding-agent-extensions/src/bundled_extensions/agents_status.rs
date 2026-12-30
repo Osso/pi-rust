@@ -11,7 +11,7 @@ use pi_tui::utils::{truncate_to_width_with, visible_width};
 use std::collections::{HashMap, HashSet};
 
 pub const MAX_AGENT_ROWS: usize = 10;
-const MAX_NAME_WIDTH: usize = 24;
+const MAX_NAME_WIDTH: usize = 40;
 const MAX_KIND_WIDTH: usize = 28;
 const TERMINAL_LINGER_MS: f64 = 10_000.0;
 
@@ -49,8 +49,8 @@ pub fn collect_agent_rows(agents: &[AgentSnapshot], now_ms: f64) -> Vec<AgentRow
     }
     for siblings in children.values_mut() {
         siblings.sort_by(|left, right| {
-            lifecycle_priority(left.lifecycle)
-                .cmp(&lifecycle_priority(right.lifecycle))
+            (is_background_job(left), lifecycle_priority(left.lifecycle))
+                .cmp(&(is_background_job(right), lifecycle_priority(right.lifecycle)))
                 .then_with(|| {
                     pi_js_compat::collator::locale_compare_utf16(right.updated_at.units(), left.updated_at.units())
                 })
@@ -73,7 +73,15 @@ fn append_children<'a>(
     }
 }
 
+/// A command that runs in the background, not an AI agent.
+fn is_background_job(agent: &AgentSnapshot) -> bool {
+    agent.agent_type == "background"
+}
+
 pub fn describe_agent_kind(agent: &AgentSnapshot) -> JsString {
+    if is_background_job(agent) {
+        return "background job".into();
+    }
     match agent.model.as_ref().filter(|model| !model.model_id.is_empty()) {
         Some(model) => agent.agent_type.clone() + " · " + &model.model_id,
         None => agent.agent_type.clone(),

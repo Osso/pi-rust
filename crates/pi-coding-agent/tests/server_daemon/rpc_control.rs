@@ -682,7 +682,14 @@ async fn repin5_rpc_detach_reports_a_real_background_job_at_first_appearance() {
     .await;
     let (request, _) = provider.request().await;
     let command = "touch job-started; i=0; while [ \"$i\" -lt 300 ] && [ ! -f release-detached ]; do sleep 0.1; i=$((i+1)); done; printf detached-output";
-    reply_with_tool(request, "bash-detach", "bash", json!({"command":command}), None).await;
+    reply_with_tool(
+        request,
+        "bash-detach",
+        "bash",
+        json!({"command":command,"name":"wait for release"}),
+        None,
+    )
+    .await;
     tokio::time::timeout(Duration::from_secs(10), async {
         while !fixture.path("work/job-started").exists() {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -697,7 +704,7 @@ async fn repin5_rpc_detach_reports_a_real_background_job_at_first_appearance() {
     })
     .await;
     assert_eq!(created["event"]["agent"]["lifecycle"], "running");
-    assert_eq!(created["event"]["agent"]["displayName"], "Bash command");
+    assert_eq!(created["event"]["agent"]["displayName"], "wait for release");
     let (parent, context) = provider.request().await;
     let tool_results: Vec<_> = context["messages"]
         .as_array()

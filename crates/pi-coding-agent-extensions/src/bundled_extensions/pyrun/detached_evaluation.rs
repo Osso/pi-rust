@@ -25,7 +25,7 @@ use crate::core::detached_bash_runner::{
 use crate::core::detached_job_cleanup::{FOREGROUND_BRIDGE_REQUEST_FILE, FOREGROUND_BRIDGE_RESPONSE_FILE};
 use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobLifecycleControllerOptions, DetachedJobOwnership,
-    RegisterDetachedJobInput, create_detached_job_terminal_input,
+    RegisterDetachedJobInput, background_job_name, create_detached_job_terminal_input,
 };
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::{LifecycleCoordinator, LifecycleCoordinatorOptions};
@@ -255,6 +255,7 @@ fn foreground_launch_manifest(
 }
 
 struct DetachState {
+    job_name: JsString,
     cwd: JsString,
     job_id: JsString,
     process_identity: ProcessIdentity,
@@ -294,7 +295,7 @@ fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_e
     let ownership = state.controller.register(&RegisterDetachedJobInput {
         agent_type: DetachedJobAgentType::Pyrun,
         cwd: state.cwd.clone(),
-        display_name: "Pyrun evaluation".into(),
+        display_name: state.job_name.clone(),
         job_id: state.job_id.clone(),
         process_identity: state.process_identity.clone(),
         worker_handle_id: state.runner_pid.to_string().into(),
@@ -496,6 +497,7 @@ fn register_detachable_pyrun_runner(
     let detach_state = Arc::new(DetachState {
         cwd: input.ctx.cwd().unwrap_or_default(),
         job_id: runner.job_id.clone(),
+        job_name: background_job_name(input.params.name.as_ref(), &input.params.code),
         process_identity: runner.process_identity.clone(),
         runner_pid: runner.runner_pid,
         script_path: runner.script_path.clone(),

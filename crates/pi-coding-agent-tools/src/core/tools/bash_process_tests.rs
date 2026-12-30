@@ -135,6 +135,7 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
         runner_pid: child.id(),
     };
     let options = RunnerOwnedOptions {
+        job_name: "job".into(),
         detach: BashDetachOptions {
             artifacts: None,
             job_id: None,
@@ -204,6 +205,7 @@ fn concurrent_detach_activations_register_one_job_and_never_cancel() {
         let activations = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&activations);
         let options = RunnerOwnedOptions {
+            job_name: "job".into(),
             detach: BashDetachOptions {
                 artifacts: None,
                 job_id: None,

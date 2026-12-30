@@ -13,7 +13,7 @@ use crate::core::extensions::types::{
 };
 use crate::core::footer_data_provider::{BranchChangeSubscription, FooterDataProvider, FooterSessionOverride};
 use crate::core::multi_agent_store::{
-    AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle, lifecycle_name,
+    AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle, is_detached_runtime_agent, lifecycle_name,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
@@ -37,6 +37,7 @@ pub struct DefaultFooterAgentLifecycleCounts {
     pub running: i64,
     pub waiting_for_input: i64,
     pub steering_pending: i64,
+    pub background_jobs: i64,
 }
 
 #[derive(Clone, Default)]
@@ -111,7 +112,12 @@ fn format_context_usage(session: &FooterSessionOverride, theme: &Theme) -> JsStr
 fn format_agent_counts(counts: Option<DefaultFooterAgentLifecycleCounts>) -> Option<JsString> {
     let counts = counts?;
     let active_count = counts.running + counts.waiting_for_input + counts.steering_pending;
-    (active_count > 0).then(|| js_format!("agents {}", active_count.to_string()))
+    let labels = [("agents", active_count), ("jobs", counts.background_jobs)]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(label, count)| format!("{label} {count}"))
+        .collect::<Vec<_>>();
+    (!labels.is_empty()).then(|| labels.join(" ").into())
 }
 
 fn format_agent_lifecycle(lifecycle: AgentLifecycle) -> String {
@@ -153,7 +159,11 @@ pub fn count_default_footer_agents(store: &MultiAgentStore) -> DefaultFooterAgen
     store
         .list_agents()
         .into_iter()
-        .fold(DefaultFooterAgentLifecycleCounts::default(), |counts, agent| {
+        .fold(DefaultFooterAgentLifecycleCounts::default(), |mut counts, agent| {
+            if is_detached_runtime_agent(&agent) {
+                counts.background_jobs += i64::from(is_active_lifecycle(agent.lifecycle));
+                return counts;
+            }
             count_matching_lifecycle(counts, agent.lifecycle)
         })
 }

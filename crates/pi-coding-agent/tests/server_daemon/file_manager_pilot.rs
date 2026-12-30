@@ -1858,6 +1858,7 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
             "agentType": "explore",
             "lifecycle": "running",
             "activity": "read: notes.md",
+            "createdAt": null,
             "model": "proxy/fixture"
         }])
     );

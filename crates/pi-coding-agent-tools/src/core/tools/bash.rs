@@ -41,7 +41,7 @@ use crate::core::detached_bash_runner::{
 };
 use crate::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobLifecycleController, DetachedJobOwnership, LaunchDetachedBashInput,
-    RegisterDetachedJobInput,
+    RegisterDetachedJobInput, background_job_name,
 };
 use crate::core::extensions::types::{
     ExtensionContext, HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
@@ -346,6 +346,7 @@ fn bash_schema() -> SchemaValue {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
             "command": {"type": "string", "description": "Bash command to execute"},
+            "name": {"type": "string", "description": "Short name shown in the job list if the call moves to the background, e.g. \"wait for release build\". Give one when the call may run longer than a minute."},
             "timeout": {"type": "number", "description": "Timeout in seconds; must be positive (optional, no default timeout)"}
         }
     })
@@ -515,11 +516,19 @@ async fn execute_bash(
         runner_target.is_some(),
         &runner_activated,
     );
+    let job_name = background_job_name(
+        params.get("name").and_then(Value::as_string),
+        params
+            .get("command")
+            .and_then(Value::as_string)
+            .unwrap_or(&spawn_context.command),
+    );
     let result = run_bash_command(
         &spawn_context,
         &options,
         BashCommandOptions {
             tool_call_id: &tool_call_id,
+            job_name,
             output: &output,
             signal: &signal,
             timeout,
@@ -687,7 +696,7 @@ async fn execute_remote_bash(
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     let ctx = ctx.ok_or_else(|| HandlerError::new("Remote bash requires an extension context"))?;
     let cwd = params.get("cwd").and_then(JsValue::as_string).cloned().unwrap_or(cwd);
-    let forwarded = ["command", "timeout"]
+    let forwarded = ["command", "name", "timeout"]
         .into_iter()
         .filter_map(|key| params.get(key).map(|value| (JsString::from(key), value.clone())))
         .collect();

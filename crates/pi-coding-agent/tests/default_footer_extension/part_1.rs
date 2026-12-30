@@ -18,11 +18,12 @@ async fn renders_stats_without_cache_or_auto_fields() {
             running: 2,
             waiting_for_input: 3,
             steering_pending: 1,
+            background_jobs: 7,
         }),
     );
     let lines = footer.render(160);
     let stats = strip_ansi(&lines[1]);
-    assert!(stats.contains("agents 6 cost $9.39 ctx 60.9%/272k"), "{stats:?}");
+    assert!(stats.contains("agents 6 jobs 7 cost $9.39 ctx 60.9%/272k"), "{stats:?}");
     assert!(!stats.contains("in 412k"));
     assert!(!stats.contains("out 33k"));
     assert!(!stats.contains("R13M"));
@@ -150,6 +151,7 @@ async fn narrow_footer_truncates_but_keeps_agent_count() {
             running: 2,
             waiting_for_input: 3,
             steering_pending: 1,
+            background_jobs: 0,
         }),
     );
     let line = &footer.render(24)[1];
@@ -381,6 +383,7 @@ async fn narrow_footer_drops_stats_that_do_not_fit_whole() {
             running: 6,
             waiting_for_input: 0,
             steering_pending: 0,
+            background_jobs: 0,
         }),
     );
     let whole_prefixes = [

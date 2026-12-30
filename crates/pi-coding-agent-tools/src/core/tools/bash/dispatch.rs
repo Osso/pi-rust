@@ -33,6 +33,7 @@ pub(super) fn select_runner_target(
 
 pub(super) struct BashCommandOptions<'a> {
     pub(super) tool_call_id: &'a str,
+    pub(super) job_name: JsString,
     pub(super) output: &'a Arc<BashOutput>,
     pub(super) signal: &'a Option<AbortSignal>,
     pub(super) timeout: Option<f64>,
@@ -72,6 +73,7 @@ async fn run_runner_owned_bash(
         &spawn.cwd,
         RunnerOwnedOptions {
             detach: target.detach,
+            job_name: command.job_name,
             env: spawn.env.clone(),
             lifecycle: target.lifecycle,
             payload: target.payload,

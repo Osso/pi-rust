@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct RunnerOwnedOptions {
     pub(super) detach: BashDetachOptions,
+    pub(super) job_name: JsString,
     pub(super) env: IndexMap<JsString, Option<JsString>>,
     pub(super) lifecycle: Arc<DetachedJobLifecycleController>,
     pub(super) on_activated: Arc<dyn Fn() + Send + Sync>,
@@ -565,7 +566,7 @@ fn register_detached_bash_runner_job(
         .register(&RegisterDetachedJobInput {
             agent_type: DetachedJobAgentType::Bash,
             cwd: cwd.to_owned(),
-            display_name: "Bash command".into(),
+            display_name: options.job_name.clone(),
             job_id: runner.job_id.clone(),
             process_identity: runner.process_identity.clone(),
             worker_handle_id: runner.runner_pid.to_string().into(),

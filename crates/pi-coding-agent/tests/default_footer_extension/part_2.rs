@@ -59,6 +59,7 @@ async fn zero_counts_omit_agents_segment() {
             running: 0,
             waiting_for_input: 0,
             steering_pending: 0,
+            background_jobs: 0,
         }),
     );
     assert!(!strip_ansi(&footer.render(160)[1]).contains("agents"));
@@ -242,6 +243,7 @@ fn counts_only_running_waiting_and_steering_agents() {
             running: 1,
             waiting_for_input: 0,
             steering_pending: 0,
+            background_jobs: 0,
         }
     );
 }

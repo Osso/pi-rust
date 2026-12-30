@@ -11,8 +11,12 @@ use crate::core::agent_lifecycle_trace::{
     AgentLifecycleTrace, format_agent_lifecycle_trace, read_agent_lifecycle_trace,
 };
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
-use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle};
+use crate::core::multi_agent_store::{
+    AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle, is_detached_runtime_agent,
+};
 use crate::core::session_control_db::{list_session_metadata, read_multi_agent_state};
+use crate::utils::elapsed_time::format_elapsed_duration;
+use pi_js_compat::date::date_parse_utf16;
 
 use super::tool_results::{error_tool_result, tool_result};
 
@@ -37,7 +41,8 @@ pub fn list_agents(store: &MultiAgentStore, params: &ListAgentsParams) -> Result
         "activeCount": store.get_active_agent_count(),
         "agents": agents,
     });
-    Ok(tool_result(format_agent_list_content(&agents), details))
+    let now_ms = pi_js_compat::date::js_now_millis();
+    Ok(tool_result(format_agent_list_content(&agents, now_ms), details))
 }
 
 fn list_matching_agents(store: &MultiAgentStore, params: &ListAgentsParams) -> Vec<AgentSnapshot> {
@@ -51,10 +56,14 @@ fn list_matching_agents(store: &MultiAgentStore, params: &ListAgentsParams) -> V
         .collect()
 }
 
-fn format_agent_list_content(agents: &[AgentSnapshot]) -> JsString {
-    let suffix = if agents.len() == 1 { "" } else { "s" };
-    let header = JsString::from(format!("Found {} agent{suffix}.", agents.len()));
-    let entries = agents.iter().map(|agent| {
+/// Background jobs are commands, not agents: they are counted and listed apart, after the agents.
+fn format_agent_list_content(agents: &[AgentSnapshot], now_ms: f64) -> JsString {
+    let (jobs, agents): (Vec<_>, Vec<_>) = agents.iter().partition(|agent| is_detached_runtime_agent(agent));
+    let mut header = format!("Found {}", count_of(agents.len(), "agent"));
+    if !jobs.is_empty() {
+        header += &format!(" and {}", count_of(jobs.len(), "background job"));
+    }
+    let agent_entries = agents.iter().map(|agent| {
         js_format!(
             "id={} name={} type={} status={} lifecycle={}",
             agent.id,
@@ -64,7 +73,23 @@ fn format_agent_list_content(agents: &[AgentSnapshot]) -> JsString {
             lifecycle_name(agent.lifecycle)
         )
     });
-    JsString::join(std::iter::once(header).chain(entries), "\n")
+    let job_entries = jobs.iter().map(|job| {
+        js_format!(
+            "job id={} name={} lifecycle={} in_background_for={}",
+            job.id,
+            quote(&job.display_name),
+            lifecycle_name(job.lifecycle),
+            format_elapsed_duration(now_ms - date_parse_utf16(job.created_at.units()))
+        )
+    });
+    let lines = std::iter::once(JsString::from(header + "."))
+        .chain(agent_entries)
+        .chain(job_entries);
+    JsString::join(lines, "\n")
+}
+
+fn count_of(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 fn quote(value: impl Into<JsString>) -> String {

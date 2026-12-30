@@ -249,7 +249,8 @@ fn pyrun_parameters() -> serde_json::Value {
         "properties": {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
-            "code": {"type": "string", "description": "Python source to evaluate."}
+            "code": {"type": "string", "description": "Python source to evaluate."},
+            "name": {"type": "string", "description": "Short name shown in the job list if the call moves to the background, e.g. \"wait for release build\". Give one when the call may run longer than a minute."}
         },
         "required": ["code"]
     })
@@ -358,6 +359,7 @@ fn parse_pyrun_eval_params(params: &Value) -> PyrunEvalParams {
     let string_param = |name: &str| params.get(name).and_then(Value::as_string).cloned();
     PyrunEvalParams {
         code: string_param("code").unwrap_or_default(),
+        name: string_param("name"),
         host: string_param("host"),
         cwd: string_param("cwd"),
     }
@@ -423,7 +425,11 @@ async fn evaluate_remote_pyrun(
         None => ctx.cwd()?,
     };
     let host = params.host.clone().map(Value::String);
-    let forwarded = Value::Object(Map::from([("code".into(), Value::String(params.code.clone()))]));
+    let mut forwarded = Map::from([("code".into(), Value::String(params.code.clone()))]);
+    if let Some(name) = &params.name {
+        forwarded.insert("name".into(), Value::String(name.clone()));
+    }
+    let forwarded = Value::Object(forwarded);
     run_detachable_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", forwarded, signal, detach).await
 }
 

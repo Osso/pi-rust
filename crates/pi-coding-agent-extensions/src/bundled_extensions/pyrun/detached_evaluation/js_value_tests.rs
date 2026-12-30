@@ -43,6 +43,7 @@ fn concurrent_detach_calls_register_the_job_once() {
         let state = Arc::new(DetachState {
             cwd: cwd.clone(),
             job_id: "job".into(),
+            job_name: "job".into(),
             process_identity: identity.clone(),
             runner_pid: child.id(),
             script_path: cwd.clone() + "/script.py",

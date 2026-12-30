@@ -139,7 +139,7 @@ pub(super) async fn assert_session_start_errors(
             (
                 json!({"type":"stop_session","sessionId":"missing"}),
                 "not_managed",
-                "Session is not owned by this server".to_owned(),
+                "Session is not unloaded".to_owned(),
             ),
             (
                 json!({"type":"stop_session","sessionId":id,"runtimeInstanceId":"old"}),
@@ -418,7 +418,7 @@ async fn daemon_lists_and_pushes_active_agents_then_omits_terminal_agents() {
         &event["session"]["sessionId"] == session_id && event["session"]["agents"][0]["activity"] == "thinking"
     })
     .await;
-    let expected = json!([{"id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default","lifecycle":"running","activity":"thinking","model":"demo/demo-model"}]);
+    let expected = json!([{"id":"agent_helper","parentId":"main","displayName":"helper","agentType":"default","lifecycle":"running","activity":"thinking","createdAt":now,"model":"demo/demo-model"}]);
     assert_eq!(updated["session"]["agents"], expected);
     assert!(
         updated["session"].get("model").is_none(),

@@ -139,6 +139,28 @@ fn list_agents_formats_active_identities_in_store_order() {
     assert!(text(&list_agents(&single, &Default::default()).expect("list")).starts_with("Found 1 agent."));
 }
 
+/// Alessio, 2026-12-30: seven background commands were listed as "Found 7 agents".
+#[test]
+fn list_agents_lists_background_jobs_apart_from_agents() {
+    let mut job = agent("job", None, "wait for release build", "background", "running", 1);
+    job["detached"] = json!(true);
+    job["worker"] = json!({"adapter": "runtime", "handleId": "7"});
+    job["result"] = json!({"fileRefs": [{"label": "Pyrun output", "path": "/out.log"}]});
+    let started = pi_js_compat::date::js_now_millis() - 65.0 * 60_000.0 - 500.0;
+    job["createdAt"] = json!(pi_js_compat::date::to_iso_string_value(started).unwrap());
+    let store = new_store();
+    seed(
+        &store,
+        &[job.clone(), agent("a", None, "Alpha", "explore", "running", 1)],
+    );
+    assert_eq!(
+        text(&list_agents(&store, &Default::default()).expect("list")),
+        "Found 1 agent and 1 background job.\n\
+         id=a name=\"Alpha\" type=explore status=active lifecycle=running\n\
+         job id=job name=\"wait for release build\" lifecycle=running in_background_for=1h 05m"
+    );
+}
+
 #[test]
 fn list_agents_filters_descendants_and_excludes_terminal_rows() {
     let store = new_store();

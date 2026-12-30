@@ -8,7 +8,8 @@ use std::sync::Arc;
 use pi_coding_agent::core::detached_job_runner::{
     DetachedJobAgentType, DetachedJobArtifacts, DetachedJobError, DetachedJobLifecycleController,
     DetachedJobLifecycleControllerOptions, DetachedJobOutcome, DetachedJobOwnership, RegisterDetachedJobInput,
-    create_detached_job_artifacts, create_detached_job_terminal_input, reserve_detached_job_artifacts,
+    background_job_name, create_detached_job_artifacts, create_detached_job_terminal_input,
+    reserve_detached_job_artifacts,
 };
 use pi_coding_agent::core::lifecycle_coordinator::{
     LifecycleCommandResult, LifecycleCoordinator, LifecycleCoordinatorOptions,
@@ -631,4 +632,20 @@ fn artifact_paths_are_scoped_under_the_detached_jobs_root() {
             .output_path
             .ends_with("detached-jobs/session/bash_1/output.log")
     );
+}
+
+#[test]
+fn a_background_job_is_named_by_its_name_then_its_comment_then_its_first_line() {
+    let name = |name: Option<&str>, source: &str| {
+        background_job_name(name.map(JsString::from).as_ref(), &source.into()).to_utf8_lossy()
+    };
+    assert_eq!(name(Some("wait for build"), "# other\nrun()"), "wait for build");
+    assert_eq!(
+        name(Some("  "), "#!/bin/sh\n\n# Deploy both hosts\n./deploy.sh"),
+        "Deploy both hosts"
+    );
+    assert_eq!(name(None, "\n  cargo test\nls"), "cargo test");
+    assert_eq!(name(None, ""), "background job");
+    assert_eq!(name(Some("a\u{1b}[31mb\nc"), ""), "a [31mb c");
+    assert_eq!(name(Some(&"é".repeat(61)), ""), "é".repeat(60) + "…");
 }

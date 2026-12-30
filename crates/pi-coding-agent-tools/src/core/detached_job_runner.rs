@@ -70,6 +70,25 @@ impl DetachedJobAgentType {
     }
 }
 
+const MAX_JOB_NAME_CHARS: usize = 60;
+
+/// The name of a background job: `name`, else the comment that starts `source`, else its first line.
+pub fn background_job_name(name: Option<&JsString>, source: &JsString) -> JsString {
+    let name = name.map(JsString::to_utf8_lossy).unwrap_or_default();
+    let source = source.to_utf8_lossy();
+    let line = std::iter::once(name.as_str())
+        .chain(source.lines().filter(|line| !line.starts_with("#!")))
+        .map(|line| line.trim_start_matches('#').trim())
+        .find(|line| !line.is_empty())
+        .unwrap_or("background job");
+    let mut chars = line.chars().map(|c| if c.is_control() { ' ' } else { c });
+    let mut short: String = chars.by_ref().take(MAX_JOB_NAME_CHARS).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    short.into()
+}
+
 /// A registered detached job with its persisted agent and ownership.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetachedJobOwnership {

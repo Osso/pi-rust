@@ -391,7 +391,7 @@ fn rpc_pyrun_restart_request_is_answered_before_the_process_restarts() {
         .as_array()
         .expect("RPC agent list")
         .iter()
-        .find(|job| job["displayName"] == "Pyrun evaluation")
+        .find(|job| job["displayName"] == "pi:restart:Restarted from Python")
         .unwrap_or_else(|| panic!("missing Pyrun background job: {jobs}"))
         .clone();
     let job_id = job["id"].as_str().expect("background job id");

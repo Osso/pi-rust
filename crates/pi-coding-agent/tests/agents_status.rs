@@ -116,6 +116,7 @@ fn a_running_background_job_shows_running_not_starting() {
     let theme = get_theme_by_name(&"dark".into()).unwrap();
     let mut job = agent("bash_1", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z");
     job.detached = Some(true);
+    job.agent_type = "background".into();
     let child = agent("agent_1", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z");
     let now = pi_js_compat::date::date_parse("2026-10-25T00:00:20.000Z");
     let rendered = |agent: &AgentSnapshot| {
@@ -124,7 +125,14 @@ fn a_running_background_job_shows_running_not_starting() {
             .map(|line| pi_coding_agent::utils::ansi::strip_ansi(line).to_utf8_lossy())
             .collect::<String>()
     };
+    let both = [job.clone(), child.clone()];
+    let ids: Vec<_> = collect_agent_rows(&both, now)
+        .iter()
+        .map(|row| row.agent.id.to_utf8_lossy())
+        .collect();
+    assert_eq!(ids, ["agent_1", "bash_1"], "jobs follow the agents");
     let job_line = rendered(&job);
+    assert!(job_line.contains(" background job "), "{job_line}");
     assert!(job_line.contains(" running "), "{job_line}");
     assert!(!job_line.contains("starting"), "{job_line}");
     assert!(

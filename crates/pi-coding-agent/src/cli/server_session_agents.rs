@@ -16,7 +16,8 @@ const ACTIVE_AGENTS_SQL: &str = "SELECT session_path, agent_id,
         json_extract(data, '$.currentActivity.detail') AS detail,
         json_extract(data, '$.lastActivity.description') AS last_description,
         json_extract(data, '$.model.providerId') AS provider_id,
-        json_extract(data, '$.model.modelId') AS model_id
+        json_extract(data, '$.model.modelId') AS model_id,
+        json_extract(data, '$.createdAt') AS created_at
     FROM multi_agent_agents
     WHERE session_path IN (SELECT value FROM json_each(?)) AND json_valid(data)
         AND json_extract(data, '$.lifecycle') NOT IN ('completed','failed','aborted')
@@ -35,6 +36,7 @@ struct ActiveAgentRow {
     last_description: Option<JsString>,
     provider_id: Option<JsString>,
     model_id: Option<JsString>,
+    created_at: Option<JsString>,
 }
 
 impl ActiveAgentRow {
@@ -52,6 +54,7 @@ impl ActiveAgentRow {
             last_description: row.get(9)?,
             provider_id: row.get(10)?,
             model_id: row.get(11)?,
+            created_at: row.get(12)?,
         })
     }
 
@@ -89,6 +92,7 @@ impl ActiveAgentRow {
             ("agentType", optional(&self.agent_type)),
             ("lifecycle", JsValue::String(self.lifecycle.clone())),
             ("activity", JsValue::String(self.describe_activity())),
+            ("createdAt", optional(&self.created_at)),
         ]
         .into_iter()
         .map(|(key, value)| (key.into(), value))
@@ -131,6 +135,7 @@ pub(crate) fn rpc_agent_summary(agent: &JsValue) -> Option<JsValue> {
             last_description: string(&last, "description"),
             provider_id: string(&model, "providerId"),
             model_id: string(&model, "modelId"),
+            created_at: string(agent, "createdAt"),
         }
         .summary(),
     )
