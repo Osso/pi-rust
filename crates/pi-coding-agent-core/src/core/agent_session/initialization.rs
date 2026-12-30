@@ -309,7 +309,7 @@ impl Inner {
         if !self.is_main_session() {
             return Ok(!self.is_foreman());
         }
-        if !self.no_supervisor {
+        if !self.no_supervisor && lock(&self.settings_manager).get_supervisor_session_id().is_some() {
             return Ok(true);
         }
         let has_running_goal = lock(&self.session_manager)

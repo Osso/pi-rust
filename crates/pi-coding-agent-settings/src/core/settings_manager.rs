@@ -415,6 +415,15 @@ impl SettingsManager {
         self.settings.get("permissionPromptTool").and_then(Value::as_string)
     }
 
+    /// The configured Supervisor session; without one no request can reach a Supervisor.
+    pub fn get_supervisor_session_id(&self) -> Option<&JsString> {
+        self.settings
+            .get("supervisor")?
+            .get("sessionId")?
+            .as_string()
+            .filter(|session_id| !session_id.is_empty())
+    }
+
     pub fn get_supervisor_model(&self) -> Option<&JsString> {
         self.settings.get("supervisorModel").and_then(Value::as_string)
     }

@@ -541,7 +541,6 @@ async fn thinking_phase_deadline_restarts_for_each_model_request() {
         None,
         None,
         FixtureOverrides {
-            no_supervisor: Some(true),
             thinking_phase_timeout_ms: Some(1_000.0),
             ..Default::default()
         },

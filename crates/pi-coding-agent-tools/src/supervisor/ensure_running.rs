@@ -39,10 +39,8 @@ fn read_configured_supervisor() -> Result<(SupervisorAddress, JsObject), EnsureS
     .map_err(|error| availability_error(error.message().clone()))?;
     let settings = manager.get_merged_settings();
     let supervisor = settings.get("supervisor").and_then(JsValue::as_object);
-    let session_id = supervisor
-        .and_then(|settings| settings.get("sessionId"))
-        .and_then(JsValue::as_string)
-        .filter(|session_id| !session_id.is_empty())
+    let session_id = manager
+        .get_supervisor_session_id()
         .cloned()
         .ok_or_else(|| availability_error("no Supervisor session is configured; set supervisor.sessionId"))?;
     let host = supervisor

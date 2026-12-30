@@ -297,12 +297,7 @@ async fn get_last_assistant_text_includes_signed_public_narration() {
 #[tokio::test]
 async fn get_last_assistant_text_skips_textless_errors_and_end_turns() {
     let settings = serde_json::from_value(json!({"retry": {"enabled": false}})).unwrap();
-    // Without a Supervisor, a plain reply with a running goal is followed by one more request.
-    let overrides = FixtureOverrides {
-        no_supervisor: Some(true),
-        ..Default::default()
-    };
-    let fixture = fixture_with_multi_agent(settings, Vec::new(), None, Some(Vec::new()), overrides).await;
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
     store_goal(&fixture, r#"{"objective":"answer"}"#);
     let answer = faux_assistant_message(
         vec![
