@@ -40,7 +40,7 @@ VERIFIED at `cc9373211`: all 42 focused tests passed (36 mailbox, 2 continuation
 
 ## Approved automatic idle wake cooldown requirement (2026-12-03)
 
-[Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-anthropic-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. The session reads the last reply from its selected provider, API and model and uses the persisted absolute reset time. It does not restart the relative countdown on a signal, poll or worker restart.
+[Spec](../../specs/lossless-runtime-mailbox.md#automatic-idle-wake-during-a-proxy-cooldown). The prior Anthropic proxy aggregate credential-cooldown fix covers retries within one request only, not subsequent automatically started turns. The session reads the last reply from its selected provider, API and model and uses the persisted absolute reset time. It does not restart the relative countdown on a signal, poll or worker restart.
 
 | Required behavior | Proof |
 |---|---|

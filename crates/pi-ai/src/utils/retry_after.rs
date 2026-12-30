@@ -85,23 +85,16 @@ pub(crate) fn split_model_cooldown_scope(scope: &str) -> Option<(&str, &str)> {
     }
 }
 
-/// Absolute deadline emitted by the Anthropic provider for an above-cap, model-wide credential cooldown.
-/// Read the persisted deadline, not a fresh relative delay on each session wake or restart.
+/// End of a proxy cooldown of every credential for the model of a failed reply. The saved reply gives
+/// the start and the delay, so a session wake or a restart does not extend the cooldown.
 pub fn model_credential_cooldown_until(message: &crate::types::AssistantMessage) -> Option<f64> {
-    if message.api != "anthropic-messages"
-        || message.stop_reason != crate::types::StopReason::Error
-        || !message.retry_after_ms.is_some_and(|delay| delay > 0.0)
-    {
+    if message.stop_reason != crate::types::StopReason::Error {
         return None;
     }
-    let text = message.error_message.as_ref()?.to_utf8().ok()?;
-    let text = text.strip_prefix("Server requested ")?;
-    let (_, detail) = text.split_once("s). 429 rate_limit_error: ")?;
-    let (scope, detail) = detail.split_once("; reset at ")?;
-    split_model_cooldown_scope(scope)?;
-    let (reset, _) = detail.split_once(" (reset after ")?;
-    let deadline = date_parse(reset);
-    deadline.is_finite().then_some(deadline)
+    let delay = message.retry_after_ms.filter(|delay| *delay > 0.0)?;
+    let text = message.error_message.as_ref()?.to_utf8_lossy();
+    let (_, scope) = text.split_once("All credentials for model ")?;
+    scope.contains(" are cooling down").then_some(message.timestamp + delay)
 }
 
 fn capture_number(captures: &pi_js_compat::js_regex::JsCaptures, index: usize) -> Option<f64> {

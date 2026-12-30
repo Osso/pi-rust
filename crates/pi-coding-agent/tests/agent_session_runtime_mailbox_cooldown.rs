@@ -77,9 +77,9 @@ async fn cooling_session_with_extensions(elapsed_ms: i64, extensions: Option<Loa
         .await
         .expect("bind coordination listener");
     let failure_time = pi_js_compat::date::js_now_millis() as i64 - elapsed_ms;
-    let reset = pi_coding_agent::utils::iso_time::format_iso_millis(failure_time + RETRY_AFTER_MS);
+    // The form that CLIProxyAPI returns, saved unchanged.
     let error = format!(
-        "Server requested 2792s retry delay (max: 60s). 429 rate_limit_error: All credentials for model {COOLING_MODEL} are cooling down via provider claude; reset at {reset} (reset after 2792s)."
+        r#"429 {{"type":"error","error":{{"type":"rate_limit_error","message":"All credentials for model {COOLING_MODEL} are cooling down (last error: rate_limit_error: Please try again later.) (reset after 46m32s) [credential errors: claude-a: rate_limit_error (cooling down, 3h37m5s left)]"}}}}"#
     );
     let mut failure = AssistantMessage::empty(env.faux.api.clone(), "claude", COOLING_MODEL, failure_time as f64);
     failure.stop_reason = StopReason::Error;

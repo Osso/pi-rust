@@ -11,9 +11,9 @@ Frozen source: `4f9e6f8a4`; mailbox migration starts at `c92e00f5`.
 - Detached control response results, errors and cancellation reasons are parsed losslessly from mailbox JSON. Missing result and explicit JSON null remain distinct. Process/ownership/request-ID metadata keeps its checked scalar contract.
 - Session-name normalization has one UTF-16 authority (collapse CR/LF runs to one space, then JS trim). In-memory names retain raw units; SQL name binding alone performs Node UTF-8 replacement. SQL metadata remains scalar.
 
-## Automatic idle wake during Anthropic proxy cooldown
+## Automatic idle wake during a proxy cooldown
 
-When the last failure for the same model and provider is a structured Anthropic proxy aggregate model-wide credential-cooldown 429 above the configured retry cap, repeated agent-originated runtime mailbox and shared-channel messages must not start another automatic idle turn while that cooldown remains active. Pause before claiming or committing delivery: retain the pending messages and channel cursor without loss, acknowledgement or advancement. Resume normal automatic delivery when the cooldown expires. Do not select an alternative model, add retry sleep, or change user-initiated prompt behavior.
+When the last failure for the same model and provider is a proxy error that all credentials for the model are cooling down, with a reported delay, repeated agent-originated runtime mailbox and shared-channel messages must not start another automatic idle turn while that cooldown remains active. Pause before claiming or committing delivery: retain the pending messages and channel cursor without loss, acknowledgement or advancement. Resume normal automatic delivery when the cooldown expires. Do not select an alternative model, add retry sleep, or change user-initiated prompt behavior.
 
 This gate applies to model turns, not model-free Pyrun bridge requests or Supervisor service mail. A control envelope does not authorize a model call if no handler consumes it. The prior fix covered retries within one request only. See [delivery traceability](../porting/traceability/runtime-mailbox-delivery.md).
 

@@ -103,22 +103,18 @@ fn sdk_error_retry_delay_prefers_headers_then_uses_error_text() {
 }
 
 #[test]
-fn persisted_proxy_cooldown_deadline_accepts_optional_provider() {
-    for provider_clause in ["", " via provider claude"] {
-        let error = format!(
-            "Server requested 1824s retry delay (max: 60s). 429 rate_limit_error: All credentials for model opus are cooling down{provider_clause}; reset at 2026-01-01T00:00:00.000Z (reset after 30m24s)."
-        );
+fn model_cooldown_ends_after_the_reported_delay_for_every_saved_error_form() {
+    let raw = r#"429 {"type":"error","error":{"type":"rate_limit_error","message":"All credentials for model opus are cooling down (last error: rate_limit_error: Please try again later.) (reset after 30m24s) [credential errors: claude-a: rate_limit_error (cooling down, 3h22m19s left)]"}}"#;
+    let limited = "Server requested 1824s retry delay (max: 60s). 429 rate_limit_error: All credentials for model opus are cooling down via provider claude; reset at 2026-01-01T00:00:00.000Z (reset after 30m24s).";
+    let account = "429 rate_limit_error: This request would exceed your account's rate limit.";
+    for (error, expected) in [(raw, Some(1_825_000.0)), (limited, Some(1_825_000.0)), (account, None)] {
         let message = AssistantMessage {
             stop_reason: StopReason::Error,
             retry_after_ms: Some(1_824_000.0),
             error_message: Some(error.into()),
-            ..AssistantMessage::empty("anthropic-messages", "proxy", "opus", 1.0)
+            ..AssistantMessage::empty("anthropic-messages", "proxy", "opus", 1_000.0)
         };
-        assert_eq!(
-            model_credential_cooldown_until(&message),
-            Some(1_767_225_600_000.0),
-            "provider clause: {provider_clause:?}"
-        );
+        assert_eq!(model_credential_cooldown_until(&message), expected, "{error}");
     }
 }
 
