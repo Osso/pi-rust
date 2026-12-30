@@ -7,7 +7,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 - [x] After a successful `send_agent_message` from a main session to a different session, append a checkpoint to the sender's receipt only if the sender has no goal. Do not add a checkpoint if the goal is paused. The checkpoint tells the sender to use `manage_goal` before continuing or ending, unless the user requested only dispatch or a report, and to verify the requested outcome. A handoff, acknowledgement or request for user testing is not proof of that outcome. Preserve the outgoing message and delivery result. Do not start a review, create a goal or block `end_turn`.
 - [x] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
 - [x] Add active child agents as `activeAgents` with `id`, `name`, `type`, and `lifecycle`; omit the field when none are active. If listing fails, continue the review with `activeAgentsError` instead.
-- [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
+- [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers. Write each as a `goal_user_message` custom session entry and read the latest 20 back after a restart or idle unload, also from before the last compaction.
 - [ ] Populate `openQuestions` from the same open nonblocking `ask_questions` requests that [`manage_questions` lists](ask-questions.md#what-it-must-do) for the session under review, in the same queue order, including after a session restart.
 - [x] Include successful nonblocking user answers as messages. Exclude cancellation, failure, and Supervisor answers.
 - [x] Merge nonempty `userMessages`, `openQuestions`, and `conversationEvents` into review payloads without replacing caller fields that are not present in the evidence.
@@ -33,6 +33,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 - `crates/pi-coding-agent/tests/goal_extension.rs` — review evidence accumulation, active agents, and listing errors.
 - `crates/pi-coding-agent/tests/goal_extension/part_3.rs::a_continue_that_produced_no_work_is_not_repeated` — `unansweredContinue` and the replaced instruction.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_retains_latest_twenty_user_messages`: latest 20 messages and blocking answers.
+- `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_keeps_user_messages_after_a_restart`: messages and answers after a restart, still at most 20.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_merges_questions_and_consumes_only_reviewed_prefix`: queued replies, payload field preservation, counts and partial consumption.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_keeps_sessions_separate_and_does_not_consume_replaced_goal`: session isolation and protection of replacement goal evidence.
 

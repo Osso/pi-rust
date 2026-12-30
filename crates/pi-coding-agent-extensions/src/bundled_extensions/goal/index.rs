@@ -23,7 +23,8 @@ use super::goal_idle_selection::{GoalIdleSelection, select_goal_for_idle_review}
 use super::goal_parsing::parse_goal_json;
 use super::goal_presentation::{goal_startup_message, goal_system_block, goal_view_message};
 use super::goal_review_evidence::{
-    ActiveAgentEvidenceReader, GoalReviewEvidenceController, create_goal_review_evidence_controller,
+    ActiveAgentEvidenceReader, AppendUserMessage, GoalReviewEvidenceController, USER_MESSAGE_ENTRY,
+    create_goal_review_evidence_controller,
 };
 use super::goal_scheduling::{
     GoalScheduler, GoalSchedulingOptions, WeakGoalScheduler, create_goal_scheduler, list_active_child_agents,
@@ -654,7 +655,10 @@ pub fn install_goal_extension(pi: &ExtensionApi, options: GoalExtensionOptions) 
         let pi = pi_for_agent_evidence.clone();
         Box::pin(async move { list_active_child_agents(pi).await })
     });
-    let evidence = create_goal_review_evidence_controller(supervisor_review, list_active_agents);
+    let pi_for_user_messages = pi.clone();
+    let append_user_message: AppendUserMessage =
+        Arc::new(move |text| pi_for_user_messages.append_entry(&USER_MESSAGE_ENTRY.into(), Some(Value::String(text))));
+    let evidence = create_goal_review_evidence_controller(supervisor_review, list_active_agents, append_user_message);
     pi.register_entry_renderer("server_restart", super::rendering::server_restart_entry_renderer())
         .map_err(HandlerError::new)?;
     pi.register_entry_renderer(

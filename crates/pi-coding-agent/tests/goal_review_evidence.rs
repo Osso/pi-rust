@@ -1,16 +1,44 @@
 use crate::shared_bundled as bundled;
 
 use pi_coding_agent::bundled_extensions::goal::goal_review_evidence::{
-    ActiveAgentEvidenceReader, create_goal_review_evidence_controller,
+    ActiveAgentEvidenceReader, AppendUserMessage, GoalReviewEvidenceController, USER_MESSAGE_ENTRY,
+    create_goal_review_evidence_controller,
 };
 use pi_coding_agent::bundled_extensions::goal::goal_state::{clear_goal, load_or_migrate_active_goal, save_goal};
 use pi_coding_agent::bundled_extensions::goal::goal_types::{
     Goal, GoalReviewInput, GoalReviewKind, GoalSupervisorResponse,
 };
 use pi_coding_agent::core::extensions::types::RuntimeMailboxEvent;
+use pi_coding_agent::core::session_manager::SharedSessionManager;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use std::sync::{Arc, Mutex};
+
+/// A controller as a new Pi process creates it: it knows only what the session has stored.
+fn start_controller(manager: &SharedSessionManager, payloads: &Arc<Mutex<Vec<Value>>>) -> GoalReviewEvidenceController {
+    let recorded = payloads.clone();
+    let entries = manager.clone();
+    let append_user_message: AppendUserMessage = Arc::new(move |text| {
+        pi_coding_agent::core::session_manager::lock_session_manager(&entries)
+            .append_custom_entry(&USER_MESSAGE_ENTRY.into(), Some(Value::String(text)))
+            .unwrap();
+        Ok(())
+    });
+    let list_active_agents: ActiveAgentEvidenceReader = Arc::new(|| Box::pin(async { Ok(Vec::new()) }));
+    create_goal_review_evidence_controller(
+        Arc::new(move |input| {
+            recorded.lock().unwrap().push(Value::Object(input.payload));
+            Box::pin(async {
+                Ok(GoalSupervisorResponse::Error {
+                    display_id: None,
+                    reason: "fixture".into(),
+                })
+            })
+        }),
+        list_active_agents,
+        append_user_message,
+    )
+}
 
 async fn run_case(steps: &Value) -> Value {
     let dir = tempfile::tempdir().unwrap();
@@ -26,20 +54,8 @@ async fn run_case(steps: &Value) -> Value {
     let ctx = harness.context();
     let manager = ctx.session_manager().unwrap();
     let payloads = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let recorded = payloads.clone();
-    let list_active_agents: ActiveAgentEvidenceReader = Arc::new(|| Box::pin(async { Ok(Vec::new()) }));
-    let controller = create_goal_review_evidence_controller(
-        Arc::new(move |input| {
-            recorded.lock().unwrap().push(Value::Object(input.payload));
-            Box::pin(async {
-                Ok(GoalSupervisorResponse::Error {
-                    display_id: None,
-                    reason: "fixture".into(),
-                })
-            })
-        }),
-        list_active_agents,
-    );
+    let start_controller = || start_controller(&shared_manager, &payloads);
+    let mut controller = start_controller();
     let mut snapshots = Vec::new();
     let mut reviewed_goal: Option<Goal> = None;
     let mut count = 0;
@@ -64,6 +80,7 @@ async fn run_case(steps: &Value) -> Value {
                     }))
                     .unwrap();
             }
+            "restart" => controller = start_controller(),
             "input" => controller
                 .append_input(&pi_js_compat::js_json::from_value(&step["event"]).unwrap(), &ctx)
                 .unwrap(),
@@ -247,4 +264,31 @@ async fn native_review_keeps_sessions_separate_and_does_not_consume_replaced_goa
         json!([{"kind":"user", "text":"retained"}])
     );
     assert_eq!(snapshots[9]["payloads"][1]["userMessages"], json!(["two"]));
+}
+
+#[tokio::test]
+async fn native_review_keeps_user_messages_after_a_restart() {
+    let answer = "User answered questions (request yes):\n- Which route? → /login";
+    let mut steps = vec![
+        input("interactive", "oldest"),
+        input("interactive", "finish everything"),
+    ];
+    steps.push(mailbox("ask_questions:yes", answer));
+    steps.push(input("extension", "another session"));
+    steps.push(json!({"op": "restart"}));
+    steps.push(json!({"op": "review", "payload": {}}));
+    steps.push(json!({"op": "restart"}));
+    steps.extend((0..18).map(|index| input("interactive", format!("later-{index}"))));
+    steps.push(json!({"op": "review", "payload": {}}));
+    let snapshots = run_case(&json!(steps)).await;
+    let payloads = &snapshots.as_array().unwrap().last().unwrap()["payloads"];
+    assert_eq!(
+        payloads[0]["userMessages"],
+        json!(["oldest", "finish everything", answer])
+    );
+    let latest = payloads[1]["userMessages"].as_array().unwrap();
+    assert_eq!(latest.len(), 20);
+    assert_eq!(latest[0], json!("finish everything"));
+    assert_eq!(latest[1], json!(answer));
+    assert_eq!(latest[19], json!("later-17"));
 }

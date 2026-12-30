@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use crate::core::extensions::types::{
     BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
 };
+use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::tools::ask_questions::{OpenQuestionRequest, read_queued_question_answers, snapshot_open_questions};
 
 use super::goal_scheduling::ActiveAgentEvidence;
@@ -22,9 +23,14 @@ use super::goal_work::GENERIC_GOAL_CONTINUATION;
 pub struct GoalReviewEvidenceController {
     pub review: GoalEvidenceReview,
     sessions: SharedUserEvidence,
+    append_user_message: AppendUserMessage,
 }
 
 const MAX_USER_MESSAGES: usize = 20;
+/// Custom session entry with the text of one user message, read again after a restart.
+pub const USER_MESSAGE_ENTRY: &str = "goal_user_message";
+/// Appends a `USER_MESSAGE_ENTRY` with this text to the session.
+pub type AppendUserMessage = Arc<dyn Fn(JsString) -> Result<(), HandlerError> + Send + Sync>;
 
 #[derive(Clone, Default)]
 struct UserReviewContext {
@@ -50,6 +56,33 @@ impl SentContinue {
 }
 
 type SharedUserEvidence = Arc<Mutex<HashMap<JsString, UserReviewContext>>>;
+
+fn read_user_messages(session: &ReadonlySessionManager) -> Result<Vec<JsString>, HandlerError> {
+    let mut messages = session
+        .custom_entry_data_reverse(USER_MESSAGE_ENTRY)
+        .filter_map(|data| data.map(|data| data?.as_string().cloned()).transpose())
+        .take(MAX_USER_MESSAGES)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
+    messages.reverse();
+    Ok(messages)
+}
+
+/// Loads the messages that an earlier process recorded, once per session.
+fn restore_user_messages(sessions: &SharedUserEvidence, session: &ReadonlySessionManager) -> Result<(), HandlerError> {
+    let lock = || sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let session_id = session.get_session_id();
+    if lock().contains_key(&session_id) {
+        return Ok(());
+    }
+    let messages = read_user_messages(session)?;
+    lock().entry(session_id).or_insert(UserReviewContext {
+        messages,
+        last_continue: None,
+    });
+    Ok(())
+}
+
 pub type ActiveAgentEvidenceReader =
     Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<ActiveAgentEvidence>, HandlerError>> + Send + Sync>;
 
@@ -234,6 +267,7 @@ fn create_evidence_review(
             let cwd = input.ctx.cwd()?;
             let session = input.ctx.session_manager()?;
             let session_id = session.get_session_id();
+            restore_user_messages(&sessions, &session)?;
             let user = sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -270,19 +304,20 @@ fn create_evidence_review(
 pub fn create_goal_review_evidence_controller(
     review_goal: GoalSupervisorReview,
     list_active_agents: ActiveAgentEvidenceReader,
+    append_user_message: AppendUserMessage,
 ) -> GoalReviewEvidenceController {
     let sessions = SharedUserEvidence::default();
     GoalReviewEvidenceController {
         review: create_evidence_review(review_goal, sessions.clone(), list_active_agents),
         sessions,
+        append_user_message,
     }
 }
 
 impl GoalReviewEvidenceController {
     pub fn append_input(&self, event: &InputEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         if event.source != InputSource::Extension && !event.text.is_empty() {
-            let session_id = ctx.session_manager()?.get_session_id();
-            self.record_user_message(session_id, event.text.clone());
+            self.record_user_message(ctx, event.text.clone())?;
         }
         append_input_evidence(event, ctx)
     }
@@ -296,7 +331,7 @@ impl GoalReviewEvidenceController {
         let Some(answers) = answered_questions_text(event) else {
             return Ok(());
         };
-        self.record_user_message(session_id, answers.clone());
+        self.record_user_message(ctx, answers.clone())?;
         append_evidence(ctx, GoalReviewEvidenceEvent::User { text: answers })
     }
 
@@ -309,11 +344,15 @@ impl GoalReviewEvidenceController {
         let Some(answers) = read_queued_question_answers(&event.message, &session_id) else {
             return Ok(());
         };
-        self.record_user_message(session_id, answers.clone());
+        self.record_user_message(ctx, answers.clone())?;
         append_evidence(ctx, GoalReviewEvidenceEvent::User { text: answers })
     }
 
-    fn record_user_message(&self, session_id: JsString, message: JsString) {
+    fn record_user_message(&self, ctx: &ExtensionContext, message: JsString) -> Result<(), HandlerError> {
+        let session = ctx.session_manager()?;
+        restore_user_messages(&self.sessions, &session)?;
+        (self.append_user_message)(message.clone())?;
+        let session_id = session.get_session_id();
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let session = sessions.entry(session_id).or_default();
         session.last_continue = None;
@@ -321,6 +360,7 @@ impl GoalReviewEvidenceController {
         messages.push(message);
         let excess = messages.len().saturating_sub(MAX_USER_MESSAGES);
         messages.drain(..excess);
+        Ok(())
     }
 
     fn record_work(&self, session_id: &JsString) {
@@ -341,7 +381,9 @@ impl GoalReviewEvidenceController {
         goal: &Goal,
         mut decision: GoalSupervisorResponse,
     ) -> Result<GoalSupervisorResponse, HandlerError> {
-        let session_id = ctx.session_manager()?.get_session_id();
+        let session = ctx.session_manager()?;
+        restore_user_messages(&self.sessions, &session)?;
+        let session_id = session.get_session_id();
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let last_continue = &mut sessions.entry(session_id).or_default().last_continue;
         match &mut decision {
