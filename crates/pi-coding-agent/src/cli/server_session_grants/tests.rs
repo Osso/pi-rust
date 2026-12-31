@@ -382,7 +382,7 @@ async fn authsudo_grant_works_for_a_project_session_until_it_is_archived() {
 
 /// Incident 2026-12-30: another host reported only "grant off" for every refused check.
 #[tokio::test]
-async fn authsudo_grant_check_names_why_it_refuses() {
+async fn authsudo_grant_check_tells_an_off_grant_from_a_failed_check() {
     let temp = tempfile::tempdir().unwrap();
     let authd = temp.path().join("authd.sock");
     let listener = UnixListener::bind(&authd).unwrap();
@@ -393,12 +393,9 @@ async fn authsudo_grant_check_names_why_it_refuses() {
             stream.write_all(&rmp_serde::to_vec(&response).unwrap()).unwrap();
         }
     });
-    let check = || super::authsudo_grant(&authd, "host/root");
-    assert_eq!(check().await, Ok(()));
-    assert_eq!(
-        check().await,
-        Err("the authsudo grant of this session is off; the user can turn it on in the session menu".into())
-    );
+    let check = || super::authsudo_granted(&authd, "host/root");
+    assert_eq!(check().await, Ok(true));
+    assert_eq!(check().await, Ok(false));
     assert_eq!(check().await, Err("authsudo: denied".into()));
     server.join().unwrap();
     assert_eq!(check().await, Err("authd is not available".into()));

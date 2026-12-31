@@ -367,7 +367,7 @@ async fn attested_session(
     if authsudo && attested["status"] == "known" {
         let root = attested["rootRef"].as_str().unwrap_or_default();
         let allowed = if attested["state"] != "active" {
-            Err("this session is not active".into())
+            Err(Some("this session is not active".into()))
         } else if root.starts_with(format!("{local}/").as_str()) {
             Ok(())
         } else {
@@ -375,11 +375,15 @@ async fn attested_session(
         };
         if let Err(reason) = allowed {
             eprintln!(
-                "pi server: refused authsudo approval for root {root} (session {}, state {}): {reason}",
+                "pi server: refused authsudo approval for root {root} (session {}, state {}): {}",
                 attested["sessionId"].as_str().unwrap_or("-"),
-                attested["state"].as_str().unwrap_or("-")
+                attested["state"].as_str().unwrap_or("-"),
+                reason.as_deref().unwrap_or("the grant could not be checked")
             );
-            return Err(json!({"status":"error","reason":reason}));
+            return Err(match reason {
+                Some(reason) => json!({"status":"error","reason":reason}),
+                None => json!({"status":"error"}),
+            });
         }
     }
     match (
@@ -393,19 +397,19 @@ async fn attested_session(
     }
 }
 
-/// Checks that the root session's home host reports an authsudo grant; the error tells the caller why not.
+/// Checks that the root session's home host reports an authsudo grant.
+/// The error has a reason only for a real refusal: authd asks again after an error without one.
 async fn origin_authsudo_grant(
     hub: Option<&super::server_hub_requests::HubRequest>,
     local_host: &str,
     root_ref: &str,
-) -> Result<(), String> {
+) -> Result<(), Option<String>> {
     let Some((root_host, root_id)) = root_ref.split_once('/') else {
-        return Err("the session has no home host".into());
+        return Err(None);
     };
     let Some(hub) = hub else {
-        return Err(format!(
-            "this host has no link to {root_host}, the home host of the session"
-        ));
+        eprintln!("pi server: authsudo grant check for {root_ref}: this server has no hub link");
+        return Err(None);
     };
     let frame = JsObject::from([
         ("type".into(), JsValue::String("check_remote_authsudo".into())),
@@ -414,18 +418,15 @@ async fn origin_authsudo_grant(
         ("grantorHostId".into(), JsValue::String(local_host.into())),
     ]);
     let Ok(reply) = tokio::time::timeout(Duration::from_secs(5), hub.request(frame)).await else {
-        return Err(format!(
-            "{root_host}, the home host of the session, did not answer in time"
-        ));
+        eprintln!("pi server: authsudo grant check for {root_ref} timed out");
+        return Err(None);
     };
     if reply.get("success") != Some(&JsValue::Bool(true)) {
         eprintln!(
             "pi server: authsudo grant check for {root_ref} failed: {}",
             pi_js_compat::js_json::stringify_lossless(&reply)
         );
-        return Err(format!(
-            "{root_host}, the home host of the session, could not check the authsudo grant"
-        ));
+        return Err(None);
     }
     let data = reply.get("data");
     if data.and_then(|data| data.get("enabled")) == Some(&JsValue::Bool(true)) {
@@ -436,9 +437,9 @@ async fn origin_authsudo_grant(
         .and_then(|data| data.get("reason"))
         .and_then(JsValue::as_string)
         .map_or_else(|| "no reason given".into(), JsString::to_utf8_lossy);
-    Err(format!(
+    Err(Some(format!(
         "refused by {root_host}, the home host of the session: {reason}"
-    ))
+    )))
 }
 
 fn register(

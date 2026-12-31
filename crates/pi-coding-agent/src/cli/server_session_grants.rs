@@ -227,29 +227,33 @@ pub(in crate::cli) async fn check_remote_authsudo(context: &CommandContext<'_>) 
     let root = format!("{host}/{}", id.to_utf8_lossy());
     let eligible = read_local_identity(&db, id, &host)?
         .is_some_and(|identity| identity.is_main && identity.state == "active" && identity.root_ref == root);
-    let grant = if eligible {
-        authsudo_grant(&GrantDaemons::default().authd, &root).await
+    let refusal = if eligible {
+        match authsudo_granted(&GrantDaemons::default().authd, &root).await {
+            Ok(true) => None,
+            Ok(false) => Some(GRANT_OFF),
+            Err(error) => {
+                eprintln!("pi server: authsudo grant check for {root}: {error}");
+                context.fail("grant_check_failed", error);
+                return Ok(());
+            }
+        }
     } else {
-        Err("it is not an active main session".into())
+        Some("it is not an active main session")
     };
-    if let Err(reason) = &grant {
-        eprintln!("pi server: authsudo grant check for {root}: {reason}");
-    }
-    context.respond(JsValue::from(match grant {
-        Ok(()) => json!({"enabled":true}),
-        Err(reason) => json!({"enabled":false,"reason":reason}),
+    context.respond(JsValue::from(match refusal {
+        None => json!({"enabled":true}),
+        Some(reason) => json!({"enabled":false,"reason":reason}),
     }));
     Ok(())
 }
 
-/// Checks that authd reports an authsudo grant for `root` on this host; the error tells why not.
-async fn authsudo_grant(authd: &Path, root: &str) -> Result<(), String> {
+const GRANT_OFF: &str = "the authsudo grant of this session is off; the user can turn it on in the session menu";
+
+/// Whether authd reports an authsudo grant for `root` on this host.
+async fn authsudo_granted(authd: &Path, root: &str) -> Result<bool, String> {
     let reply = authsudo::request(authd, root, authsudo::Action::List).await?;
     match (reply["status"].as_str(), reply["granted"].as_bool()) {
-        (Some("ok"), Some(true)) => Ok(()),
-        (Some("ok"), _) => {
-            Err("the authsudo grant of this session is off; the user can turn it on in the session menu".into())
-        }
+        (Some("ok"), granted) => Ok(granted == Some(true)),
         _ => Err("authd is not available".into()),
     }
 }

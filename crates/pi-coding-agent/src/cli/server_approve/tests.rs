@@ -522,29 +522,18 @@ const FOREIGN_ROOT: &str = "origin-host/root-session";
 
 type HubFrames = Arc<Mutex<Vec<String>>>;
 
-/// A tool session of `FOREIGN_ROOT`, the hub frames sent for it, and its home host's authsudo grant.
-fn foreign_root_fixture(key: &Ed25519KeyPair) -> (Fixture, HubFrames, Arc<std::sync::atomic::AtomicBool>) {
+/// A tool session of `FOREIGN_ROOT`, the hub frames sent for it, and the reply of its home host.
+fn foreign_root_fixture(key: &Ed25519KeyPair) -> (Fixture, HubFrames, Arc<Mutex<serde_json::Value>>) {
     let asked = Arc::new(Mutex::new(Vec::new()));
-    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let (asked_hub, enabled_hub) = (Arc::clone(&asked), Arc::clone(&enabled));
+    let home_reply = Arc::new(Mutex::new(json!({"success":true,"data":{"enabled":true}})));
+    let (asked_hub, hub_reply) = (Arc::clone(&asked), Arc::clone(&home_reply));
     let hub = crate::cli::server_hub_requests::HubRequest::new(move |frame| {
         asked_hub
             .lock()
             .unwrap()
             .push(pi_js_compat::js_json::stringify_lossless(&JsValue::Object(frame)));
-        let enabled = enabled_hub.load(std::sync::atomic::Ordering::SeqCst);
-        Box::pin(async move {
-            JsValue::object([
-                ("success", JsValue::Bool(true)),
-                (
-                    "data",
-                    JsValue::object([
-                        ("enabled", JsValue::Bool(enabled)),
-                        ("reason", JsValue::String("the grant is off".into())),
-                    ]),
-                ),
-            ])
-        })
+        let reply = hub_reply.lock().unwrap().clone();
+        Box::pin(async move { JsValue::from(reply) })
     });
     let fixture = fixture_with_hub(
         own_uid(),
@@ -561,13 +550,13 @@ fn foreign_root_fixture(key: &Ed25519KeyPair) -> (Fixture, HubFrames, Arc<std::s
         Ok(())
     })
     .unwrap();
-    (fixture, asked, enabled)
+    (fixture, asked, home_reply)
 }
 
 #[tokio::test]
 async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub() {
     let key = Ed25519KeyPair::generate().unwrap();
-    let (fixture, asked, enabled) = foreign_root_fixture(&key);
+    let (fixture, asked, home_reply) = foreign_root_fixture(&key);
     let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
     let question = fixture.wait_listed(1).await.remove(0);
     assert_eq!(question["authsudo"], true);
@@ -592,7 +581,7 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
     );
     assert!(fixture.listed().await.is_empty());
 
-    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    *home_reply.lock().unwrap() = json!({"success":true,"data":{"enabled":false,"reason":"the grant is off"}});
     let mut refused = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
     assert_eq!(
         reply_line(&mut refused).await,
@@ -601,6 +590,11 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
             "reason":"refused by origin-host, the home host of the session: the grant is off"
         }))
     );
+
+    // authd asks again only after an error without a reason.
+    *home_reply.lock().unwrap() = json!({"success":false,"error":{"message":"authd is not available"}});
+    let mut unchecked = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    assert_eq!(reply_line(&mut unchecked).await, Some(json!({"status":"error"})));
     assert!(fixture.wait_listed(0).await.is_empty());
 }
 
