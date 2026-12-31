@@ -204,14 +204,19 @@ impl DeviceRegistry {
         })
     }
 
-    pub(super) fn authorize(&self, frame: VerifiedDeviceFrame, source_ip: IpAddr) -> DeviceAction {
+    pub(super) fn authorize(&self, mut frame: VerifiedDeviceFrame, source_ip: IpAddr) -> DeviceAction {
         let mut devices = self.devices.lock().expect("device registry lock");
         match self.check_approval(&mut devices, &frame, source_ip) {
             Err(reply) => DeviceAction::Reply(reply),
             Ok(()) if frame.registers_push_token() => {
                 DeviceAction::Reply(self.register_push_token(&mut devices, &frame))
             }
-            Ok(()) => DeviceAction::Dispatch(frame.request),
+            Ok(()) => {
+                for field in ["ts", "nonce", "device"] {
+                    frame.request.shift_remove(field);
+                }
+                DeviceAction::Dispatch(frame.request)
+            }
         }
     }
 

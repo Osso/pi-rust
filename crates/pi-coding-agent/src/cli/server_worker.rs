@@ -20,9 +20,10 @@ use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
-    ControlDbError, ResumeSessionMetadataOptions, SessionCapability, SessionMetadata, get_control_db_path,
-    list_active_main_session_ids, list_active_session_metadata_by_id, list_idle_unloaded_session_paths,
-    list_resume_session_metadata, list_session_capability, read_session_goal,
+    ControlDbError, ResumeSessionMetadataOptions, SESSION_STOP_REASON_CRASH, SESSION_STOP_REASON_IDLE_UNLOAD,
+    SESSION_STOP_REASON_STOP, SessionCapability, SessionMetadata, get_control_db_path, list_active_main_session_ids,
+    list_active_session_metadata_by_id, list_resume_session_metadata, list_session_capability,
+    list_session_stop_reasons, read_session_goal,
 };
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
@@ -92,6 +93,7 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
         supervisor_id.as_ref(),
     )?;
     append_project_workers(workers, &mut summaries)?;
+    mark_session_stop_reasons(&control_db_path, &mut summaries)?;
     Ok(summaries)
 }
 
@@ -148,11 +150,13 @@ pub fn session_summary_for_id(
         None if !workers.contains_key(session_id) => saved_project(session_id)?,
         None => None,
     };
+    let control_db_path = control_db_path()?;
     if let Some(mut summary) = project {
-        project::mark_project_permissions(std::slice::from_mut(&mut summary))?;
+        let rows = std::slice::from_mut(&mut summary);
+        project::mark_project_permissions(rows)?;
+        mark_session_stop_reasons(&control_db_path, rows)?;
         return Ok(Some(summary));
     }
-    let control_db_path = control_db_path()?;
     let metadata = list_active_session_metadata_by_id(&control_db_path, session_id)?;
     let Some(newest) = metadata.first() else {
         return Ok(None);
@@ -161,14 +165,40 @@ pub fn session_summary_for_id(
     let owned = collect_owned_workers(workers);
     let resumable = index_resumable_sessions(metadata);
     let supervisor_id = supervisor_session_id()?;
-    summarize_entries(
+    let mut summaries = summarize_entries(
         &control_db_path,
         vec![&entry],
         &owned,
         &resumable,
         supervisor_id.as_ref(),
-    )
-    .map(|mut summaries| summaries.pop())
+    )?;
+    mark_session_stop_reasons(&control_db_path, &mut summaries)?;
+    Ok(summaries.pop())
+}
+
+fn mark_session_stop_reasons(db: &JsString, summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
+    let reasons = list_session_stop_reasons(db)?;
+    for summary in summaries.iter_mut().filter(|row| is_ended_without_worker(row)) {
+        let (Some(path), Some(id)) = (summary["sessionPath"].as_string(), summary["sessionId"].as_string()) else {
+            continue;
+        };
+        match reasons.get(&(path.clone(), id.clone())).map(String::as_str) {
+            Some(SESSION_STOP_REASON_IDLE_UNLOAD) => {
+                summary.insert("unloaded".into(), JsValue::Bool(true));
+            }
+            Some(reason @ (SESSION_STOP_REASON_STOP | SESSION_STOP_REASON_CRASH)) => {
+                summary.insert("endedBy".into(), JsValue::String(reason.into()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_ended_without_worker(summary: &JsObject) -> bool {
+    summary["status"].as_string().is_some_and(|status| status == "ended")
+        && !summary.contains_key("runtimeInstanceId")
+        && !summary.contains_key("loading")
 }
 
 fn summarize_entries(
@@ -184,7 +214,6 @@ fn summarize_entries(
         .map(|entry| entry.session_path.clone())
         .collect::<Vec<_>>();
     let agents = read_active_session_agents(control_db_path, &live_paths)?;
-    let idle_unloaded = list_idle_unloaded_session_paths(control_db_path.clone())?;
     let schedules = scheduled_resume_times(control_db_path)?;
     let mut flags = Vec::new();
     for flag in SessionCapability::ALL {
@@ -212,12 +241,6 @@ fn summarize_entries(
             }
             if supervisor_id == Some(&entry.session_id) {
                 summary.insert("supervisor".into(), JsValue::Bool(true));
-            }
-            if entry.status == SessionLiveStatus::Ended
-                && worker.is_none()
-                && idle_unloaded.contains(&entry.session_path)
-            {
-                summary.insert("unloaded".into(), JsValue::Bool(true));
             }
             if let Some(at) = schedules.get(&entry.session_path) {
                 summary.insert("scheduledResumeAt".into(), JsValue::String(at.clone()));

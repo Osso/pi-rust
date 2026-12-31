@@ -32,6 +32,13 @@ impl VerifiedDeviceFrame {
                     | "ask_question"
                     | "list_asked_questions"
                     | "get_session_conversation"
+                    | "stop_session"
+                    | "archive_session"
+                    | "unarchive_session"
+                    | "list_archived_sessions"
+                    | "rename_session"
+                    | "interrupt_session"
+                    | "resume_session"
                     | REGISTER_PUSH_TOKEN
             )
         })

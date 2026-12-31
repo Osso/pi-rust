@@ -579,10 +579,11 @@ async fn load_for_wake(state: &ServerState, id: &JsString, reason: Wake) -> Resu
         return Ok(worker);
     }
     state.restoring.wait_for(id).await;
+    let _activity = lock_session_activity().await;
     if let Some(worker) = find_worker(state, id) {
         return Ok(worker);
     }
-    // Stop or archive can win the activity lock after the sender selected the unloaded row.
+    // Stop, archive or an explicit resume can win the activity lock after the sender selected the row.
     if matches!(reason, Wake::Mail) && !idle_unloaded_main(state, id)? {
         return Err("Session is no longer unloaded".into());
     }

@@ -1,6 +1,6 @@
 # Pi server device listener
 
-Phones (pi-android) reach the hub over HTTPS through a Cloudflare Tunnel: `pi.sakuin.org` → osso, `pi-allison.sakuin.org` → allison. No VPN is involved. `cloudflared` terminates TLS and forwards to a loopback-only HTTP listener. The listener is therefore reachable from the internet, and its gate is: every request is signed with an approved device key; replay is refused with a bounded nonce store; unapproved keys are held to a bounded pending list; and a Cloudflare WAF rate-limit rule (configured in Cloudflare, outside this repo) on the tunnel hostnames limits request volume. Only Pi Desktop approves new devices. The listener exposes question listing and answering, push registration, `/ask`, and read-only session conversations; nothing else.
+Phones (pi-android) reach the hub over HTTPS through a Cloudflare Tunnel: `pi.sakuin.org` → osso, `pi-allison.sakuin.org` → allison. No VPN is involved. `cloudflared` terminates TLS and forwards to a loopback-only HTTP listener. The listener is therefore reachable from the internet, and its gate is: every request is signed with an approved device key; replay is refused with a bounded nonce store; unapproved keys are held to a bounded pending list; and a Cloudflare WAF rate-limit rule (configured in Cloudflare, outside this repo) on the tunnel hostnames limits request volume. Only Pi Desktop approves new devices. The listener exposes question listing and answering, push registration, `/ask`, session conversations, and the session controls listed below; nothing else.
 
 ## What it must do
 
@@ -33,7 +33,7 @@ Checks, in this order; the first failure answers with the request `id` when it c
 - [x] `type` not in the device allowlist → `forbidden`.
 - [x] Otherwise dispatch exactly as a normal client request, including `hostId` routing to spokes, and answer with its response frame.
 
-Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`, `get_session_conversation`, `register_push_token` (answered by the listener itself; see [device push](server-device-push.md)).
+Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`, `get_session_conversation`, `stop_session`, `archive_session`, `unarchive_session`, `list_archived_sessions`, `rename_session`, `interrupt_session`, `resume_session`, `register_push_token` (answered by the listener itself; see [device push](server-device-push.md)).
 
 ### Pending requests and approval
 - [x] A pending request is `{ fingerprint, key, device, sourceIp, firstSeen, lastSeen }` (ISO timestamps). Deduplicate by fingerprint; a repeat refreshes `device`, `sourceIp` and `lastSeen`. Keep at most 16: when full, a new key → `rate_limited` / `Too many pending device requests` and no pending request is recorded; an already pending key still refreshes. `sourceIp` is the TCP peer, so behind the tunnel it is always the loopback address. Pending requests live in memory only.
@@ -60,14 +60,24 @@ A normal server command (available on the socket too) that reads a session's con
 - [x] `user`: real user prompts only (no `inputSource`, `interactive` or `rpc`). Extension-injected messages (mailbox, coordination, steering and supervisor injections), mailbox deliveries, custom messages and entries, compaction and branch summaries, and other roles are excluded. An expanded skill block is removed; only the typed text after it stays, and a prompt without text is omitted.
 - [x] `assistant`: only the nonempty text blocks, joined with `"\n\n"`. Thinking (also narration-signed), tool calls, tool results, hosted tools and images are excluded. An assistant message without text is omitted.
 
+### Session controls
+- [x] An approved device can stop, archive, unarchive, list archived sessions, rename, interrupt, and resume. All seven commands use `hostId` routing and support managed project sessions. `start_session` and generic `session_rpc` are not on the device allowlist.
+- [x] `interrupt_session { sessionId, runtimeInstanceId, hostId? }` → `{}`. Abort the current turn without unloading the session or pausing its goal. If there is no turn, return the same success. An unmanaged session → `not_managed`; a runtime ID that does not match → `stale_runtime`. On the normal socket, use the same access check as `stop_session`.
+- [x] `resume_session { sessionId, hostId? }` → `{ session }`, with the current `list_sessions` summary. Look up the session in the target host's listing. An ended session, including an idle-unloaded session, opens in its saved directory; a session with a live writer returns its current summary without starting a second writer. An archived, unlisted or unknown session → `not_found`. On the normal socket, require the same access as `start_session` when it reopens a session; no new agent capability.
+- [x] For both commands, reject an extra field, a missing required field or an empty or non-string identifier with `invalid_request`. The normal `id` and `type` fields and the signed-frame fields are not command arguments.
+- [x] An ended `list_sessions` row has `endedBy: "stop"` for an explicit server stop or `endedBy: "crash"` for an observed worker crash. Omit it when the server does not know, for example for older rows without a reason or for idle unloads. The server records these reasons in the existing control database stop-reason table. Starting a new runtime clears the previous reason. No database migration is necessary.
+
 ## Implementation inventory
 - `crates/pi-coding-agent/src/cli/server_device_http.rs` — loopback HTTP listener (hyper), status codes, per-request client.
 - `crates/pi-coding-agent/src/cli/server_device_frames.rs` — 64 KiB limit, envelope parsing, signature and timestamp checks, allowlist.
 - `crates/pi-coding-agent/src/cli/server_devices.rs` — settings, nonce store, pending list, approval, `devices.json`, admin commands.
 - `crates/pi-coding-agent/src/cli/server_command_handlers/session_conversation.rs` — `get_session_conversation`.
+- `crates/pi-coding-agent/src/cli/server_command_handlers/session_controls.rs` — `interrupt_session` and `resume_session`.
 - `crates/pi-coding-agent/src/cli/server_worker/project.rs` — `host_project_file`: maps an in-sandbox project file to its host file under the mapped root.
 
 ## Tests
 `crates/pi-coding-agent/tests/server_daemon/device_listener.rs` runs against real daemons on loopback with raw HTTP/1.1 requests and P-256 keys, including an OpenSSL-generated SPKI fixture. It checks loopback-only binding and settings validation, `200`/`404`/`405`/`413` and the 64 KiB boundary, failure order (`invalid_frame`, `bad_signature`, `stale_request`, `replay`, `device_not_approved`, `forbidden`), nonce expiry and the nonce cap, pairing, the pending cap, approval persistence, revocation, admin events, and spoke routing by `hostId`. It also compares the server's user-question list with the CLI's mixed-direction list, and reads a spoke session's conversation through the hub (refused before approval).
+
+`crates/pi-coding-agent/tests/server_daemon/device_listener/session_controls.rs` exercises the seven controls through a paired device, including a hub-to-spoke route and a managed project. `crates/pi-coding-agent/tests/server_daemon/session_controls.rs` checks the normal socket, turn abortion without goal pause, repeated requests, grant enforcement, and stop-reason persistence. `crates/pi-coding-agent/tests/server_daemon/crash_restart.rs` checks the reason after the daemon gives up restarting a crashed worker.
 
 `crates/pi-coding-agent/tests/server_daemon/session_conversation.rs` checks paging over 120 messages with an abandoned branch, every filtering rule, invalid cursors, and `not_found` for archived, child-agent and unknown sessions. It also reads a managed project session that records its in-sandbox path, while it runs and after it stops, and refuses a transcript symlink that leaves the project root.

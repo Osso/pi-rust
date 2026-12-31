@@ -46,8 +46,9 @@ pub use session_roots::{
     read_session_runner_identities, register_server_session, tool_session_caller,
 };
 pub use stop_reason::{
-    SESSION_STOP_REASON_IDLE_UNLOAD, clear_idle_unload_on_start, clear_session_stop_reason,
-    list_idle_unloaded_session_ids, list_idle_unloaded_session_paths, write_session_stop_reason,
+    SESSION_STOP_REASON_CRASH, SESSION_STOP_REASON_IDLE_UNLOAD, SESSION_STOP_REASON_STOP, clear_idle_unload_on_start,
+    clear_session_wake, clear_stop_reason_on_start, list_idle_unloaded_session_ids, list_idle_unloaded_session_paths,
+    list_session_stop_reasons, record_session_stop, write_session_stop_reason,
 };
 mod user_questions;
 

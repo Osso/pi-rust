@@ -70,6 +70,8 @@ mod session_admin;
 mod session_attestation;
 #[path = "server_daemon/session_branch.rs"]
 mod session_branch;
+#[path = "server_daemon/session_controls.rs"]
+mod session_controls;
 #[path = "server_daemon/session_conversation.rs"]
 mod session_conversation;
 #[path = "server_daemon/shutdown_relay.rs"]

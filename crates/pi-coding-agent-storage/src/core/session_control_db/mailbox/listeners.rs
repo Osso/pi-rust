@@ -229,6 +229,9 @@ fn register_runtime_mailbox_listener_in_transaction(
             now_iso
         ],
     )?;
+    if should_reconcile_replacement {
+        super::super::stop_reason::clear_ended_by_on_runtime_start(db, &recipient.session_id)?;
+    }
     if recipient.agent_id.is_none() {
         upsert_session_health_for_listener(db, &recipient.session_id, *pid, now_iso, should_reconcile_replacement)?;
     }

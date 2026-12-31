@@ -43,6 +43,7 @@ mod crash_restart;
 mod project_move;
 mod project_quotas;
 mod session_branch;
+mod session_controls;
 mod session_conversation;
 mod session_rpc;
 mod session_start;
@@ -100,6 +101,9 @@ async fn run_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, sta
     if !remote_forward && let Err((code, message)) = crate::cli::server_access::authorize_command(&context, &peer).await
     {
         context.fail(code, message);
+        return;
+    }
+    if !session_controls::validate_control_fields(&context) {
         return;
     }
     #[cfg(target_os = "linux")]
@@ -216,6 +220,8 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "clone_session" => handle_branch_session(context, false).await,
         "import_session" => handle_import_session(context).await,
         "stop_session" => handle_stop_session(context).await,
+        "interrupt_session" => session_controls::interrupt_session(context).await,
+        "resume_session" => session_controls::resume_session(context).await,
         "unload_session" => handle_unload_session(context).await,
         "restart_session" => super::server_control_requests::handle_restart_session(context).await,
         "send_session_message" => super::server_control_requests::handle_send_session_message(context).await,
@@ -463,9 +469,12 @@ async fn stop_unloaded(context: &CommandContext<'_>, id: &JsString) -> Result<()
         context.fail("not_managed", "Session is not unloaded");
         return Ok(());
     }
-    let db = control_db_path().map_err(|error| error.message().clone())?;
-    crate::core::session_control_db::clear_session_stop_reason(&db, None, id)
-        .map_err(|error| error.message().clone())?;
+    let saved = find_session_summary(context.state, id)?;
+    let path = saved
+        .as_ref()
+        .and_then(|row| row.get("sessionPath"))
+        .and_then(JsValue::as_string);
+    record_explicit_stop(id, path)?;
     context.publish_updates();
     respond_stopped_session(context, None, find_session_summary(context.state, id)?);
     Ok(())
@@ -488,28 +497,49 @@ async fn handle_stop_session(context: &CommandContext<'_>) -> Result<(), JsStrin
     if !context.frame.contains_key("runtimeInstanceId") {
         return stop_unloaded(context, &lookup_id).await;
     }
-    let Some(worker) = find_worker(context.state, &lookup_id) else {
-        context.fail("not_managed", "Session is not owned by this server");
+    let Some(worker) = worker_for_stop(context, &lookup_id) else {
         return Ok(());
     };
-    let (session_id, runtime_id) = worker_details(&worker);
-    if context.frame.get("runtimeInstanceId") != Some(&JsValue::String(runtime_id)) {
-        context.fail("stale_runtime", "Runtime instance ID does not match");
-        return Ok(());
-    }
-
-    let stop_path = worker.lock().expect("worker state lock").session_path.clone();
-    let running = find_session_summary(context.state, &session_id)?;
+    let (session_id, _) = worker_details(&worker);
     if !worker.lock().expect("worker state lock").turn.busy {
         compact_before_stop(&worker, None).await;
     }
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    if !find_worker(context.state, &lookup_id).is_some_and(|current| Arc::ptr_eq(&current, &worker)) {
+        context.fail("stale_runtime", "Runtime instance ID does not match");
+        return Ok(());
+    }
+    let stop_path = worker.lock().expect("worker state lock").session_path.clone();
+    let running = find_session_summary(context.state, &session_id)?;
     end_worker(&worker, context.state).await?;
-    let db = control_db_path().map_err(|error| error.message().clone())?;
-    crate::core::session_control_db::clear_session_stop_reason(&db, stop_path, &session_id)
-        .map_err(|error| error.message().clone())?;
+    record_explicit_stop(&session_id, stop_path.as_ref())?;
+    context.publish_updates();
     let ended = find_session_summary(context.state, &session_id)?;
     respond_stopped_session(context, running, ended);
     Ok(())
+}
+
+fn worker_for_stop(context: &CommandContext<'_>, id: &JsString) -> Option<SharedWorker> {
+    let Some(worker) = find_worker(context.state, id) else {
+        context.fail("not_managed", "Session is not owned by this server");
+        return None;
+    };
+    let (_, runtime_id) = worker_details(&worker);
+    if context.frame.get("runtimeInstanceId") != Some(&JsValue::String(runtime_id)) {
+        context.fail("stale_runtime", "Runtime instance ID does not match");
+        return None;
+    }
+    Some(worker)
+}
+
+fn record_explicit_stop(id: &JsString, path: Option<&JsString>) -> Result<(), JsString> {
+    use crate::core::session_control_db::{clear_session_wake, record_session_stop};
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    match path {
+        Some(path) => record_session_stop(&db, path, id),
+        None => clear_session_wake(&db, None, id),
+    }
+    .map_err(|error| error.message().clone())
 }
 
 fn worker_details(worker: &SharedWorker) -> (JsString, JsString) {
