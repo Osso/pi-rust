@@ -29,8 +29,8 @@ pub use crate::core::session_control_db::{
 };
 use crate::core::tools::truncate::{TruncationOptions, truncate_tail};
 
-const LAST_OUTPUT_BYTES: f64 = 1000.0;
-const LAST_OUTPUT_LINES: f64 = 5.0;
+const LAST_OUTPUT_BYTES: f64 = 4000.0;
+const LAST_OUTPUT_LINES: f64 = 100.0;
 
 /// Output artifact paths for a detached job.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -310,8 +310,30 @@ pub fn last_output_lines(output: &JsString) -> Option<JsString> {
         max_bytes: LAST_OUTPUT_BYTES,
         max_lines: LAST_OUTPUT_LINES,
     };
-    let tail = truncate_tail(output.trim(), options).content;
-    (!tail.is_empty()).then_some(tail)
+    let tail = truncate_tail(output.trim(), options);
+    if tail.content.is_empty() {
+        return None;
+    }
+    if tail.truncated {
+        return Some(JsString::from("[The start is missing here.]\n") + &tail.content);
+    }
+    Some(tail.content)
+}
+
+#[cfg(test)]
+mod last_output_tests {
+    use super::*;
+
+    #[test]
+    fn last_output_is_complete_when_short_and_names_a_missing_start() {
+        let lines = |range: std::ops::Range<usize>| range.map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        assert_eq!(last_output_lines(&"\n".into()), None);
+        assert_eq!(last_output_lines(&lines(0..60).into()), Some(lines(0..60).into()));
+        assert_eq!(
+            last_output_lines(&lines(0..150).into()),
+            Some(format!("[The start is missing here.]\n{}", lines(50..150)).into())
+        );
+    }
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
