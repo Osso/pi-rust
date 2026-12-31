@@ -27,6 +27,8 @@ def newest_session_pairs(roots):
     """Keep each newest transcript's (root, path) pair in scan order."""
     newest = {}
     for root in roots:
+        if not root.is_dir():
+            raise SystemExit(f"not a session directory: {root}")
         for path in root.rglob("*.jsonl"):
             if "detached-jobs" in path.relative_to(root).parts:
                 continue  # job files, not transcripts; they vanish when a job ends

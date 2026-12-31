@@ -106,6 +106,11 @@ class ToolResultsTest(unittest.TestCase):
         self.assertIn('CommandResult.capture', output)
         self.assertNotIn('at script', output)
 
+    def test_missing_directory_is_an_error_not_an_empty_count(self):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(SystemExit, 'not a session directory: .*missing'):
+                run_report(root, str(Path(root, 'missing')))
+
     def test_missing_pyrun_attributes_count_pairs_once_per_failed_result(self):
         command = "AttributeError: 'CommandResult' object has no attribute 'run'"
         other = "AttributeError: 'OtherType' object has no attribute 'run'"
