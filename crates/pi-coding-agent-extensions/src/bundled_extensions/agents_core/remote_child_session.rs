@@ -175,6 +175,12 @@ impl RemoteChildSession {
             .ok_or_else(|| "Remote child RPC response is missing".into())
     }
 
+    /// Reads child state. Repeating a read is safe, so a link that drops, also while this parent
+    /// attaches again, only delays it; an error here would end the child's dispatch and stop the child.
+    async fn read(&self, command: JsValue) -> Result<JsValue, JsString> {
+        retry_until_hub_returns(|| self.rpc(command.clone())).await
+    }
+
     /// Returns true for a settled run, false when the host relinked or the hub restarted and
     /// the run may have settled unseen.
     async fn wait_for_settled_run(&self, seen: ChildEvents) -> Result<bool, JsString> {
@@ -196,7 +202,7 @@ impl RemoteChildSession {
     async fn wait_for_idle(&self) -> Result<(), JsString> {
         loop {
             let seen = *self.events.borrow();
-            let state = self.rpc(pi_js_compat::js_json!({"type":"get_state"})).await?;
+            let state = self.read(pi_js_compat::js_json!({"type":"get_state"})).await?;
             if state
                 .get("data")
                 .and_then(|data| data.get("isStreaming"))
@@ -221,7 +227,7 @@ impl RemoteChildSession {
         } else {
             self.wait_for_idle().await?;
         }
-        let response = self.rpc(pi_js_compat::js_json!({"type":"get_messages"})).await?;
+        let response = self.read(pi_js_compat::js_json!({"type":"get_messages"})).await?;
         let messages = response
             .get("data")
             .and_then(|data| data.get("messages"))
@@ -243,7 +249,7 @@ impl RemoteChildSession {
             self.rpc(pi_js_compat::js_json!({"type":"set_thinking_level", "level":level.as_str()}))
                 .await?;
         }
-        let state = self.rpc(pi_js_compat::js_json!({"type":"get_state"})).await?;
+        let state = self.read(pi_js_compat::js_json!({"type":"get_state"})).await?;
         read_model_selection(state.get("data"))
     }
 

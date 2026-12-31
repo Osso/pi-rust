@@ -363,6 +363,50 @@ async fn exercise_lifecycle_case(listener: &UnixListener, case: Scenario, agent_
     }
 }
 
+/// The link to the child's host drops again while the parent attaches after the first drop.
+async fn exercise_link_drop_during_reattach(listener: &UnixListener, case: Scenario) {
+    let test = test_dir();
+    let manager = SessionManager::in_memory(Some(&test.cwd.as_str().into()), None).unwrap();
+    let (_runner, ctx) = fixture_context(&test, manager);
+    let wire = async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let mut attaches = 0;
+        let mut stopped_by_error = false;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let frame: Scalar = serde_json::from_str(&line).unwrap();
+            let (mut reply, _) = reply_to_frame(&frame, case);
+            let mut link_events = Vec::new();
+            if frame["type"] == "attach_session" {
+                attaches += 1;
+                if attaches == 2 {
+                    let offline = Scenario {
+                        fail_at: Some("attach_session"),
+                        fail_code: "machine_offline",
+                        ..case
+                    };
+                    reply = reply_to_frame(&frame, offline).0;
+                }
+            } else if frame["command"]["type"] == "get_state" && attaches == 1 {
+                reply["data"]["response"]["data"]["isStreaming"] = true.into();
+                link_events = vec!["offline", "online"];
+            } else if frame["type"] == "stop_session" {
+                stopped_by_error |= attaches < 3;
+            }
+            write.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            for status in link_events {
+                let event = scalar!({"type":"machine_updated", "machine":{"hostId":TARGET, "status":status}});
+                write.write_all(format!("{event}\n").as_bytes()).await.unwrap();
+            }
+        }
+        (attaches, stopped_by_error)
+    };
+    let (result, (attaches, stopped_by_error)) = tokio::join!(native_reattach(ctx, case), wire);
+    assert_eq!(result["error"], Scalar::Null);
+    assert_eq!((attaches, stopped_by_error), (3, false));
+}
+
 /// A restarted parent asks for its child while the child's host is still offline.
 async fn exercise_reattach_to_a_returning_host(listener: &UnixListener, agent_dir: &Path, back: Scenario) {
     let test = test_dir();
@@ -454,6 +498,13 @@ async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
     )
     .await
     .expect("the parent did not try again");
+    let dropping = Scenario {
+        name: "reattach-link-drops",
+        ..attached
+    };
+    tokio::time::timeout(TIMEOUT, exercise_link_drop_during_reattach(&listener, dropping))
+        .await
+        .expect("the parent did not attach again");
     for case in [
         opted,
         default,
