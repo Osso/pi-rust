@@ -168,7 +168,7 @@ fn small_results_pass_through_unchanged() {
 #[test]
 fn already_capped_text_with_continuation_notice_is_not_recapped() {
     let text = format!(
-        "{}\n\n[Showing last 10.0KB of 48.8KB. Full output: /tmp/pi-tool-0123456789abcdef.log]",
+        "[The first 38.8KB of 48.8KB are missing here. Full output: /tmp/pi-tool-0123456789abcdef.log]\n\n{}",
         "x".repeat(DEFAULT_MAX_BYTES)
     );
     let text = JsString::from(text);
@@ -204,9 +204,13 @@ fn oversized_results_spill_the_full_text_and_keep_the_tail() {
         full_text
     );
     let text = result_text(&capped);
-    assert!(text.starts_with("line 1476\n"), "{text:?}");
-    assert!(text.contains("[Showing last "));
-    assert!(text.contains(&pi_js_compat::js_format!("Full output: {}]", path)));
+    let notice_end = pi_js_compat::js_format!(
+        " (lines 1-1476) are missing here. Full output: {}]\n\nline 1476\n",
+        path
+    );
+    assert!(text.starts_with("[The first "), "{text:?}");
+    assert!(text.contains(&notice_end), "{text:?}");
+    assert!(text.ends_with("line 2499"), "{text:?}");
     let details = capped.details.expect("details");
     assert_eq!(details["fullOutputPath"], json!(path));
     assert_eq!(details["truncation"]["truncated"], json!(true));

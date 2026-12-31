@@ -2,7 +2,7 @@
 """Count failed, truncated and slow tool calls in saved Pi transcripts.
 
 First table, one line per tool: calls, failed calls, cut, hours, thousand characters of output, cap.
-cut counts results with a "[Showing last " marker near the end. cap counts calls with
+cut counts results with a "[Showing last " marker near the end or a "[The first … missing here" notice at the start. cap counts calls with
 details.truncation.truncated set to true, not matchLimitReached or linesTruncated alone.
 A call can count in both columns.
 
@@ -29,6 +29,7 @@ MISSING_NAME = re.compile(
 MISSING_ATTRIBUTE = re.compile(r"AttributeError: '([^']+)' object has no attribute '([^']+)'")
 MISSING_PROGRAM = re.compile(r"No such file or directory: '([a-z][a-z0-9._-]{1,30})'")
 VARIABLE_TEXT = re.compile(r"""(["'`]).*?\1|\S*[/\\]\S*|\S*\d\S*""")
+CUT_START = re.compile(r"\[The first \S+ of \S+(?: \(lines? [\d-]+\))? are missing here\.")
 SCRIPT_POSITION = re.compile(r"\s*at script:\d+:\d+: ")
 
 
@@ -99,7 +100,7 @@ def measure(path, since, until, tools, failures, missing, attributes):
         counts = tools[name]
         counts["calls"] += 1
         counts["failed"] += bool(message.get("isError"))
-        counts["cut"] += "[Showing last " in text[-400:]
+        counts["cut"] += "[Showing last " in text[-400:] or CUT_START.match(text) is not None
         counts["cap"] += result_capped(message)
         counts["seconds"] += (timestamp - started[message["toolCallId"]]).total_seconds()
         counts["characters"] += len(text)

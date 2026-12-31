@@ -75,9 +75,9 @@ pub fn cap_tool_result_output(
         return Ok(result);
     }
     let retained_content = retained_non_text_content(&result.content);
-    let (truncation, full_output_path, footer) = spill_full_tool_output(&full_text, spill)?;
+    let (truncation, full_output_path, notice) = spill_full_tool_output(&full_text, spill)?;
     result.content = std::iter::once(TextOrImageContent::Text(TextContent::new(
-        truncation.content.clone() + "\n\n" + footer,
+        notice + "\n\n" + truncation.content.clone(),
     )))
     .chain(retained_content)
     .collect();
@@ -110,13 +110,24 @@ fn spill_full_tool_output(
     create_private_file(encode_node_utf8(&full_output_path))
         .and_then(|mut file| file.write_all(encode_node_utf8(full_text).as_bytes()))
         .map_err(|error| ToolError::new(node_fs_error(&error, "open", &full_output_path)))?;
-    let footer = pi_js_compat::js_format!(
-        "[Showing last {} of {}. Full output: {}]",
-        format_size(truncation.output_bytes as f64),
+    let notice = missing_start_notice(&truncation, &full_output_path);
+    Ok((truncation, full_output_path, notice))
+}
+
+/// Stands in the place of the missing text and names it, so that the agent can read exactly that part.
+fn missing_start_notice(truncation: &TruncationResult, full_output_path: &JsString) -> JsString {
+    let missing_lines = match truncation.total_lines - truncation.output_lines {
+        0 => String::new(),
+        1 => " (line 1)".to_owned(),
+        count => format!(" (lines 1-{count})"),
+    };
+    pi_js_compat::js_format!(
+        "[The first {} of {}{} are missing here. Full output: {}]",
+        format_size((truncation.total_bytes - truncation.output_bytes) as f64),
         format_size(truncation.total_bytes as f64),
+        missing_lines,
         full_output_path
-    );
-    Ok((truncation, full_output_path, footer))
+    )
 }
 
 fn cap_update_until_settled(

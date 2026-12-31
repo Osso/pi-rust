@@ -169,6 +169,7 @@ class ToolResultsTest(unittest.TestCase):
             ('grep', {'details': {'linesTruncated': True}}, 'matches'),
             ('pyrun_eval', capped, marker),
             ('pyrun_eval', {}, marker),
+            ('pyrun_eval', {}, '[The first 3.6KB of 13.6KB (lines 1-88) are missing here. Full output: /tmp/x.log]\n\nend'),
         ]
         messages = []
         for index, (tool, fields, text) in enumerate(results):
@@ -193,7 +194,7 @@ class ToolResultsTest(unittest.TestCase):
             [
                 'tool calls failed cut hours kchars cap',
                 'read 6 0 0 0.00 0 1',
+                'pyrun_eval 3 0 3 0.00 0 1',
                 'grep 2 0 0 0.00 0 0',
-                'pyrun_eval 2 0 2 0.00 0 1',
             ],
         )
