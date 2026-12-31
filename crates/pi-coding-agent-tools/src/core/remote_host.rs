@@ -508,8 +508,9 @@ fn explain_lost_call(error: JsString, tool_name: &str, host: &JsString) -> JsStr
         return error;
     }
     js_format!(
-        "{}. If the call had started, it continues on {} as a background job, and its result arrives as a message. Do not run it again before you know its result.",
+        "{}. If the call had started, it continues on {} as a background job, and its result arrives as a message. A call that ended while the link failed sends no message: if none arrives, check its effect on {} before you run it again.",
         error,
+        host,
         host
     )
 }
