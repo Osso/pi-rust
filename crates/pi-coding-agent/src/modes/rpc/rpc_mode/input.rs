@@ -553,7 +553,7 @@ async fn dispatch_prompting(
         }
         "abort" => {
             session.abort_compaction();
-            session.abort().await?;
+            session.stop_turn().await?;
         }
         "interrupt" => {
             tokio::task::spawn_local(interrupt_session(session.clone()));

@@ -206,7 +206,7 @@ impl InteractiveMode {
         let compaction_queue_empty = self.compaction_queued_messages.borrow().is_empty();
         if session.pending_message_count() == 0 && compaction_queue_empty {
             self.update_pending_messages_display();
-            return session.abort().await.map_err(CallbackError::from);
+            return session.stop_turn().await.map_err(CallbackError::from);
         }
         let queued_text = {
             let mut queued = self.compaction_queued_messages.borrow_mut();

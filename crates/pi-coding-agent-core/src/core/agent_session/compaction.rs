@@ -27,12 +27,23 @@ impl AgentSession {
         } else {
             None
         };
+        let controller_abort = self.start_manual_compaction(interrupts_turn).await;
         let result = self
-            .run_manual_compaction(custom_instructions, uncompactable, was_running_agent_turn)
+            .run_manual_compaction(
+                custom_instructions,
+                uncompactable,
+                was_running_agent_turn,
+                &controller_abort,
+            )
             .await;
+        let cancelled = result.is_err() && controller_abort.signal().aborted();
         let (result, resumed) = self
             .resume_after_manual_compaction(result, interrupts_turn, guard)
             .await;
+        // Shutdown also cancels the compaction, but then the turn continues at the next start.
+        if cancelled && was_running_agent_turn && interrupts_turn && !self.inner.disposed.load(Ordering::SeqCst) {
+            self.record_stopped_turn()?;
+        }
         // A resumed run settles the dispatch itself; otherwise the interrupted, cancelled one settles here.
         if settlement.is_some() && !resumed {
             self.emit_agent_settled(true).await;
@@ -86,8 +97,8 @@ impl AgentSession {
         custom_instructions: Option<&JsString>,
         uncompactable: Option<AgentSessionError>,
         was_running_agent_turn: bool,
+        controller_abort: &AbortController,
     ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
-        let controller_abort = self.start_manual_compaction(uncompactable.is_none()).await;
         let result = match uncompactable {
             Some(error) => Err(error),
             None if controller_abort.signal().aborted() => Err(error("Compaction cancelled")),
@@ -97,7 +108,7 @@ impl AgentSession {
                 self.compact_with_settings(
                     custom_instructions,
                     &abort,
-                    &controller_abort,
+                    controller_abort,
                     was_running_agent_turn,
                     started_at,
                     "manual",
@@ -109,7 +120,7 @@ impl AgentSession {
             Ok((compaction_result, should_continue)) => {
                 self.emit_manual_compaction_success(compaction_result, *should_continue)
             }
-            Err(error) => self.emit_manual_compaction_failure(&controller_abort, error),
+            Err(error) => self.emit_manual_compaction_failure(controller_abort, error),
         }
         result
     }

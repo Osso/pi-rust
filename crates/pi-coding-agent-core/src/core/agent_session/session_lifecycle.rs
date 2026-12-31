@@ -115,7 +115,7 @@ impl AgentSession {
         let queued_messages = self.inner.agent.clear_all_queues();
         let (text, images) = collect_interrupted_user_input(&queued_messages, message)?;
         if text.is_empty() && images.is_empty() {
-            return self.abort().await;
+            return self.stop_turn().await;
         }
         let release = self.reserve_external_user_input();
         let result = async {
@@ -159,8 +159,22 @@ impl AgentSession {
             .expect("the session owns the settlement sender");
     }
 
-    /// Aborts the current operation and waits for the agent to become idle. A turn that this ends
-    /// stays ended when the session opens again.
+    /// Aborts for a user stop: the ended turn does not continue when the session opens again.
+    pub async fn stop_turn(&self) -> Result<(), AgentSessionError> {
+        let ends_turn = self.has_active_dispatch() || self.is_streaming();
+        self.abort().await?;
+        if ends_turn {
+            self.record_stopped_turn()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_stopped_turn(&self) -> Result<(), AgentSessionError> {
+        lock(&self.inner.session_manager).append_custom_entry(&STOPPED_TURN_ENTRY.into(), None)?;
+        Ok(())
+    }
+
+    /// Aborts the current operation and waits for the agent to become idle.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
         self.cancel_supervisor_review();
         self.record_cleared_queue()?;
@@ -168,11 +182,7 @@ impl AgentSession {
         lock(&self.inner.follow_up_messages).clear();
         self.inner.agent.clear_all_queues();
         self.emit_queue_update();
-        let ends_turn = self.has_active_dispatch() || self.is_streaming();
         self.stop_agent_run().await;
-        if ends_turn {
-            lock(&self.inner.session_manager).append_custom_entry(&STOPPED_TURN_ENTRY.into(), None)?;
-        }
         Ok(())
     }
 
@@ -180,7 +190,7 @@ impl AgentSession {
     pub async fn interrupt_turn(&self) -> Result<(), AgentSessionError> {
         if self.has_active_dispatch() || self.is_streaming() {
             self.abort_compaction();
-            self.abort().await?;
+            self.stop_turn().await?;
         } else {
             self.interrupt_foreground_compaction();
         }

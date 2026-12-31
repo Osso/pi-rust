@@ -2,6 +2,14 @@
 use super::*;
 use crate::core::session_history::{QUEUED_MESSAGE_ENTRY, QUEUED_MESSAGES_CLEARED_ENTRY, read_undelivered_messages};
 
+/// Messages that wait for the model, with the texts that the clients show for them.
+pub struct WaitingMessages {
+    steering: Vec<AgentMessage>,
+    follow_ups: Vec<AgentMessage>,
+    steering_previews: Vec<QueuedMessagePreview>,
+    follow_up_previews: Vec<QueuedMessagePreview>,
+}
+
 impl AgentSession {
     /// Saves and queues a user message. An error means that the message was not accepted.
     pub(super) fn accept_queued_message(
@@ -47,6 +55,28 @@ impl AgentSession {
                 Err(cause) => eprintln!("Could not restore a queued message: {cause}"),
             }
         }
+    }
+
+    /// Takes the waiting messages for the session object that replaces this one.
+    pub fn take_waiting_messages(&self) -> WaitingMessages {
+        WaitingMessages {
+            steering: self.inner.agent.clear_steering_queue(),
+            follow_ups: self.inner.agent.clear_follow_up_queue(),
+            steering_previews: std::mem::take(&mut *lock(&self.inner.steering_messages)),
+            follow_up_previews: std::mem::take(&mut *lock(&self.inner.follow_up_messages)),
+        }
+    }
+
+    pub fn add_waiting_messages(&self, waiting: WaitingMessages) {
+        lock(&self.inner.steering_messages).extend(waiting.steering_previews);
+        lock(&self.inner.follow_up_messages).extend(waiting.follow_up_previews);
+        for message in waiting.steering {
+            self.inner.agent.steer(message);
+        }
+        for message in waiting.follow_ups {
+            self.inner.agent.follow_up(message);
+        }
+        self.emit_queue_update();
     }
 
     fn enqueue_user_message(&self, message: AgentMessage, behavior: StreamingBehavior) {

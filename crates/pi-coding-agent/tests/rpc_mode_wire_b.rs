@@ -381,6 +381,51 @@ fn rpc_transition_ends_manual_compaction_that_interrupted_a_running_prompt() {
     assert_eq!(code, 0, "{error}");
 }
 
+/// Runs `last` against a running prompt and returns the entries that the session then holds.
+fn entries_after_running_prompt(compacting: bool, last: serde_json::Value) -> Vec<serde_json::Value> {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true},{"pending":true}]"#);
+    let path = write_long_session_fixture(&s);
+    let opened = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(opened["success"], true, "{opened}");
+    assert_eq!(s.prompt("prompt", "Continue this work")["success"], true);
+    s.event("model_request_start");
+    if compacting {
+        s.send(r#"{"id":"compact","type":"compact"}"#);
+        s.event("compaction_start");
+    }
+    let response = s.command(last);
+    assert_eq!(response["success"], true, "{response}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    saved.lines().map(decode).collect()
+}
+
+fn ends_with_stopped_turn(entries: &[serde_json::Value]) -> bool {
+    let stopped = entries.iter().rposition(|entry| entry["customType"] == "turn_stopped");
+    let message = entries.iter().rposition(|entry| entry["type"] == "message");
+    stopped > message
+}
+
+#[test]
+fn only_a_user_stop_marks_the_turn_as_stopped() {
+    for (compacting, command, stopped) in [
+        (false, json!({"id":"last","type":"abort"}), true),
+        (true, json!({"id":"last","type":"abort"}), true),
+        (false, json!({"id":"last","type":"new_session"}), false),
+        (false, json!({"id":"last","type":"get_state"}), false),
+        (true, json!({"id":"last","type":"get_state"}), false),
+    ] {
+        let entries = entries_after_running_prompt(compacting, command.clone());
+        assert_eq!(
+            ends_with_stopped_turn(&entries),
+            stopped,
+            "compacting {compacting}, {command}: {:?}",
+            &entries[entries.len() - 3..]
+        );
+    }
+}
+
 #[test]
 fn rpc_transition_settles_a_prompt_waiting_to_retry() {
     let mut s = Session::start_with_settings(

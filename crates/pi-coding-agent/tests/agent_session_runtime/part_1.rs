@@ -289,6 +289,32 @@ async fn relocation_preserves_queued_steering_and_follow_up_messages() {
 }
 
 #[tokio::test]
+async fn a_queue_cleared_after_relocation_does_not_return_at_the_next_start() {
+    let harness = build_harness(false, false).await;
+    harness
+        .runtime
+        .session()
+        .follow_up("Wait for the turn.", None)
+        .await
+        .unwrap();
+    let target = harness._temp.path().join("relocated-with-cleared-queue");
+    std::fs::create_dir(&target).unwrap();
+    harness
+        .runtime
+        .relocate(&JsString::from(target.to_str().unwrap()), None)
+        .await
+        .unwrap();
+    let session = harness.runtime.session();
+    assert_eq!(session.pending_message_count(), 1);
+
+    let (_, follow_ups) = session.clear_queue();
+
+    assert_eq!(follow_ups, vec![JsString::from("Wait for the turn.")]);
+    session.take_opened_session_work();
+    assert_eq!(session.pending_message_count(), 0);
+}
+
+#[tokio::test]
 async fn relocated_follow_up_is_sent_once_after_the_relocated_turn() {
     let harness = build_harness_with_runtime_observer(
         false,
