@@ -151,15 +151,17 @@ async fn run_server_mode(
 ) -> Result<(), JsString> {
     match args.get(1).map(String::as_str) {
         None if args.len() == 1 => run_server(find_bind_worker).await,
-        Some("--stdio" | "--link") if args.len() == 2 => match socket_path() {
-            Ok(path) => run_stdio_connector(&path).await,
-            Err(error) => Err(JsString::from(error.to_string())),
-        },
+        Some(mode @ ("--stdio" | "--link")) if args.len() == 2 || (mode == "--link" && args.len() == 3) => {
+            match socket_path() {
+                Ok(path) => run_stdio_connector(&path, args.get(2).map(String::as_str)).await,
+                Err(error) => Err(JsString::from(error.to_string())),
+            }
+        }
         Some("health") => super::server_health::run(&args[2..])
             .await
             .map(|text| crate::main_runner::write_stdout(format!("{text}\n")))
             .map_err(JsString::from),
-        _ => Err(JsString::from("Usage: pi server [--stdio|--link|health]")),
+        _ => Err(JsString::from("Usage: pi server [--stdio|--link [HOST_ID]|health]")),
     }
 }
 

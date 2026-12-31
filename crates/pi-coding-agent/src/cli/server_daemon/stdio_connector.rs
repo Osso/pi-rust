@@ -2,17 +2,18 @@
 
 use super::*;
 
-pub(super) async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
+/// With `link_host`, only a machine link of that host passes (`pi server --link HOST_ID`).
+pub(super) async fn run_stdio_connector(path: &Path, link_host: Option<&str>) -> Result<(), JsString> {
     let socket = LocalStream::connect(path)
         .await
         .map_err(|error| unix_socket_connect_error(path, &error))?;
-    relay_connector_stdio(socket)
+    relay_connector_stdio(socket, link_host)
         .await
         .map_err(|error| JsString::from(error.to_string()))
 }
 
 #[cfg(unix)]
-pub(super) async fn relay_connector_stdio(socket: UnixStream) -> io::Result<()> {
+pub(super) async fn relay_connector_stdio(socket: UnixStream, link_host: Option<&str>) -> io::Result<()> {
     let stdin = io::stdin();
     let file_stdin = connector_stdin_is_file(&stdin)?;
     // Tokio's stdin cannot cancel an in-flight read. The reader below waits for
@@ -24,7 +25,7 @@ pub(super) async fn relay_connector_stdio(socket: UnixStream) -> io::Result<()> 
             let _ = sender.blocking_send(Err(error));
         }
     });
-    let result = copy_connector_streams(socket, receiver, file_stdin).await;
+    let result = copy_connector_streams(socket, receiver, file_stdin, link_host).await;
     drop(cancel_write);
     let joined = stdin_task.await.map_err(io::Error::other);
     result.and(joined)
@@ -43,9 +44,10 @@ pub(super) async fn copy_connector_streams(
     socket: LocalStream,
     stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
     file_stdin: bool,
+    link_host: Option<&str>,
 ) -> io::Result<()> {
     let (mut reader, mut writer) = socket.into_split();
-    let input_to_socket = copy_connector_input(stdin, &mut writer);
+    let input_to_socket = copy_connector_input(stdin, &mut writer, link_host);
     let socket_to_output = async {
         let mut stdout = tokio::io::stdout();
         tokio::io::copy(&mut reader, &mut stdout).await?;
@@ -73,11 +75,41 @@ pub(super) async fn copy_connector_streams(
 pub(super) async fn copy_connector_input(
     mut stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
     writer: &mut OwnedWriteHalf,
+    link_host: Option<&str>,
 ) -> io::Result<()> {
+    if let Some(host) = link_host {
+        let start = read_link_hello(&mut stdin, host).await?;
+        writer.write_all(&start).await?;
+    }
     while let Some(chunk) = stdin.recv().await {
         writer.write_all(&chunk?).await?;
     }
     writer.shutdown().await
+}
+
+/// Reads up to the end of the first frame, which must open a machine link for `host`, and marks the link
+/// control-only. The daemon then takes link frames only, and closes the connection when it rejects the link.
+async fn read_link_hello(stdin: &mut mpsc::Receiver<io::Result<Vec<u8>>>, host: &str) -> io::Result<Vec<u8>> {
+    const MAX_HELLO_BYTES: usize = 64 * 1024;
+    let mut start = Vec::new();
+    while let Some(chunk) = stdin.recv().await {
+        start.extend(chunk?);
+        if let Some(end) = start.iter().position(|byte| *byte == b'\n') {
+            let mut hello: serde_json::Value = serde_json::from_slice(&start[..end]).unwrap_or_default();
+            if hello["type"] == "link_hello" && hello["hostId"] == host {
+                hello["controlOnly"] = true.into();
+                return Ok([hello.to_string().as_bytes(), &start[end..]].concat());
+            }
+            break;
+        }
+        if start.len() > MAX_HELLO_BYTES {
+            break;
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("This connection accepts only the machine link of {host}"),
+    ))
 }
 
 #[cfg(unix)]
@@ -134,7 +166,7 @@ pub(super) fn wait_for_connector_stdin(stdin: BorrowedFd<'_>, cancel: BorrowedFd
 /// The connector is a standalone process. A blocking stdin read must not keep
 /// the Tokio runtime alive after the daemon closes its end of the pipe.
 #[cfg(windows)]
-async fn relay_connector_stdio(socket: LocalStream) -> io::Result<()> {
+async fn relay_connector_stdio(socket: LocalStream, link_host: Option<&str>) -> io::Result<()> {
     let (sender, receiver) = mpsc::channel(1);
     std::thread::Builder::new()
         .name("pi-connector-stdin".into())
@@ -155,5 +187,5 @@ async fn relay_connector_stdio(socket: LocalStream) -> io::Result<()> {
                 }
             }
         })?;
-    copy_connector_streams(socket, receiver, false).await
+    copy_connector_streams(socket, receiver, false, link_host).await
 }

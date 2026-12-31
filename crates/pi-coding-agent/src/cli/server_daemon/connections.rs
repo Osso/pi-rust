@@ -68,6 +68,8 @@ pub(super) struct SocketLink {
     pub(super) pings: Option<JoinHandle<()>>,
     /// The spoke workers' hub channels, each an ordinary protocol client of this hub.
     pub(super) channels: IndexMap<JsString, SharedClient>,
+    /// The hub controls this spoke, but the spoke starts no work through the hub (`--link HOST_ID`).
+    pub(super) control_only: bool,
 }
 
 pub(super) fn release_connection(
@@ -247,6 +249,12 @@ fn dispatch_link_channel(
         .and_then(JsValue::as_string)
         .filter(|id| !id.is_empty());
     match (kind.map(encode_node_utf8).as_deref(), channel) {
+        (Some("link_channel"), Some(channel)) if link.control_only => {
+            if let Some(command) = frame.get("frame").and_then(JsValue::as_object) {
+                link_channel_sender(output, channel)(control_only_refusal(command));
+            }
+            true
+        }
         (Some("link_channel"), Some(channel)) => {
             let raw_peer = frame.get("peer");
             let peer = crate::cli::server_access::peer_from_value(raw_peer)
@@ -274,6 +282,24 @@ fn dispatch_link_channel(
         }
         _ => false,
     }
+}
+
+fn control_only_refusal(command: &JsObject) -> JsValue {
+    let field = |name: &str| command.get(name).cloned().unwrap_or(JsValue::Null);
+    let message = "The hub accepts no tools or sessions from this machine";
+    frame_object([
+        ("type", JsValue::String("response".into())),
+        ("id", field("id")),
+        ("command", field("type")),
+        ("success", JsValue::Bool(false)),
+        (
+            "error",
+            frame_object([
+                ("code", JsValue::String("not_allowed".into())),
+                ("message", JsValue::String(message.into())),
+            ]),
+        ),
+    ])
 }
 
 /// A spoke worker's frames are remote: they get the remote-execution and grant checks.
@@ -366,11 +392,12 @@ pub(super) fn accept_socket_link(
     };
     release_protocol_client(client, state, clients);
     link.token = Some(token);
+    link.control_only = frame.get("controlOnly") == Some(&JsValue::Bool(true));
     link.pings = Some(start_pings(output.clone(), advertises_heartbeat(frame)));
     match start_link_relay(RelayRole::Hub, peer.clone(), queue_frame_sender(output)) {
         Ok(relay) => {
             link.relay = Some(relay);
-            link.requests = LinkRequestHandler::new(state, peer, queue_frame_sender(output));
+            link.requests = LinkRequestHandler::new(state, peer, queue_frame_sender(output), link.control_only);
             ControlFlow::Continue(())
         }
         Err(error) => {

@@ -359,10 +359,16 @@ pub struct LinkRequestHandler {
     state: Arc<ServerState>,
     client: SharedClient,
     spoke_host_id: JsString,
+    control_only: bool,
 }
 
 impl LinkRequestHandler {
-    pub fn new(state: &Arc<ServerState>, spoke_host_id: JsString, writer: ClientSend) -> Option<Self> {
+    pub fn new(
+        state: &Arc<ServerState>,
+        spoke_host_id: JsString,
+        writer: ClientSend,
+        control_only: bool,
+    ) -> Option<Self> {
         let send: ClientSend = Arc::new(move |frame| {
             writer(JsValue::object([
                 ("type", JsValue::String("link_reply".into())),
@@ -388,6 +394,7 @@ impl LinkRequestHandler {
                 peer_details: Default::default(),
             })),
             spoke_host_id,
+            control_only,
         })
     }
 
@@ -410,11 +417,16 @@ impl LinkRequestHandler {
         };
         // `hello` carries the spoke's tool-owner liveness probes; it reads and changes nothing else.
         // The quotas are read-only and carry no key.
-        if command == "move_session_receive"
-            || command == "check_mailbox_session"
+        if command == "check_mailbox_session"
             || command == "hello"
             || command == super::server_subscription_quota::COMMAND
         {
+            return true;
+        }
+        if self.control_only {
+            return false;
+        }
+        if command == "move_session_receive" {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);
@@ -466,7 +478,7 @@ mod tests {
     async fn spoke_link_allows_authsudo_grant_queries_from_its_spoke() {
         let state = crate::cli::server_daemon::test_mailbox_state();
         *state.hub.lock().unwrap() = Some(crate::cli::server_hub::ServerHub::new("hub".into()));
-        let handler = LinkRequestHandler::new(&state, "issuer".into(), Arc::new(|_| {})).unwrap();
+        let handler = LinkRequestHandler::new(&state, "issuer".into(), Arc::new(|_| {}), false).unwrap();
         let frame = pi_js_compat::js_json::parse_lossless(
             r#"{"type":"check_remote_authsudo","id":"auth","hostId":"issuer","sessionId":"root","grantorHostId":"issuer"}"#,
         )

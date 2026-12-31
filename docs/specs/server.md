@@ -19,6 +19,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Leave the daemon's umask unchanged throughout a successful or failed bind, including for concurrent file creation. Report bind startup failures without retrying with a shared umask.
 - [x] Start listening on the newly bound socket before the bind worker reports success. Do not reopen or listen again on the socket during handoff.
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
+- [x] `pi server --link HOST_ID` is the forced SSH command for a machine that the hub only controls. The first frame must be a `link_hello` with this `hostId`, else the connector exits with an error and sends nothing to the daemon. It adds `controlOnly: true`; the hub then answers every `link_channel` command, session move and grant request of that machine with `not_allowed`. Mailbox mail between the hosts still works. Plain `--link` accepts every client command. Test: `server_daemon::worker_hub_relay::a_host_bound_link_admits_only_that_machine_and_starts_no_work_on_the_hub`.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
 ### Native macOS worker identity

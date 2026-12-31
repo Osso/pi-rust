@@ -95,6 +95,71 @@ async fn serve_remote_bash(link: &mut tokio::io::BufReader<UnixStream>) -> serde
     start
 }
 
+/// `pi server --link HOST_ID`, the forced command of a key for a machine that is only controlled.
+#[tokio::test]
+async fn a_host_bound_link_admits_only_that_machine_and_starts_no_work_on_the_hub() {
+    let hub = RealDaemonFixture::new();
+    hub.set_server_settings(json!({"hub":"origin"}));
+    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "origin").spawn().unwrap();
+    let socket = hub.path("runtime/pi/server.sock");
+    drop(connect_to_starting_daemon(&mut server, &socket).await);
+    let connector = |input: Vec<serde_json::Value>| {
+        let runtime = hub.path("runtime");
+        async move {
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+                .args(["server", "--link", "bound"])
+                .env("XDG_RUNTIME_DIR", runtime)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let lines: String = input.iter().map(|frame| format!("{frame}\n")).collect();
+            child.stdin.as_mut().unwrap().write_all(lines.as_bytes()).await.unwrap();
+            child
+        }
+    };
+    let link = |host: &str| json!({"type":"link_hello","version":1,"hostId":host,"serverInstanceId":"instance"});
+    let list = json!({"id":"list","type":"list_sessions"});
+    for first in [list.clone(), link("other")] {
+        let child = connector(vec![first, list.clone()]).await;
+        let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+            .await
+            .expect("the refused connector exits")
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty(), "{:?}", output.stdout);
+        let error = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(error.contains("only the machine link of bound"), "{error}");
+    }
+    let start = json!({"id":"start","type":"start_session","cwd":"/tmp","toolSession":true});
+    let channel = json!({"type":"link_channel","channel":"c1","frame":start});
+    let receive = json!({"type":"link_request","frame":{"id":"move","type":"move_session_receive"}});
+    let mut child = connector(vec![link("bound"), channel, receive]).await;
+    let mut output = tokio::io::BufReader::new(child.stdout.take().unwrap());
+    let mut refused = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while refused.len() < 2 {
+            let mut line = String::new();
+            assert_ne!(output.read_line(&mut line).await.unwrap(), 0, "the link closed");
+            let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_ne!(frame["type"], "link_hello_rejected", "{frame}");
+            if frame["type"] == "link_channel_frame" || frame["type"] == "link_reply" {
+                refused.push(frame["frame"].clone());
+            }
+        }
+    })
+    .await
+    .expect("the hub answers both requests");
+    for (frame, id) in refused.iter().zip(["start", "move"]) {
+        assert_eq!(frame["id"], id, "{frame}");
+        assert_eq!(frame["error"]["code"], "not_allowed", "{frame}");
+    }
+    drop(child);
+    hub.stop(&mut server).await;
+}
+
 #[tokio::test]
 async fn an_ordinary_spoke_worker_reaches_the_hub_through_its_daemon_link() {
     let fixture = RealDaemonFixture::new();
