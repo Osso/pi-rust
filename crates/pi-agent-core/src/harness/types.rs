@@ -75,6 +75,8 @@ pub struct AgentHarnessStreamOptionsPatch {
 pub enum ToolExecutionMode {
     Sequential,
     Parallel,
+    /// Starts when the other calls of its batch have finished; the others still run in parallel.
+    AfterBatch,
 }
 
 impl ToolExecutionMode {
@@ -83,6 +85,7 @@ impl ToolExecutionMode {
         match self {
             Self::Sequential => "sequential",
             Self::Parallel => "parallel",
+            Self::AfterBatch => "after-batch",
         }
     }
 }

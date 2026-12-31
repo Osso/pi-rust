@@ -513,6 +513,63 @@ async fn forces_sequential_when_one_of_multiple_tools_is_sequential() {
     assert!(execution_order.lock().unwrap().iter().any(|entry| entry == "fast:b"));
 }
 
+/// `wait_agent` beside `pyrun_eval` found no job yet and returned at once.
+#[tokio::test]
+async fn an_after_batch_tool_starts_when_its_siblings_have_finished() {
+    let events = Arc::new(Mutex::new(Vec::<&str>::new()));
+    let work_barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut wait = echo_tool_with_mode(Some(ToolExecutionMode::AfterBatch));
+    wait.name = "wait".to_owned();
+    wait.execute = {
+        let events = Arc::clone(&events);
+        Arc::new(move |_id, _params, _signal, _on_update| {
+            events.lock().unwrap().push("wait");
+            Box::pin(async { Ok(text_result("waited".to_owned())) })
+        })
+    };
+    let mut work = echo_tool_with_mode(None);
+    work.name = "work".to_owned();
+    work.execute = {
+        let events = Arc::clone(&events);
+        Arc::new(move |_id, _params, _signal, _on_update| {
+            let events = Arc::clone(&events);
+            let work_barrier = Arc::clone(&work_barrier);
+            Box::pin(async move {
+                // Both work calls must run at the same time to pass.
+                work_barrier.wait().await;
+                events.lock().unwrap().push("work");
+                Ok(text_result("worked".to_owned()))
+            })
+        })
+    };
+    let calls = Arc::new(AtomicUsize::new(0));
+    let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, _options| {
+        let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            let (sender, stream) = create_assistant_message_event_stream();
+            let call = |id: &str, name: &str| AssistantContent::ToolCall(tool_call(id, name, json!({"value": id})));
+            let (reason, message) = if first {
+                let batch = vec![call("tool-1", "wait"), call("tool-2", "work"), call("tool-3", "work")];
+                (pi_ai::types::DoneReason::ToolUse, tool_use(batch))
+            } else {
+                (pi_ai::types::DoneReason::Stop, text_assistant("done"))
+            };
+            sender.push(AssistantMessageEvent::Done { reason, message });
+            Ok(stream)
+        })
+    });
+    let stream = agent_loop(
+        vec![agent_message(user("work, then wait"))],
+        context(Vec::new(), vec![Arc::new(wait), Arc::new(work)]),
+        config(),
+        None,
+        Some(stream_fn),
+    );
+    let run = tokio::time::timeout(std::time::Duration::from_secs(5), collect_events(stream));
+    run.await.expect("the work calls run in parallel").1.unwrap();
+    assert_eq!(*events.lock().unwrap(), ["work", "work", "wait"]);
+}
+
 #[tokio::test]
 async fn allows_parallel_execution_when_all_tools_declare_parallel() {
     let first_resolved = Arc::new(AtomicBool::new(false));

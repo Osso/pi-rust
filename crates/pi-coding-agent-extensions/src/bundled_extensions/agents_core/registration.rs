@@ -483,7 +483,7 @@ fn register_wait_agents_tool(
     let store = Arc::clone(&registration.store);
     let runtime_handles = registration.runtime_handles.clone();
     let mirror = registration.runtime_lifecycle_mirror.clone();
-    pi.register_tool(tool_definition(
+    let mut definition = tool_definition(
         "wait_agent",
         "Wait Agent",
         "Wait until an active agent or background job ends, steering wakes the wait, persisted coordination polling finds input, or 25 minutes elapse since the latest model request started. With no active agents or background jobs, check for pending input once and return immediately without waiting for future mail. Timeout leaves work running. Terminal wakes consume pending terminal notifications. To wait for a pyrun_eval job, call wait_agent after it reports moving to the background, not in the same batch.",
@@ -494,13 +494,16 @@ fn register_wait_agents_tool(
             let runtime_handles = runtime_handles.clone();
             let mirror = mirror.clone();
             Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+                let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
                 mirror.bind(&ctx)?;
                 assert_no_wait_agents_params(&params, "wait_agent")?;
                 wait_agents(&store, &runtime_handles, signal, Some(&ctx)).await
             })
         }),
-    ))?;
+    );
+    // A wait in the same batch as `pyrun_eval` must see the job that this call leaves in the background.
+    definition.execution_mode = Some(crate::core::extensions::types::ToolExecutionMode::AfterBatch);
+    pi.register_tool(definition)?;
     Ok(())
 }
 

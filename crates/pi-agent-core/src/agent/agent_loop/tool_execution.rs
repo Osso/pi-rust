@@ -135,8 +135,11 @@ struct FinalizedToolCallOutcome {
 
 enum FinalizedEntry {
     Done(Box<FinalizedToolCallOutcome>),
-    Pending(pi_ai::request::BoxFuture<'static, Result<FinalizedToolCallOutcome, AgentError>>),
+    Pending(PendingToolCall),
+    AfterBatch(PendingToolCall),
 }
+
+type PendingToolCall = pi_ai::request::BoxFuture<'static, Result<FinalizedToolCallOutcome, AgentError>>;
 
 pub(super) async fn execute_tool_calls(
     current_context: &AgentContext,
@@ -251,23 +254,38 @@ async fn emit_results_as_completed(
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut finished = Vec::new();
+    let mut after_batch = Vec::new();
     for entry in entries {
         match entry {
             FinalizedEntry::Done(finalized) => finished.push(*finalized),
             FinalizedEntry::Pending(future) => {
                 pending.spawn(future);
             }
+            FinalizedEntry::AfterBatch(future) => after_batch.push(future),
         }
     }
     let mut batch = ExecutedToolCallBatch::empty();
     for finalized in &finished {
         batch.record(finalized, emit).await?;
     }
+    record_as_completed(pending, &mut batch, emit).await?;
+    for call in after_batch {
+        pending.spawn(call);
+    }
+    record_as_completed(pending, &mut batch, emit).await?;
+    Ok(batch.finish())
+}
+
+async fn record_as_completed(
+    pending: &mut JoinSet<Result<FinalizedToolCallOutcome, AgentError>>,
+    batch: &mut ExecutedToolCallBatch,
+    emit: &FinalizingEventSink,
+) -> Result<(), AgentError> {
     while let Some(joined) = pending.join_next().await {
         let finalized = joined.map_err(|error| AgentError::new(error.to_string()))??;
         batch.record(&finalized, emit).await?;
     }
-    Ok(batch.finish())
+    Ok(())
 }
 
 /// Pending tasks can outlive the loop on a sink error. Share the batch until each hook starts.
@@ -295,7 +313,8 @@ fn pending_entry(
     emit: FinalizingEventSink,
     started_at: f64,
 ) -> FinalizedEntry {
-    FinalizedEntry::Pending(Box::pin(async move {
+    let after_batch = prepared.tool.execution_mode() == Some(crate::harness::types::ToolExecutionMode::AfterBatch);
+    let call: PendingToolCall = Box::pin(async move {
         let inputs = after
             .as_ref()
             .map(|snapshot| (&snapshot.hook, &snapshot.context, &snapshot.message));
@@ -303,7 +322,12 @@ fn pending_entry(
         let finalized = cap_finalized_tool_call_outcome(finalized);
         emit_tool_execution_end(&finalized, started_at, &emit).await?;
         Ok(finalized)
-    }))
+    });
+    if after_batch {
+        FinalizedEntry::AfterBatch(call)
+    } else {
+        FinalizedEntry::Pending(call)
+    }
 }
 
 async fn finish_immediate_entry(

@@ -4,9 +4,10 @@ This specification covers the committed `ToolExecutionMode` value from `packages
 
 ## What it must do
 
-- [x] Expose a closed public enum with exactly `Sequential` and `Parallel` variants.
+- [x] Expose a closed public enum with the variants `Sequential`, `Parallel` and `AfterBatch`.
+- [x] An `AfterBatch` tool starts when the other calls of its batch have finished; the others keep running in parallel (`an_after_batch_tool_starts_when_its_siblings_have_finished`).
 - [x] Derive exactly `Debug`, `Clone`, `Copy`, `PartialEq`, and `Eq`.
-- [x] Return the exact source literals `"sequential"` and `"parallel"` from `as_str`.
+- [x] Return the exact source literals `"sequential"`, `"parallel"` and `"after-batch"` from `as_str`.
 - [x] Re-export `ToolExecutionMode` from `pi_agent_core::harness` without a crate-root direct re-export.
 - [x] Cover both variants, literals, equality, copying, Debug output, and the harness-root import in focused behavioral tests.
 
