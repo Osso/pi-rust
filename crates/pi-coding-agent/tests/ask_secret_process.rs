@@ -225,9 +225,13 @@ async fn gap_ask_secret_unavailable_and_prompt_cancellation() {
     }
     harness.runner.set_ui_context(Some(ui.clone()), ExtensionMode::Tui);
     ui.inputs.lock().unwrap().push_back(None);
-    let result = (tool.execute)("fixture".into(), file, None, None, Some(harness.context()))
+    let result = (tool.execute)("fixture".into(), file.clone(), None, None, Some(harness.context()))
         .await
         .unwrap();
+    assert_eq!(
+        result_text(&result),
+        "The secret prompt was cancelled (Cancel or Esc). Nothing was saved."
+    );
     assert_eq!(result.details.unwrap(), json!({"status":"cancelled"}));
     assert_eq!(harness.take_calls().inputs[0].2.as_ref().unwrap().secret, Some(true));
     assert!(!path.exists());
@@ -237,4 +241,28 @@ async fn gap_ask_secret_unavailable_and_prompt_cancellation() {
         .unwrap();
     assert_eq!(result.details.unwrap(), json!({"status":"cancelled"}));
     assert_eq!(harness.take_calls().inputs.len(), 2);
+    let interrupted = pi_js_compat::abort::AbortController::new();
+    interrupted.abort(None);
+    ui.inputs.lock().unwrap().push_back(None);
+    let result = (tool.execute)(
+        "fixture".into(),
+        file,
+        Some(interrupted.signal()),
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result_text(&result),
+        "The turn was interrupted while the secret prompt was open. Nothing was saved."
+    );
+    assert!(!path.exists());
+}
+
+fn result_text(result: &pi_agent_core::agent::AgentToolResult) -> String {
+    match &result.content[0] {
+        pi_ai::types::TextOrImageContent::Text(text) => text.text.to_utf8().unwrap(),
+        other => panic!("expected text, got {other:?}"),
+    }
 }

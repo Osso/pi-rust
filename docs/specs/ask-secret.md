@@ -11,6 +11,7 @@ The tool prompts for secrets without exposing secret values to the model.
 - [x] Save file secrets with a trailing newline, owner-only directories/files and temporary-file cleanup. Reject symlink/non-regular destinations.
 - [x] Preserve cancellation, unavailable results and errors; keep existing destination contents when persistence fails before rename.
 - [x] Sync the secret temporary file before rename.
+- [x] A closed prompt tells the agent if it was cancelled (Cancel or Esc) or if the turn was interrupted, and that nothing was saved.
 - [x] A message that arrives while a prompt is open does not close it.
 - [x] A session that stops while a prompt is open asks again with a new dialog after it reopens. The calls behind the prompt run after the new answer.
 
@@ -30,7 +31,7 @@ The tool prompts for secrets without exposing secret values to the model.
 - `crates/pi-coding-agent/tests/main_process/restart_batches.rs::rpc_reopen_asks_for_a_pending_secret_again`: SIGTERM during an open prompt, new dialog after reopening, saved value and the following call's result.
 - `crates/pi-coding-agent/tests/main_process/restart_batches.rs::rpc_steering_leaves_an_open_secret_dialog_answerable`: steering during an open prompt, then a saved answer.
 - `crates/pi-coding-agent/tests/ask_secret_process.rs::gap_ask_secret_default_process_protocol_and_masking`: private fake provisioner, literal argument/stdin bytes, field order and masking, missing executable, process cancellation and failure.
-- `crates/pi-coding-agent/tests/ask_secret_process.rs::gap_ask_secret_unavailable_and_prompt_cancellation`: unavailable modes and browser/file prompt cancellation without persistence.
+- `crates/pi-coding-agent/tests/ask_secret_process.rs::gap_ask_secret_unavailable_and_prompt_cancellation`: unavailable modes, browser/file prompt cancellation without persistence, and the texts of a cancelled and an interrupted prompt.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/ask_secret.rs::gap_ask_secret_tests::secret_fsync_failure_prevents_rename_and_preserves_existing_file`: injected temporary-file fsync error prevents rename, preserves original bytes, and removes the temporary file.
 
 ## Out of scope

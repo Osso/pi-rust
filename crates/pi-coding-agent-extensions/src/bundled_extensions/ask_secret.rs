@@ -225,10 +225,7 @@ async fn execute_browser_request(
             .await
             .map_err(HandlerError::from)?;
         let Some(value) = value else {
-            return Ok(status_result(
-                "Secret provisioning cancelled.",
-                AskSecretStatus::Cancelled,
-            ));
+            return Ok(closed_prompt_result(signal.as_ref()));
         };
         values.push(value);
     }
@@ -266,10 +263,7 @@ async fn execute_file_request(
         .await
         .map_err(HandlerError::from)?;
     let Some(secret) = secret else {
-        return Ok(status_result(
-            "Secret provisioning cancelled.",
-            AskSecretStatus::Cancelled,
-        ));
+        return Ok(closed_prompt_result(signal.as_ref()));
     };
     let mut payload = encode_node_utf8(&secret).into_bytes();
     payload.push(b'\n');
@@ -284,6 +278,15 @@ async fn execute_file_request(
             status: AskSecretStatus::Provisioned,
         },
     )
+}
+
+fn closed_prompt_result(signal: Option<&AbortSignal>) -> AgentToolResult {
+    let text = if signal.is_some_and(AbortSignal::aborted) {
+        "The turn was interrupted while the secret prompt was open. Nothing was saved."
+    } else {
+        "The secret prompt was cancelled (Cancel or Esc). Nothing was saved."
+    };
+    status_result(text, AskSecretStatus::Cancelled)
 }
 
 fn parse_request(params: &JsValue) -> Result<SecretRequest, HandlerError> {
