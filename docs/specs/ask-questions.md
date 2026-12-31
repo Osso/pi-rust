@@ -86,7 +86,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Known gaps (current cycle)
 
-- A remote child launched inside a managed project is not supported. The managed launcher does not pass its parent reference. Without that reference, `ask_questions` uses the user-question path and `contact_parent` reports no parent identity. Passing the reference alone would still leave requests and replies in different mailbox stores.
+- The daemon rejects a remote child start in a managed project before launch: managed start requests accept only fresh main sessions. Neither `ask_questions` nor `contact_parent` runs on that path. The launcher also does not pass a parent reference. Enabling the start would require both passing the reference and bridging outbound parent requests and inbound answers between the private mailbox store and the host relay.
 
 - [x] Three independent screenshot mutations (wrong question association at persistence, omitted mailbox sidecar, omitted mailbox user-message images) fail their corresponding regression tests. Sources restored (user request 2026-12-09).
 
