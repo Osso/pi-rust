@@ -1,5 +1,7 @@
 use super::*;
+use crate::core::auth_storage::AuthStorage;
 use crate::core::extensions::ExtensionRegistry;
+use crate::core::model_registry::ModelRegistry;
 use crate::core::resource_loader::{DefaultResourceLoader, DefaultResourceLoaderOptions, ResourceLoader};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_js_compat::js_json::JsString;
@@ -245,19 +247,15 @@ async fn claude_bridge_accounts_are_offered_by_login_after_a_registry_reset() {
             "Claude subscription (claude-bridge login-gc)".to_owned(),
         ),
     ];
+    let registry =
+        ModelRegistry::in_memory(AuthStorage::in_memory::<JsString, pi_js_compat::js_json::JsValue>([])).unwrap();
+    for registration in loaded.runtime.pending_provider_registrations() {
+        registry
+            .register_provider(&registration.name, registration.config.clone())
+            .unwrap();
+    }
     assert_eq!(login_ids(), expected);
 
-    for id in ["claude-bridge:login-work", "claude-bridge:login-gc"] {
-        pi_ai::oauth::unregister_oauth_provider(id);
-    }
-    assert!(login_ids().is_empty());
-    let runner = lifecycle_tests::runner(dir.path(), loaded, None);
-    let mut start = crate::core::extensions::types::ExtensionEvent::SessionStart(
-        crate::core::extensions::types::SessionStartEvent {
-            reason: crate::core::extensions::types::SessionStartReason::Startup,
-            previous_session_file: None,
-        },
-    );
-    runner.emit(&mut start).await;
+    registry.refresh().unwrap();
     assert_eq!(login_ids(), expected);
 }

@@ -97,7 +97,6 @@ fn activate_with_paths(
     register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
     lifecycle::register(pi, bridge.clone())?;
     usage::register(pi, bridge.clone())?;
-    register_login_providers(pi, accounts)?;
     register_end_turn(pi, bridge)
 }
 
@@ -108,24 +107,6 @@ fn configured_accounts(settings: &JsValue) -> Result<Vec<String>, HandlerError> 
             None => vec![credentials::DEFAULT_ACCOUNT.to_owned()],
         },
     )
-}
-
-/// Lists every account's login in `/login`. Model-registry refreshes reset OAuth
-/// registrations, so they are repeated at each session start.
-fn register_login_providers(pi: &ExtensionApi, accounts: Vec<String>) -> Result<(), HandlerError> {
-    let register = move || {
-        accounts
-            .iter()
-            .for_each(|account| credentials::register_oauth_provider(account))
-    };
-    register();
-    pi.on_session_start(
-        move |_, _| -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            register();
-            Box::pin(async { Ok(None) })
-        },
-    )
-    .map_err(HandlerError::new)
 }
 
 fn log_loaded_config(bridge: &provider::BridgeProvider, config: &JsValue) -> Result<(), HandlerError> {
@@ -157,7 +138,12 @@ fn bridge_provider_config(
     let stream_bridge = bridge.clone();
     ProviderConfig {
         base_url: Some("claude-bridge".into()),
-        login_providers: Some(accounts.iter().map(|account| credentials::auth_key(account)).collect()),
+        login_providers: Some(
+            accounts
+                .iter()
+                .map(|account| credentials::oauth_provider(account))
+                .collect(),
+        ),
         api: Some("claude-bridge".into()),
         models: Some(
             models

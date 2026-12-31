@@ -141,9 +141,9 @@ pub struct ProviderConfigInput {
     pub headers: Option<IndexMap<String, JsString>>,
     pub auth_header: Option<bool>,
     pub oauth: Option<ExtensionOAuthConfig>,
-    /// auth.json entries whose stored login authenticates this provider, for a
+    /// Logins whose stored auth.json entry authenticates this provider, for a
     /// provider that keeps its logins under other IDs (`claude-bridge:<account>`).
-    pub login_providers: Option<Vec<String>>,
+    pub login_providers: Option<Vec<Arc<dyn OAuthProviderInterface>>>,
     pub models: Option<Vec<ProviderModelInput>>,
 }
 
@@ -382,7 +382,7 @@ impl ModelRegistry {
         lock(&self.state)
             .registered
             .get(provider)
-            .and_then(|config| config.login_providers.as_ref()?.first().cloned())
+            .and_then(|config| Some(config.login_providers.as_ref()?.first()?.id().to_owned()))
             .unwrap_or_else(|| provider.to_owned())
     }
     pub fn stream_pool(
@@ -496,7 +496,7 @@ fn has_stored_login(
         .and_then(|config| config.login_providers.as_deref())
         .unwrap_or_default();
     for login in logins {
-        if auth_storage.has_auth(login)? {
+        if auth_storage.has_auth(login.id())? {
             return Ok(true);
         }
     }

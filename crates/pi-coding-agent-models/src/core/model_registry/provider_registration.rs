@@ -64,6 +64,9 @@ fn register_provider_callbacks(provider: &str, config: &ProviderConfigInput, api
             config: oauth.clone(),
         }));
     }
+    for login in config.login_providers.iter().flatten() {
+        pi_ai::oauth::register_oauth_provider(Arc::clone(login));
+    }
     if let Some(stream) = &config.stream_simple {
         let raw_stream = Arc::clone(stream);
         let simple_stream = Arc::clone(stream);

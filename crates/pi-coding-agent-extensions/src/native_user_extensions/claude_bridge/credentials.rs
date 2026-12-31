@@ -126,10 +126,14 @@ pub fn login_required_provider(message: &JsString) -> Option<String> {
 /// Registration is global and reset by model-registry refreshes, so callers
 /// register immediately before each use.
 pub fn register_oauth_provider(account: &str) {
-    pi_ai::oauth::register_oauth_provider(Arc::new(BridgeOAuth {
+    pi_ai::oauth::register_oauth_provider(oauth_provider(account));
+}
+
+pub(super) fn oauth_provider(account: &str) -> Arc<dyn pi_ai::oauth::OAuthProviderInterface> {
+    Arc::new(BridgeOAuth {
         id: auth_key(account),
         name: format!("Claude subscription (claude-bridge {account})"),
-    }));
+    })
 }
 
 struct BridgeOAuth {
