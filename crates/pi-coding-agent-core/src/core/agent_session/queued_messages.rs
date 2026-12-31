@@ -80,6 +80,15 @@ impl AgentSession {
         }
     }
 
+    /// Starts a turn for the messages that the session accepted before its working directory changed.
+    pub async fn deliver_messages_after_relocation(&self) -> Result<(), AgentSessionError> {
+        self.restore_queued_messages();
+        if self.pending_message_count() == 0 {
+            return Ok(());
+        }
+        self.continue_run().await
+    }
+
     /// Takes the waiting messages for the session object that replaces this one.
     pub fn take_waiting_messages(&self) -> WaitingMessages {
         WaitingMessages {

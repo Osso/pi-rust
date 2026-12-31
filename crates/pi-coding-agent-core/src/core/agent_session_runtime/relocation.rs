@@ -35,11 +35,14 @@ impl AgentSessionRuntime {
         let previous_session_file = self.session().session_file();
         let prompt_basis = self.session().system_prompt_options();
         let run_prompt = self.session().system_prompt_override();
-        let (session_manager, cwd, session_file) = self.relocate_session_transcript(&prepared.target_cwd)?;
+        let outgoing = self.session();
+        let (cwd, session_file) = self.relocate_session_transcript(&prepared.target_cwd)?;
         let waiting = self.session().take_waiting_messages();
         self.repair_process_working_directory(&cwd).await?;
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;
+        // Copied after the teardown, which can save text that the user typed during a compaction.
+        let session_manager = outgoing.session_manager().clone();
         let result = self
             .create_runtime(
                 &cwd,
@@ -69,16 +72,15 @@ impl AgentSessionRuntime {
     fn relocate_session_transcript(
         &self,
         target_cwd: &JsString,
-    ) -> Result<(SessionManager, JsString, Option<JsString>), CallbackError> {
+    ) -> Result<(JsString, Option<JsString>), CallbackError> {
         let session = self.session();
         let mut session_manager = session.session_manager();
         session_manager
             .relocate(target_cwd, Some(&self.services().agent_dir))
             .map_err(CallbackError::from)?;
-        let session_manager = session_manager.clone();
         let cwd = session_manager.get_cwd().to_owned();
         let session_file = session_manager.get_session_file().cloned();
-        Ok((session_manager, cwd, session_file))
+        Ok((cwd, session_file))
     }
 
     /// Holds the lifecycle permit across the tool-result prepare/activate boundary.

@@ -483,6 +483,17 @@ impl InteractiveMode {
         Ok(())
     }
 
+    /// The turn runs on its own, so that the editor stays usable.
+    fn start_delivery_after_relocation(&self) {
+        let session = self.session();
+        let id = self.ui_id.get();
+        tokio::task::spawn_local(async move {
+            if let Err(error) = session.deliver_messages_after_relocation().await {
+                with_mode(id, |mode| mode.show_error(error.message()));
+            }
+        });
+    }
+
     pub(super) async fn handle_cd_command(&self, text: JsString) {
         let args = crate::core::prompt_templates::parse_command_args(text.slice(3.min(text.len()), text.len()).trim());
         let path = match args.as_slice() {
@@ -506,6 +517,7 @@ impl InteractiveMode {
         {
             Ok(()) => {
                 self.show_status(&js_format!("Changed working directory to {}", self.cwd()));
+                self.start_delivery_after_relocation();
             }
             Err(error) => self.show_error(&error.message),
         }

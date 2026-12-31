@@ -288,6 +288,36 @@ async fn queued_message_refresh_keeps_pending_bash_output_visible() {
         .await;
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn text_typed_during_a_compaction_is_delivered_after_a_directory_change() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, faux, temp) = build_mode().await;
+            std::fs::create_dir(temp.path().join("cd-target")).unwrap();
+            mode.queue_compaction_message(&"typed text".into(), "steer").unwrap();
+            let task = tokio::task::spawn_local({
+                let mode = mode.clone();
+                async move { mode.handle_cd_command("/cd cd-target/".into()).await }
+            });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !task.is_finished()
+                    || faux.state().lock().unwrap().call_count == 0
+                    || mode.session().is_streaming()
+                {
+                    mode.handle_ui_requests().await;
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .expect("the text starts a turn after the directory change");
+            let messages = pi_js_compat::js_json::to_value(&mode.session().messages()).unwrap();
+            let messages = pi_js_compat::js_json::stringify_lossless(&messages);
+            assert_eq!(messages.matches("typed text").count(), 1, "{messages}");
+            assert_eq!(mode.session().pending_message_count(), 0);
+        })
+        .await;
+}
+
 /// The `/cd` status is `Changed working directory to <session working directory>`.
 #[tokio::test(flavor = "current_thread")]
 async fn cd_reports_the_changed_working_directory_like_frozen() {
