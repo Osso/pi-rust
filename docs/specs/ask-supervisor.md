@@ -9,7 +9,7 @@ This tool requests advisory text without applying policy or runtime changes. [Mo
 - [x] Check standalone noSupervisor, child runtime, nonempty control path, then nonempty sender ID, in that order. Empty child ID alone is falsy.
 - [x] Retain the sender guard: SessionManager.open loads a persisted empty header ID, although newSession rejects caller-supplied empty IDs.
 - [x] Resolve project from context cwd and the default KB root. Request durable supervisor_advisory with original question, present context and sender/project IDs. A stop ends the wait at once with an error. The tool sends no updates.
-- [x] Use the 900,000 ms timeout; preserve the “up to three minutes” prompt wording.
+- [x] Wait at most three minutes (180,000 ms), as the tool text says.
 - [x] Return advisory answer in text/details. Reject error responses with their reason and other kinds with the exact invalid-advisory message. Preserve UTF-16 through tool boundaries.
 - [x] Reuse Text, join text-only output and report native errors for incompatible retained components.
 
