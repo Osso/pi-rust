@@ -1,4 +1,5 @@
 use super::{dependencies, request};
+use pi_coding_agent::core::output_guard::write_raw_stdout;
 use pi_coding_agent::core::self_restart::{
     ENV_SELF_RESTART_REQUEST, RestartEnvironment, SelfRestartDependencies, capture_process_executable,
     restart_current_process,
@@ -11,9 +12,13 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 const ROOT: &str = "PI_RESTART_TEST_STDIO_ROOT";
 const MODE: &str = "PI_RESTART_TEST_STDIO_MODE";
+const FRAMES: &str = "PI_RESTART_TEST_FRAMES";
+const FRAME_COUNT: usize = 20;
+const FRAME_LENGTH: usize = 8 * 1024;
 const PROBE: &str = "process::stdio::exec_stdio_probe";
 
 fn stdio_snapshot(root: &Path) -> Value {
@@ -111,6 +116,63 @@ fn exec_stdio_probe() {
     let report = json!({"streams":streams,"error":error.value().to_serde().unwrap(),"string":error.string_value().to_utf8().unwrap()});
     fs::write(root.join("after.json"), report.to_string()).unwrap();
     std::process::exit(0);
+}
+
+/// Queues more than a pipe holds and restarts while the writer waits inside a frame.
+#[test]
+fn restart_with_queued_frames_probe() {
+    if std::env::var_os(FRAMES).is_none() {
+        return;
+    }
+    if std::env::var(ENV_SELF_RESTART_REQUEST).as_deref() == Ok("1") {
+        std::io::stdout().write_all(b"restarted\n").unwrap();
+        std::process::exit(0);
+    }
+    capture_process_executable();
+    for _ in 0..FRAME_COUNT {
+        write_raw_stdout(&format!("{}\n", "x".repeat(FRAME_LENGTH)));
+    }
+    let deps = SelfRestartDependencies {
+        argv: None,
+        argv0: None,
+        exec_argv: None,
+        manager_environment: Some(Arc::new(RestartEnvironment::new)),
+        ..dependencies()
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let error = runtime.block_on(restart_current_process(request(), &deps)).unwrap_err();
+    panic!("{error:?}");
+}
+
+#[test]
+fn a_restart_writes_the_queued_frames_whole() {
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "process::stdio::restart_with_queued_frames_probe",
+            "--nocapture",
+        ])
+        .env(FRAMES, "1")
+        .env_remove(ENV_SELF_RESTART_REQUEST)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A late reader: the pipe is full when the process restarts.
+    std::thread::sleep(Duration::from_millis(300));
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let frames: Vec<usize> = stdout
+        .lines()
+        .filter(|line| line.contains("xx"))
+        .map(str::len)
+        .collect();
+    assert_eq!(frames, [FRAME_LENGTH; FRAME_COUNT]);
+    assert!(stdout.ends_with("\nrestarted\n"));
 }
 
 fn read_report(root: &Path, filename: &str) -> Value {

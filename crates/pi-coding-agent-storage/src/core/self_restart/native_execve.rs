@@ -76,7 +76,8 @@ fn exec_with_inherited_stdio(
     env: &[CString],
 ) -> Result<(), CallbackError> {
     let stdin = io::stdin();
-    let stdout = io::stdout();
+    // Held through exec: another thread is then not inside a frame, which the new image would continue.
+    let stdout = io::stdout().lock();
     let stderr = io::stderr();
     let streams = [stdin.as_fd(), stdout.as_fd(), stderr.as_fd()];
     let saved = inherit_standard_streams(&streams)?;

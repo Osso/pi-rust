@@ -472,6 +472,8 @@ async fn exec_self_restart(
     let base_environment = read_current_environment();
     let manager_environment = read_manager_environment(dependencies).await;
     let environment = build_self_restart_env(request, &base_environment, &manager_environment, std::process::id());
+    // The new process image does not have the queue of this one.
+    pi_coding_agent_data::core::output_guard::flush_raw_stdout().await;
     execve(executable, &args, &environment)
 }
 

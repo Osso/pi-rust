@@ -5,7 +5,7 @@
 //! Stray stdout writes are prevented statically by `#![deny(clippy::print_stdout)]`
 //! at the crate root instead of being intercepted at runtime.
 
-use std::io::Write;
+use std::io::{StdoutLock, Write};
 use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
@@ -16,7 +16,7 @@ const RAW_STDOUT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const RAW_STDOUT_MAX_CHUNK_LENGTH: usize = 1024;
 
 struct WriteJob {
-    chunk: String,
+    text: String,
     done: Option<oneshot::Sender<()>>,
 }
 
@@ -40,7 +40,7 @@ fn start_raw_stdout_writer() -> RawStdout {
 
 fn write_queued_jobs(receiver: std::sync::mpsc::Receiver<WriteJob>, pending: watch::Sender<usize>) {
     while let Ok(job) = receiver.recv() {
-        write_chunk_with_retry(&job.chunk);
+        write_text(&job.text);
         pending.send_modify(|count| *count = count.saturating_sub(1));
         if let Some(done) = job.done {
             let _ = done.send(());
@@ -59,19 +59,21 @@ pub fn restore_stdout() {
 pub use pi_coding_agent_base::console::is_stdout_taken_over;
 use pi_coding_agent_base::console::set_stdout_taken_over;
 
-/// Queue `text` for raw stdout delivery, split exactly like the source.
+/// Queue `text` for raw stdout delivery. Nothing else reaches stdout inside one `text`, and a
+/// process that holds the stdout lock for exec cannot cut it.
 pub fn write_raw_stdout(text: &str) {
     if text.is_empty() {
         return;
     }
     let writer = raw_stdout();
-    for chunk in split_raw_stdout_text(text) {
-        writer.pending.send_modify(|count| *count += 1);
-        let _ = writer.sender.send(WriteJob { chunk, done: None });
-    }
+    writer.pending.send_modify(|count| *count += 1);
+    let _ = writer.sender.send(WriteJob {
+        text: text.to_owned(),
+        done: None,
+    });
 }
 
-/// Wait until every queued chunk has been written.
+/// Wait until every queued text has been written.
 pub async fn wait_for_raw_stdout_backpressure() {
     let mut pending = raw_stdout().pending.subscribe();
     let _ = pending.wait_for(|count| *count == 0).await;
@@ -84,7 +86,7 @@ pub async fn flush_raw_stdout() {
     let writer = raw_stdout();
     writer.pending.send_modify(|count| *count += 1);
     let _ = writer.sender.send(WriteJob {
-        chunk: String::new(),
+        text: String::new(),
         done: Some(done),
     });
     let _ = finished.await;
@@ -109,14 +111,20 @@ fn split_raw_stdout_text(text: &str) -> Vec<String> {
     chunks
 }
 
+/// Holds the stdout lock from the first to the last chunk.
+fn write_text(text: &str) {
+    let mut stdout = std::io::stdout().lock();
+    for chunk in split_raw_stdout_text(text) {
+        write_chunk_with_retry(&mut stdout, &chunk);
+    }
+}
+
 /// `ENOBUFS`, `EAGAIN`, and `EWOULDBLOCK` are retried; anything else exits like
 /// the source's `process.exit(1)`.
-fn write_chunk_with_retry(chunk: &str) {
+fn write_chunk_with_retry(stdout: &mut StdoutLock<'_>, chunk: &str) {
     let bytes = chunk.as_bytes();
     loop {
-        let mut stdout = std::io::stdout().lock();
         let result = stdout.write_all(bytes).and_then(|()| stdout.flush());
-        drop(stdout);
         match result {
             Ok(()) => return,
             Err(error) if is_retryable(&error) => std::thread::sleep(RAW_STDOUT_RETRY_DELAY),

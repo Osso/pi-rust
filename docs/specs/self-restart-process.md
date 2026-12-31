@@ -35,6 +35,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Preserve JavaScript environment key ordering, including overwritten keys and numeric keys.
 - [x] Real default exec/spawn validate NUL arguments/environment with exact native TypeError fields; oversized argv preserves each backend's exact errno/code/message/syscall/path/string.
 - [x] Real exec clears stdio FD_CLOEXEC before the syscall, restores saved flags on failure, and reports fcntl failures after restoring earlier streams.
+- [x] Before exec, write all queued stdout frames. Exec holds the stdout lock, so it never cuts a frame that another thread writes.
 - [x] Spawn with the startup executable path, current working directory and inherited stdio; optional unref runs only for no-wait; waited null exits become zero. Preserve spawn/unref/awaited child errors.
 - [x] No-wait default child launch errors remain uncaught after the zero return; preserve native code/errno/syscall/path/spawnargs and exit 1.
 - [x] Unobserved native Error events retain their constructor/properties; raw JSON events become Node's ERR_UNHANDLED_ERROR with original context.
@@ -77,6 +78,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent/tests/self_restart/stdio.rs::real_exec_inherits_cloexec_stdio_and_restores_flags_on_errors`: private processes prove physical stdio inheritance, full flag restore and partial restore after fcntl failure.
 - `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::default_no_wait_spawn_failure_exits_uncaught_after_zero_return`: a real spawn into a non-searchable cwd returns zero and then exits 1 with the exact EACCES fields.
 - `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::unobserved_native_and_raw_child_errors_exit_uncaught`: unobserved native errors retain their constructor and data; raw values become ERR_UNHANDLED_ERROR with context.
+- `crates/pi-coding-agent/tests/self_restart/stdio.rs::a_restart_writes_the_queued_frames_whole`: a restart with a full pipe and queued frames.
 - `crates/pi-coding-agent/tests/self_restart/os_boundary.rs::default_spawn_retains_cwd_session_environment_but_uses_new_pid`: actual default spawn preserves cwd, session data, stdio and retained environment in a new PID without restoring deleted variables.
 
 
