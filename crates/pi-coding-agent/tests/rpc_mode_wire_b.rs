@@ -393,8 +393,13 @@ fn entries_after_running_prompt(compacting: bool, last: serde_json::Value) -> Ve
         s.send(r#"{"id":"compact","type":"compact"}"#);
         s.event("compaction_start");
     }
+    let stops_compaction = compacting && last["type"] == "abort";
     let response = s.command(last);
     assert_eq!(response["success"], true, "{response}");
+    let compact_ended = |line: &String| decode(line)["id"] == "compact";
+    if stops_compaction && !s.rpc.collected.iter().any(compact_ended) {
+        s.response("compact");
+    }
     let (_, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
     let saved = std::fs::read_to_string(&path).unwrap();
