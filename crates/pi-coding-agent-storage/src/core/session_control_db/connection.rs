@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::panic::Location;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -85,12 +86,18 @@ pub fn take_longest_connection_wait() -> Option<ConnectionWait> {
 struct RetainedControlDb {
     connection: ReentrantMutex<RefCell<Option<Connection>>>,
     holder: Mutex<Option<&'static Location<'static>>>,
-    active_calls: Mutex<usize>,
-    retain_count: Mutex<usize>,
+    /// Retains and running calls. Changes only under the lock of `retained_control_dbs`.
+    users: AtomicUsize,
     retention_thread: OnceLock<std::thread::Thread>,
 }
 
 impl RetainedControlDb {
+    /// The caller holds the lock of `retained_control_dbs`.
+    fn add_user(self: &Arc<Self>) -> Arc<Self> {
+        self.users.fetch_add(1, Ordering::Relaxed);
+        Arc::clone(self)
+    }
+
     fn lock_connection(&self) -> ReentrantMutexGuard<'_, RefCell<Option<Connection>>> {
         if let Some(guard) = self.connection.try_lock() {
             return guard;
@@ -128,9 +135,8 @@ pub fn with_control_db<T>(
         .lock()
         .expect("retained control db mutex")
         .get(control_db_path)
-        .cloned();
+        .map(RetainedControlDb::add_user);
     if let Some(retained) = retained {
-        *retained.active_calls.lock().expect("retained call mutex") += 1;
         let result = {
             let guard = retained.lock_connection();
             let outer_holder = retained.replace_holder(Some(Location::caller()));
@@ -142,13 +148,7 @@ pub fn with_control_db<T>(
             retained.replace_holder(outer_holder);
             result
         };
-        let mut active_calls = retained.active_calls.lock().expect("retained call mutex");
-        *active_calls -= 1;
-        let close = *active_calls == 0 && *retained.retain_count.lock().expect("retained count mutex") == 0;
-        drop(active_calls);
-        if close {
-            close_released_control_db(control_db_path, &retained);
-        }
+        remove_control_db_user(control_db_path, &retained);
         return result;
     }
 
@@ -177,11 +177,15 @@ fn setup_lock(control_db_path: &JsString) -> Arc<Mutex<()>> {
         .clone()
 }
 
-fn close_released_control_db(control_db_path: &JsString, retained: &Arc<RetainedControlDb>) {
-    retained_control_dbs()
-        .lock()
-        .expect("retained control db mutex")
-        .remove(control_db_path);
+/// Closes the connection when its last user leaves.
+fn remove_control_db_user(control_db_path: &JsString, retained: &RetainedControlDb) {
+    {
+        let mut databases = retained_control_dbs().lock().expect("retained control db mutex");
+        if retained.users.fetch_sub(1, Ordering::Relaxed) > 1 {
+            return;
+        }
+        databases.remove(control_db_path);
+    }
     retained.connection.lock().borrow_mut().take();
     if let Some(thread) = retained.retention_thread.get() {
         thread.unpark();
@@ -225,15 +229,10 @@ fn open_retained_control_db(control_db_path: &JsString) -> Result<Arc<RetainedCo
     let retained = Arc::new(RetainedControlDb {
         connection: ReentrantMutex::new(RefCell::new(Some(db))),
         holder: Mutex::new(None),
-        active_calls: Mutex::new(0),
-        retain_count: Mutex::new(0),
+        users: AtomicUsize::new(0),
         retention_thread: OnceLock::new(),
     });
     start_retention_timer(&retained, control_db_path)?;
-    retained_control_dbs()
-        .lock()
-        .expect("retained control db mutex")
-        .insert(control_db_path.clone(), retained.clone());
     Ok(retained)
 }
 
@@ -277,18 +276,16 @@ pub fn retain_control_db_connection(
     control_db_path: impl Into<JsString>,
 ) -> Result<RetainedControlDbGuard, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let retained = {
-        let existing = retained_control_dbs()
-            .lock()
-            .expect("retained control db mutex")
-            .get(&control_db_path)
-            .cloned();
-        match existing {
-            Some(retained) => retained,
-            None => open_retained_control_db(&control_db_path)?,
+    let mut databases = retained_control_dbs().lock().expect("retained control db mutex");
+    let retained = match databases.get(&control_db_path) {
+        Some(retained) => retained.add_user(),
+        None => {
+            let opened = open_retained_control_db(&control_db_path)?;
+            databases.insert(control_db_path.clone(), Arc::clone(&opened));
+            opened.add_user()
         }
     };
-    *retained.retain_count.lock().expect("retained count mutex") += 1;
+    drop(databases);
     Ok(RetainedControlDbGuard {
         control_db_path,
         retained,
@@ -313,13 +310,7 @@ impl RetainedControlDbGuard {
             return;
         }
         self.released = true;
-        let mut retain_count = self.retained.retain_count.lock().expect("retained count mutex");
-        *retain_count -= 1;
-        let close = *retain_count == 0 && *self.retained.active_calls.lock().expect("retained call mutex") == 0;
-        drop(retain_count);
-        if close {
-            close_released_control_db(&self.control_db_path, &self.retained);
-        }
+        remove_control_db_user(&self.control_db_path, &self.retained);
     }
 }
 
@@ -332,6 +323,27 @@ impl Drop for RetainedControlDbGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_release_at_the_end_of_a_call_does_not_hang() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
+        for _ in 0..500 {
+            let guard = retain_control_db_connection(path.clone()).unwrap();
+            let both_ready = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    with_control_db(&path, |_| {
+                        both_ready.wait();
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+                both_ready.wait();
+                drop(guard);
+            });
+        }
+    }
 
     #[tokio::test]
     async fn a_write_waits_for_the_lock_without_holding_the_thread() {
