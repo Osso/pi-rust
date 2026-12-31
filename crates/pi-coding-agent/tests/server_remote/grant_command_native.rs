@@ -206,6 +206,7 @@ async fn native_grant_admin_denied_on_both_link_origins() {
         &fixture.state,
         "peer".into(),
         Arc::new(move |reply| send.send(reply).unwrap()),
+        false,
     )
     .unwrap();
     for command in [
@@ -314,6 +315,7 @@ async fn native_grant_delivery_through_hub_checks_origin() {
         &hub_fixture.state,
         "issuer".into(),
         Arc::new(move |reply| send.send(reply).unwrap()),
+        false,
     )
     .unwrap();
     let mut request = json!({"type":"store_remote_grant","id":"test","hostId":"recipient","sessionId":"s1","grantorHostId":"other","token":"synthetic-held"});
