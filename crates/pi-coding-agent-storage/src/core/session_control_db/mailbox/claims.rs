@@ -416,13 +416,16 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
     current.same_process(&persisted)
 }
 
-/// Mail of a remote main or sub-agent for a main session here.
+/// Mail of a remote main, sub-agent or detached job for a main session here.
 pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
-    let delivery_notice = data["kind"].as_string().is_some_and(|kind| kind == "system")
+    let system_notice = data["kind"].as_string().is_some_and(|kind| kind == "system")
         && data["id"].as_string().is_some_and(|id| {
-            id.ends_with("-unknown-session") || id.ends_with("-not-running") || id.ends_with("-not-own-child")
+            id.starts_with("remote-job:")
+                || id.ends_with("-unknown-session")
+                || id.ends_with("-not-running")
+                || id.ends_with("-not-own-child")
         });
-    (delivery_notice || data["kind"].as_string().is_some_and(|kind| kind == "message"))
+    (system_notice || data["kind"].as_string().is_some_and(|kind| kind == "message"))
         && data["senderHost"]
             .as_string()
             .is_some_and(|host| !host.units().contains(&u16::from(b'@')))

@@ -1,6 +1,6 @@
 //! Real hub and spoke with a project launcher fixture at the private pipe boundary.
 use super::*;
-use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+use pi_coding_agent::core::session_control_db::{RuntimeMailboxMessageKind, list_runtime_mailbox_messages};
 use serde_json::{Value, json};
 
 type Client = tokio::io::BufReader<UnixStream>;
@@ -115,7 +115,10 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     assert_eq!(notice["kind"], "system");
     assert!(notice["body"].to_string().contains("Not delivered yet"), "{notice}");
     check_inbound(&hub, &mut remote, &peer).await;
-    check_inbound_sub_agent_mail(&hub, &target, &peer).await;
+    check_inbound_sub_agent_mail(&hub, &target, &peer, "message_1", RuntimeMailboxMessageKind::Message).await;
+    // 2026-12-29: the result of a remote call that lost its link stayed in the host inbox.
+    let job = "remote-job:target:job:1:completed";
+    check_inbound_sub_agent_mail(&hub, &target, &peer, job, RuntimeMailboxMessageKind::System).await;
     let payload = json!({"toHost":"target","senderSessionId":"forged","recipientSessionId":peer["sessionId"],"body":"hello-remote"});
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
     let sent = daemon_rpc(&mut client, &project, send).await;
@@ -140,10 +143,16 @@ async fn check_inbound(hub: &RealDaemonFixture, remote: &mut Client, peer: &Valu
 }
 
 /// 2026-12-23: mail that a remote sub-agent sent to a project main stayed in the host inbox.
-async fn check_inbound_sub_agent_mail(hub: &RealDaemonFixture, target: &RealDaemonFixture, peer: &Value) {
+async fn check_inbound_sub_agent_mail(
+    hub: &RealDaemonFixture,
+    target: &RealDaemonFixture,
+    peer: &Value,
+    id: &str,
+    kind: RuntimeMailboxMessageKind,
+) {
     use pi_coding_agent::core::session_control_db::{
-        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
-        RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxStoreRef,
+        enqueue_stored_runtime_mailbox_message,
     };
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some("origin".into()),
@@ -155,19 +164,20 @@ async fn check_inbound_sub_agent_mail(hub: &RealDaemonFixture, target: &RealDaem
             agent_id: Some("agent_1".into()),
             session_id: peer["sessionId"].as_str().unwrap().into(),
         },
-        kind: RuntimeMailboxMessageKind::Message,
+        kind,
         store_ref: RuntimeMailboxStoreRef {
             session_path: "/child.jsonl".into(),
-            message_id: "message_1".into(),
+            message_id: id.into(),
         },
         message: pi_js_compat::js_json!({
-            "id":"message_1","kind":"message","status":"pending","fromAgentId":"agent_1","toAgentId":"main",
+            "id":id,"kind":kind,"status":"pending","fromAgentId":"agent_1","toAgentId":"main",
             "body":"hello-from-child","fileRefs":[{"path":"/tmp/report.md"}],
         }),
         updated_at: None,
     };
     enqueue_stored_runtime_mailbox_message(target.db(), &input).unwrap();
     let message = take_project_mail(hub).await;
+    assert_eq!(message["id"], id);
     assert_eq!(message["body"], "hello-from-child");
     assert_eq!(message["senderAgentId"], "agent_1");
 }
