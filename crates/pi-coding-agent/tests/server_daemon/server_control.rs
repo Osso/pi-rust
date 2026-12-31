@@ -295,6 +295,29 @@ async fn server_control_gates_socket_commands_and_keeps_list_and_messaging_open(
     fixture.stop(&mut server).await;
 }
 
+/// `/grants` runs in the session's worker, so its request reaches the server as an agent request.
+#[tokio::test]
+async fn a_session_without_server_control_lists_only_its_own_grants() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut user) = fixture.start().await;
+    let (agent, target) = start_agent_and_target(&fixture, &mut user).await;
+    for source in ["broker", "network"] {
+        let own =
+            json!({"id":"own","type":"session_grants","sessionId":agent["sessionId"],"action":"list","source":source});
+        let own = session_socket_request(&fixture, &mut user, &agent, own).await;
+        assert_ne!(own["error"]["code"], "not_allowed", "{own}");
+        let other = json!({"id":"other","type":"session_grants","sessionId":target["sessionId"],"action":"list","source":source});
+        let other = session_socket_request(&fixture, &mut user, &agent, other).await;
+        assert_eq!(other["error"]["code"], "not_allowed", "{other}");
+    }
+    let sudo =
+        json!({"id":"sudo","type":"session_grants","sessionId":agent["sessionId"],"action":"list","source":"authsudo"});
+    let sudo = session_socket_request(&fixture, &mut user, &agent, sudo).await;
+    assert_eq!(sudo["error"]["code"], "not_allowed", "{sudo}");
+    drop(user);
+    fixture.stop(&mut server).await;
+}
+
 async fn start_hub_and_target() -> (
     RealDaemonFixture,
     tokio::process::Child,

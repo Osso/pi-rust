@@ -421,8 +421,14 @@ fn command_allowed_for_agent(frame: &JsObject, peer: &AgentPeer) -> bool {
         "stop_session" | "interrupt_session" => target_is_own_child_or_tool(frame, peer),
         "restart_session" => target_is_self(frame, peer) || target_is_own_child_or_tool(frame, peer),
         "store_remote_grant" => target_is_own_child_or_tool(frame, peer),
+        "session_grants" => target_is_self(frame, peer) && !source_is_authsudo(frame),
         _ => false,
     }
+}
+
+/// Broker and network requests can only list or revoke; an authsudo request can also grant.
+fn source_is_authsudo(frame: &JsObject) -> bool {
+    frame_string(frame, "source").is_some_and(|source| source == "authsudo")
 }
 
 fn target_is_self(frame: &JsObject, peer: &AgentPeer) -> bool {
