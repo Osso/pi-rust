@@ -129,6 +129,18 @@ async fn claude_bridge_fake_process_streams_lossless_text_and_usage() {
     assert_eq!(result.usage.output, 6.0);
 }
 
+/// A tool result may also arrive before its handler; a test of the waiting handler must not race it.
+async fn wait_for_debug_line(line: &str) {
+    let path = logging::debug_path().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !std::fs::read_to_string(&path).is_ok_and(|log| log.contains(line)) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the debug log has no line {line:?}"));
+}
+
 #[tokio::test]
 async fn claude_bridge_fake_process_tool_call_executes_pi_read_and_returns_its_result() {
     let (dir, config, _) = setup().await;
@@ -179,6 +191,8 @@ async fn claude_bridge_fake_process_tool_call_executes_pi_read_and_returns_its_r
         is_error: false,
         timestamp: 2.0,
     }));
+    let module = bridge.logs.as_ref().unwrap().module_id.clone();
+    wait_for_debug_line(&format!("[{module}] mcp handler: read [tool-read] → waiting\n")).await;
     let stream = stream_fn(model(&config), context, Some(options(&dir))).unwrap();
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), stream.result())
         .await
@@ -190,11 +204,9 @@ async fn claude_bridge_fake_process_tool_call_executes_pi_read_and_returns_its_r
     };
     assert!(text.text.contains("fixture from Pi read"));
     let log = std::fs::read_to_string(logging::debug_path().unwrap()).unwrap();
-    let module = &bridge.logs.as_ref().unwrap().module_id;
     assert!(log.contains(&format!(
         "[{module}] provider: tool results, 1 results, 1 waiting handlers, ctx.msgs=3\n"
     )));
-    assert!(log.contains(&format!("[{module}] mcp handler: read [tool-read] → waiting\n")));
 }
 
 /// index.ts:1852-1859 records only messages the SDK yields; it handles control
