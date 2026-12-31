@@ -345,6 +345,10 @@ async fn dispatch_worker_or_session_command(
             session.compact_before_stop(command["wakeAtMs"].as_f64()).await?;
             command_response(command, true, None).map(Some)
         }
+        "interrupt_turn" => {
+            session.interrupt_turn().await?;
+            command_response(command, true, None).map(Some)
+        }
         "get_loop_active" => {
             let manager = crate::core::readonly_session_manager::create_readonly_session_manager(
                 session.session_manager_handle(),

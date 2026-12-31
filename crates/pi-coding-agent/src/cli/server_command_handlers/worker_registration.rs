@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::core::session_control_db::{
-    ControlDbError, clear_idle_unload_on_start, register_server_session, write_when_unlocked,
+    ControlDbError, clear_stop_reason_on_start, register_server_session, write_when_unlocked,
 };
 
 /// The tree root and remote caller a started session is registered with.
@@ -83,8 +83,8 @@ async fn record_started_session(
 ) -> Result<(), ControlDbError> {
     let db = crate::cli::server_worker::control_db_path()?;
     write_when_unlocked(&db, || {
-        clear_idle_unload_on_start(&db, path, session_id)?;
-        register_server_session(&db, path, identity.root_ref, tool_session, identity.tool_caller)
+        register_server_session(&db, path, identity.root_ref, tool_session, identity.tool_caller)?;
+        clear_stop_reason_on_start(&db, path, session_id)
     })
     .await
 }

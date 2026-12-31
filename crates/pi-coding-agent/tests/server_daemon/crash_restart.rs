@@ -134,6 +134,9 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     .await;
     let owned = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
     assert!(!owned.contains("crash-session"), "{owned}");
+    let ended = super::session_controls::listed_session(&mut client, &serde_json::json!("crash-session")).await;
+    assert_eq!(ended["status"], "ended", "{ended}");
+    assert_eq!(ended["endedBy"], "crash", "{ended}");
     let expected = |reason: &str| serde_json::json!(["custom", {"reason":reason}]);
     assert_eq!(
         super::owned_restore::restart_entries(&path),

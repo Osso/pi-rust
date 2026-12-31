@@ -226,7 +226,7 @@ fn scheduled_resume_is_removed_by_session_cleanup() {
     let row = resume();
     let archived = row.session_path.clone() + ".zst";
     schedule_resume(&db, &row).unwrap();
-    clear_session_stop_reason(&db, None, &row.session_id).unwrap();
+    clear_session_wake(&db, None, &row.session_id).unwrap();
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
     schedule_resume(&db, &row).unwrap();
     archive_session(&db, &row.session_path).unwrap();

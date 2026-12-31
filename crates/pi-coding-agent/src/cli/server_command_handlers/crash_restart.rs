@@ -31,38 +31,22 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             Some(process) => process.wait_exit().await,
             None => None,
         };
-        let owned = {
-            let mut workers = workers.lock().expect("server worker map lock");
-            let owned = workers
-                .get(&session_id)
-                .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
-            remove_owned_worker(&mut workers, &session_id, &worker);
-            owned
-        };
+        let project_file = project_transcript(&worker);
+        let restarts = crashed_sessions.filter(|sender| !sender.is_closed());
+        let owned = retire_exited_worker(&workers, &session_id, &worker, status, restarts.is_some()).await;
         #[cfg(target_os = "linux")]
         crate::cli::server_deployments::release(&worker).await;
         if !tool {
             notify();
         }
-        let project_file = {
-            let worker = worker.lock().expect("worker state lock");
-            worker.project_worker.then(|| worker.session_path.clone()).flatten()
-        };
         #[cfg(target_os = "linux")]
         if project_file.is_none() {
             crate::cli::server_local_network::ordinary::notify_change();
         }
-        if project_file.is_some() && crashed_sessions.as_ref().is_none_or(|sender| sender.is_closed()) {
-            return;
-        }
-        if status.is_some_and(|status| status.code() == Some(0)) {
-            owned_sessions_path()
-                .and_then(|path| forget_owned_session(&path, &session_id))
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error));
-            return;
-        }
-        // A stopped session leaves the map before its exit; one still owned here crashed.
-        if owned && let Some(crashed_sessions) = crashed_sessions.filter(|sender| !sender.is_closed()) {
+        if owned
+            && !clean_exit(status)
+            && let Some(crashed_sessions) = restarts
+        {
             let (cwd, tool_session) = report_worker_crash(&session_id, &worker, status);
             if !tool_session {
                 let _ = crashed_sessions.send(RestartRequest {
@@ -74,6 +58,53 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             }
         }
     });
+}
+
+fn project_transcript(worker: &SharedWorker) -> Option<JsString> {
+    let worker = worker.lock().expect("worker state lock");
+    worker.project_worker.then(|| worker.session_path.clone()).flatten()
+}
+
+fn clean_exit(status: Option<std::process::ExitStatus>) -> bool {
+    status.is_some_and(|status| status.success())
+}
+
+async fn retire_exited_worker(
+    workers: &std::sync::Mutex<IndexMap<JsString, SharedWorker>>,
+    id: &JsString,
+    worker: &SharedWorker,
+    status: Option<std::process::ExitStatus>,
+    can_restart: bool,
+) -> bool {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    let mut workers = workers.lock().expect("server worker map lock");
+    // A stop or unload removes the worker before it exits; only a current worker can change its reason.
+    if workers.get(id).is_none_or(|current| !Arc::ptr_eq(current, worker)) {
+        return false;
+    }
+    if clean_exit(status) && (can_restart || project_transcript(worker).is_none()) {
+        owned_sessions_path()
+            .and_then(|path| forget_owned_session(&path, id))
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error));
+    } else if !clean_exit(status) && can_restart {
+        record_crash(id, worker);
+    }
+    workers.shift_remove(id);
+    true
+}
+
+fn record_crash(id: &JsString, worker: &SharedWorker) {
+    use crate::core::session_control_db::{SESSION_STOP_REASON_CRASH, write_session_stop_reason};
+    let path = worker.lock().expect("worker state lock").session_path.clone();
+    let Some(path) = path else { return };
+    if let Err(error) =
+        control_db_path().and_then(|db| write_session_stop_reason(db, path, id, SESSION_STOP_REASON_CRASH))
+    {
+        eprintln!(
+            "pi server: recording crash for session {}: {error}",
+            encode_node_utf8(id)
+        );
+    }
 }
 
 /// Logs a crashed worker's exit status and stderr tail, and returns its cwd and whether it was a tool session.
@@ -190,6 +221,10 @@ fn can_start(state: &ServerState, session_id: &JsString, project_file: Option<&J
 
 /// Returns whether the session started.
 async fn restart_session(state: &ServerState, request: &RestartRequest) -> bool {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    if !awaits_restart(state, &request.session_id) {
+        return true;
+    }
     let session_id = encode_node_utf8(&request.session_id);
     let kind = match request.reason {
         ServerRestart::Crash => "crashed session",

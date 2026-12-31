@@ -22,6 +22,8 @@ use super::{RealDaemonFixture, connect_to_starting_daemon, daemon_data, daemon_e
 
 #[path = "device_listener/remote_routing.rs"]
 mod remote_routing;
+#[path = "device_listener/session_controls.rs"]
+mod session_controls;
 
 // Public test fixture generated with OpenSSL, never used for a real device.
 const TEST_PKCS8: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgpMRy0DzeQGscwKWjAsojOCCco2pzbufMpYHcGQr0/xehRANCAAQAk/mbVvJGeOA11Oersv5siOU+Nx0Fep73RYpr6sy7f5lP0L7PQonFbKkWQ9d3S5r5iW+bfTEikBe8fhf+dJNX";

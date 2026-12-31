@@ -255,7 +255,7 @@ fn unknown_target(context: &CommandContext<'_>) -> Option<JsString> {
     let kind = command_type(context.frame)?;
     if !matches!(
         kind.as_str(),
-        "attach_session" | "session_rpc" | "stop_session" | "restart_session"
+        "attach_session" | "session_rpc" | "stop_session" | "interrupt_session" | "restart_session"
     ) {
         return None;
     }
@@ -418,7 +418,7 @@ fn command_allowed_for_agent(frame: &JsObject, peer: &AgentPeer) -> bool {
     match kind.as_str() {
         "start_session" => start_session_is_own(frame, peer),
         "attach_session" | "session_rpc" => target_is_self_or_own_child(frame, peer),
-        "stop_session" => target_is_own_child_or_tool(frame, peer),
+        "stop_session" | "interrupt_session" => target_is_own_child_or_tool(frame, peer),
         "restart_session" => target_is_self(frame, peer) || target_is_own_child_or_tool(frame, peer),
         "store_remote_grant" => target_is_own_child_or_tool(frame, peer),
         _ => false,

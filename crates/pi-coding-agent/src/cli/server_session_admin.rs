@@ -13,8 +13,8 @@ use crate::cli::server_worker::{
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
-    ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, advance_authsudo_generation,
-    clear_session_stop_reason, list_resume_session_metadata, list_session_health, remove_deleted_sessions_control_data,
+    ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, advance_authsudo_generation, clear_session_wake,
+    list_resume_session_metadata, list_session_health, remove_deleted_sessions_control_data,
     retain_control_db_connection, write_session_name,
 };
 use pi_coding_agent_base::server_wire::server_host_id;
@@ -294,8 +294,8 @@ fn check_managed_result(
 }
 
 fn clear_managed_markers(control_db: &JsString, target: &ManagedSessionTarget) -> Result<(), JsString> {
-    let stop = clear_session_stop_reason(control_db, Some(target.path.clone()), &target.id)
-        .map_err(|error| error.message().clone());
+    let stop =
+        clear_session_wake(control_db, Some(target.path.clone()), &target.id).map_err(|error| error.message().clone());
     let mut errors: Vec<_> = stop.err().into_iter().collect();
     for permission in ReleasePermission::ALL {
         if let Err(error) = permission.write(control_db, &target.path, &target.id, &target.project, false) {
@@ -390,8 +390,7 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
             context.fail("archive_failed", error.message().clone());
             return Ok(());
         }
-        clear_session_stop_reason(&control_db, Some(session_path), &session_id)
-            .map_err(|error| error.message().clone())?;
+        clear_session_wake(&control_db, Some(session_path), &session_id).map_err(|error| error.message().clone())?;
     }
     context.publish_updates();
     let mut data = JsObject::new();
