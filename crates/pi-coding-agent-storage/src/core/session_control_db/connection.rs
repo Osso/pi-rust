@@ -92,12 +92,6 @@ struct RetainedControlDb {
 }
 
 impl RetainedControlDb {
-    /// The caller holds the lock of `retained_control_dbs`.
-    fn add_user(self: &Arc<Self>) -> Arc<Self> {
-        self.users.fetch_add(1, Ordering::Relaxed);
-        Arc::clone(self)
-    }
-
     fn lock_connection(&self) -> ReentrantMutexGuard<'_, RefCell<Option<Connection>>> {
         if let Some(guard) = self.connection.try_lock() {
             return guard;
@@ -131,12 +125,7 @@ pub fn with_control_db<T>(
     control_db_path: &JsString,
     callback: impl FnOnce(&Connection) -> Result<T, ControlDbError>,
 ) -> Result<T, ControlDbError> {
-    let retained = retained_control_dbs()
-        .lock()
-        .expect("retained control db mutex")
-        .get(control_db_path)
-        .map(RetainedControlDb::add_user);
-    if let Some(retained) = retained {
+    if let Some(retained) = use_retained_control_db(control_db_path) {
         let result = {
             let guard = retained.lock_connection();
             let outer_holder = retained.replace_holder(Some(Location::caller()));
@@ -175,6 +164,14 @@ fn setup_lock(control_db_path: &JsString) -> Arc<Mutex<()>> {
         .entry(control_db_path.clone())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
+}
+
+/// Adds a user to the retained connection, if one is open.
+fn use_retained_control_db(control_db_path: &JsString) -> Option<Arc<RetainedControlDb>> {
+    let databases = retained_control_dbs().lock().expect("retained control db mutex");
+    let retained = databases.get(control_db_path)?;
+    retained.users.fetch_add(1, Ordering::Relaxed);
+    Some(Arc::clone(retained))
 }
 
 /// Closes the connection when its last user leaves.
@@ -229,10 +226,14 @@ fn open_retained_control_db(control_db_path: &JsString) -> Result<Arc<RetainedCo
     let retained = Arc::new(RetainedControlDb {
         connection: ReentrantMutex::new(RefCell::new(Some(db))),
         holder: Mutex::new(None),
-        users: AtomicUsize::new(0),
+        users: AtomicUsize::new(1),
         retention_thread: OnceLock::new(),
     });
     start_retention_timer(&retained, control_db_path)?;
+    retained_control_dbs()
+        .lock()
+        .expect("retained control db mutex")
+        .insert(control_db_path.clone(), Arc::clone(&retained));
     Ok(retained)
 }
 
@@ -276,16 +277,18 @@ pub fn retain_control_db_connection(
     control_db_path: impl Into<JsString>,
 ) -> Result<RetainedControlDbGuard, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let mut databases = retained_control_dbs().lock().expect("retained control db mutex");
-    let retained = match databases.get(&control_db_path) {
-        Some(retained) => retained.add_user(),
+    let retained = match use_retained_control_db(&control_db_path) {
+        Some(retained) => retained,
         None => {
-            let opened = open_retained_control_db(&control_db_path)?;
-            databases.insert(control_db_path.clone(), Arc::clone(&opened));
-            opened.add_user()
+            // Setup can wait for another process: it must not stop the calls to other databases.
+            let setup_lock = setup_lock(&control_db_path);
+            let _guard = setup_lock.lock().expect("control db setup mutex");
+            match use_retained_control_db(&control_db_path) {
+                Some(retained) => retained,
+                None => open_retained_control_db(&control_db_path)?,
+            }
         }
     };
-    drop(databases);
     Ok(RetainedControlDbGuard {
         control_db_path,
         retained,
@@ -323,6 +326,27 @@ impl Drop for RetainedControlDbGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_of_a_busy_database_does_not_stop_calls_to_another() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = |name: &str| JsString::from(directory.path().join(name).to_str().unwrap());
+        let (busy, other) = (path("busy.sqlite"), path("other.sqlite"));
+        let _other = retain_control_db_connection(other.clone()).unwrap();
+        let writer = Connection::open(directory.path().join("busy.sqlite")).unwrap();
+        writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::thread::scope(|scope| {
+            let setup = scope.spawn(|| retain_control_db_connection(busy.clone()).map(drop));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!setup.is_finished(), "the setup waits for the writer");
+            let started = Instant::now();
+            with_control_db(&other, |_| Ok(())).unwrap();
+            let waited = started.elapsed();
+            writer.execute_batch("ROLLBACK").unwrap();
+            assert!(waited < Duration::from_secs(1), "{waited:?}");
+            setup.join().unwrap().unwrap();
+        });
+    }
 
     #[test]
     fn a_release_at_the_end_of_a_call_does_not_hang() {
