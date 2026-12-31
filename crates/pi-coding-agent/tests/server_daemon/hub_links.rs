@@ -353,6 +353,7 @@ async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
     let mut phone = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
     let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
     daemon_data(daemon_request(&mut phone, json!({"id":"subscribe","type":"list_questions"})).await);
+    daemon_data(daemon_request(&mut phone, json!({"id":"machines","type":"list_machines"})).await);
     let stored_id = seed_remote_escalated_question(&hub);
     let dialog = json!({
         "questionId":"remote-session:dialog-1","sessionId":"remote-session","toolCallId":"remote-tool",
@@ -387,6 +388,25 @@ async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
     })
     .await;
     assert_lists_no_questions(&mut phone, "after-answer", no_stored_pending).await;
+
+    // The link drops before the relayed cancellation (report from Pi Android, 2026-12-31).
+    drop(spoke);
+    daemon_event(&mut phone, |frame| {
+        no_stored_pending(frame);
+        frame["type"] == "machine_updated" && frame["machine"]["status"] == "offline"
+    })
+    .await;
+    assert_lists_no_questions(&mut phone, "offline", no_stored_pending).await;
+    let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
+    let snapshot = json!({"type":"response","id":snapshot_request["id"],"command":"list_questions","success":true,
+        "data":{"questions":[]}});
+    send_question_test_frame(&mut spoke, &snapshot).await;
+    daemon_event(&mut phone, |frame| {
+        no_stored_pending(frame);
+        frame["type"] == "resync_required" && frame["scope"] == "questions"
+    })
+    .await;
+    assert_lists_no_questions(&mut phone, "reconnected", no_stored_pending).await;
 
     // The spoke's relayed cancellation records the local answer on the hub.
     let route = SupervisorReplyRoute {

@@ -182,13 +182,12 @@ pub(crate) fn live_question_keys(workers: &[WorkerQuestionView<'_>]) -> HashSet<
 }
 
 /// Cached spoke dialogs use the server worker's `sessionId:dialogId` key, not the stored `a{id}` key.
-/// Like a local worker's answered dialogs, answered spoke dialogs stay live.
+/// Like a local worker's answered dialogs, answered spoke dialogs stay live, also while the link is
+/// down: an answer is final. A pending dialog on a stale link gives way to the stored copy.
 fn cached_dialog_key(question: &JsValue) -> Option<(JsString, JsString)> {
-    if question.get("stale").and_then(JsValue::as_bool) != Some(false) {
-        return None;
-    }
     let state = question.get("state")?.as_string()?;
-    if state != "pending" && state != "answered" {
+    let fresh = question.get("stale").and_then(JsValue::as_bool) == Some(false);
+    if state != "answered" && !(state == "pending" && fresh) {
         return None;
     }
     let session_id = question.get("sessionId")?.as_string()?;

@@ -503,7 +503,13 @@ impl ServerHub {
         if scope == "sessions" {
             link.sessions = snapshot;
         } else {
-            link.questions = snapshot;
+            let previous = std::mem::replace(&mut link.questions, snapshot);
+            // The spoke lists only pending dialogs; see `update_link_question` for the answered ones.
+            for (id, question) in previous {
+                if string_field(&question, "state").as_deref() == Some("answered") {
+                    link.questions.entry(id).or_insert(question);
+                }
+            }
             link.questions_fresh = true;
         }
     }
