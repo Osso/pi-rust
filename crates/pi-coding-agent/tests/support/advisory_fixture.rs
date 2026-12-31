@@ -15,6 +15,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::tools::ask_supervisor::AskSupervisorTool;
 use pi_coding_agent::supervisor::mail::send_supervisor_reply;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
@@ -215,7 +216,6 @@ async fn respond(path: JsString, response: SupervisorResponse, timeout: Duration
 struct Case {
     params: JsValue,
     response: SupervisorResponse,
-    aborted: bool,
 }
 fn build_cases() -> Vec<Case> {
     let raw = JsString::from_utf16(vec![0xd800]);
@@ -225,45 +225,44 @@ fn build_cases() -> Vec<Case> {
             response: SupervisorResponse::Advisory {
                 answer: "Continue.".into(),
             },
-            aborted: false,
         },
         Case {
             params: json!({"question":JsString::from("  question-")+&raw+"  "}),
             response: SupervisorResponse::Advisory {
                 answer: JsString::from(" answer-") + &raw,
             },
-            aborted: false,
         },
         Case {
             params: json!({"question":"","context":""}),
             response: SupervisorResponse::Advisory { answer: "".into() },
-            aborted: true,
         },
         Case {
             params: json!({"question": raw.clone()+"q".repeat(3999),"context":"é".repeat(8000)}),
             response: SupervisorResponse::Advisory {
                 answer: "bounded".into(),
             },
-            aborted: false,
         },
         Case {
             params: json!({"question":"error","context":raw}),
             response: SupervisorResponse::Error {
                 reason: JsString::from("reason-") + &raw,
             },
-            aborted: false,
         },
         Case {
             params: json!({"question":"other kind"}),
             response: SupervisorResponse::Approve {
                 reason: "not advisory".into(),
             },
-            aborted: false,
         },
     ]
 }
 
-async fn execute_native_advisory(path: &JsString, cwd: &JsString, case: &Case) -> JsValue {
+async fn execute_native_advisory(
+    path: &JsString,
+    cwd: &JsString,
+    params: &JsValue,
+    signal: Option<AbortSignal>,
+) -> JsValue {
     register_runtime_mailbox_listener(
         path,
         &RuntimeMailboxAddress {
@@ -288,14 +287,11 @@ async fn execute_native_advisory(path: &JsString, cwd: &JsString, case: &Case) -
     .control_db_path(path.clone())
     .build()
     .await;
-    let signal = case.aborted.then(|| {
-        pi_js_compat::abort::AbortSignal::abort(Some(pi_js_compat::abort::AbortReason::Value(json!("ignored"))))
-    });
     let result = tokio::time::timeout(
         Duration::from_secs(5),
         AskSupervisorTool::new().execute(
             "advisory".into(),
-            case.params.clone(),
+            params.clone(),
             signal,
             Some(on_update),
             Some(context),
@@ -324,6 +320,24 @@ fn assert_request(record: &JsValue, case: &Case, before: f64, after: f64) {
     );
 }
 
+/// Nobody answers this request, so only the stop can end the call.
+async fn assert_a_stop_ends_the_wait(root: &Path, cwd: &JsString) {
+    let path = pi_js_compat::node_fs::decode_node_path(root.join("stopped").as_os_str());
+    let controller = AbortController::new();
+    let params = json!({"question":"Nobody answers"});
+    let stop_after_the_request = async {
+        while !matches!(read_supervisor_request(&path, 1), Ok(Some(_))) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        controller.abort(None);
+    };
+    let (actual, ()) = tokio::join!(
+        execute_native_advisory(&path, cwd, &params, Some(controller.signal())),
+        stop_after_the_request
+    );
+    assert_eq!(actual["ok"], json!(false), "{actual:?}");
+}
+
 pub async fn run_probe() {
     let root = read_private_root();
     let cwd = pi_js_compat::node_fs::decode_node_path(root.join("project").as_os_str());
@@ -336,7 +350,7 @@ pub async fn run_probe() {
             NATIVE_RESPONDER_TIMEOUT,
         ));
         let before = now_ms();
-        let actual = execute_native_advisory(&native_db, &cwd, &case).await;
+        let actual = execute_native_advisory(&native_db, &cwd, &case.params, None).await;
         let after = now_ms();
         assert_request(&responder.await.unwrap(), &case, before, after);
         match &case.response {
@@ -355,4 +369,5 @@ pub async fn run_probe() {
             ),
         }
     }
+    assert_a_stop_ends_the_wait(&root, &cwd).await;
 }

@@ -97,7 +97,7 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
         &self,
         _tool_call_id: String,
         params: JsValue,
-        _signal: Option<AbortSignal>,
+        signal: Option<AbortSignal>,
         _on_update: Option<AgentToolUpdateCallback>,
         context: Option<ExtensionContext>,
         _execution: Option<AgentToolExecutionContext>,
@@ -118,7 +118,7 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
                 sender_session_id: sender_session_id.clone(),
                 sender_agent_id: None,
                 timeout_ms: SUPERVISOR_ADVISORY_TIMEOUT_MS as f64,
-                signal: None,
+                signal,
             })
             .await
             .map_err(|error| ToolError::new(error.to_string()))?;
