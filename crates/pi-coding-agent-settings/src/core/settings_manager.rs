@@ -425,6 +425,11 @@ impl SettingsManager {
             .filter(|session_id| !session_id.is_empty())
     }
 
+    /// The host serves a managed project with its own Supervisor settings.
+    pub fn has_supervisor(&self) -> bool {
+        crate::config::is_project_worker() || self.get_supervisor_session_id().is_some()
+    }
+
     pub fn get_supervisor_model(&self) -> Option<&JsString> {
         self.settings.get("supervisorModel").and_then(Value::as_string)
     }

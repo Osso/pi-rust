@@ -105,8 +105,7 @@ pub(super) fn has_scheduled_wait_supervisor(ctx: &ExtensionContext) -> Result<bo
         settings
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_supervisor_session_id()
-            .is_some()
+            .has_supervisor()
     }))
 }
 

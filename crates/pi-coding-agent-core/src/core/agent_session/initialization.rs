@@ -318,11 +318,8 @@ impl Inner {
         Ok(!has_running_goal)
     }
 
-    /// The host serves the reviews of a managed project with its own Supervisor settings.
     fn can_request_goal_review(&self) -> bool {
-        !self.no_supervisor
-            && (crate::config::is_project_worker()
-                || lock(&self.settings_manager).get_supervisor_session_id().is_some())
+        !self.no_supervisor && lock(&self.settings_manager).has_supervisor()
     }
 
     fn is_foreman(&self) -> bool {
