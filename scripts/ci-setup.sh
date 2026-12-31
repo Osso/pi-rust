@@ -25,6 +25,8 @@ curl -LsSf https://astral.sh/uv/0.9.18/install.sh | sh
 "$HOME/.local/bin/uv" tool install "git+https://github.com/Osso/pyrun@9ff2d69c98df7d8fa4da8f7ddfd90092ceb52665"
 # The test sandbox hides the home directory; it finds the runner through PATH.
 echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+# Many tests wait for real timeouts and use no processor: run more tests than the four processors.
+echo "NEXTEST_TEST_THREADS=6" >> "$GITHUB_ENV"
 # The project worker tests mount over the paths of a managed project host.
 sudo mkdir -p /opt/pi-project/models
 echo '{}' | sudo tee /opt/pi-project/models/preferences.json >/dev/null
