@@ -13,7 +13,8 @@ The question tools support local user questions and child-parent question relay.
 - [x] Register child-aware ask_questions and answer_question in tool order.
 - [x] Relay child requests to the direct parent with child-scoped request IDs; nonblocking returns queued, blocking cancellation retains the sent request.
 - [x] Route parent answers only to active direct children. Close the open question and queue its answer in one control-database transaction, for both local delivery and host relay. A failed write keeps the question open in its original order (`question_relay::a_failed_answer_write_leaves_the_original_questions_open_in_order`). For local children, the blocking call claims only its exact child/request and returns durable-acceptance metadata.
-- [x] A remote child outside a managed project relays `ask_questions` to its direct parent, not to the child's user inbox. The parent sees the same question text as for a local child and answers with `answer_question`. The reply reaches the child's tool call when blocking, or its inbox when nonblocking. A new request fails explicitly if the parent does not support question relay.
+- [x] A remote child outside a managed project relays `ask_questions` to its direct parent, not to the child's user inbox. The parent can run in a managed project or in an ordinary session. The parent sees the same question text as for a local child and answers with `answer_question`. The reply reaches the child's tool call when blocking, or its inbox when nonblocking. A new request fails explicitly if the parent is not running or does not support question relay.
+- A managed parent receives the question and its open record together in the private mailbox store. This also applies when the direct parent is a local sub-agent of the managed main. The parent closes the question only after the host confirms durable enqueue. The host keeps the answer ID after relay acknowledgment for the normal mailbox retention period so a retry after a crash does not send it again.
 - [x] If the parent's daemon restarts after the parent sees a remote child's blocking question, the parent reattaches without waiting for a local answer. The question stays open, and the existing question in the parent's transcript is sufficient to answer it. The remote child receives that answer and continues (`server_remote::spoke_relink::parent_daemon_restart_reattaches_a_child_with_an_open_question`).
 - [x] Restarting the child's daemon while a blocking question is open does not ask it twice. The resumed call waits for the same answer, even if the answer was queued while the daemon was down.
 - [x] A remote child's `manage_questions` lists its open nonblocking requests. Withdrawing a request relayed to a remote parent returns an explicit error; the parent can still answer it.
@@ -85,7 +86,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Known gaps (current cycle)
 
-- Managed project workers do not support remote child question relay. Their startup does not pass the remote parent reference, and the project mailbox bridge does not carry these question requests and replies between the private control store and the host relay.
+- A remote child launched inside a managed project is not supported. The managed launcher does not pass its parent reference. Without that reference, `ask_questions` uses the user-question path and `contact_parent` reports no parent identity. Passing the reference alone would still leave requests and replies in different mailbox stores.
 
 - [x] Three independent screenshot mutations (wrong question association at persistence, omitted mailbox sidecar, omitted mailbox user-message images) fail their corresponding regression tests. Sources restored (user request 2026-12-09).
 

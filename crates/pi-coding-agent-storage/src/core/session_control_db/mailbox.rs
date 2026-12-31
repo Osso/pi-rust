@@ -51,8 +51,8 @@ pub(crate) use enqueue::{
     prepare_stored_runtime_mailbox_message, same_mailbox_message_identity,
 };
 pub use enqueue::{
-    enqueue_open_question_answer, enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
-    enqueue_stored_runtime_mailbox_message_in_transaction,
+    enqueue_open_question_answer, enqueue_project_parent_request, enqueue_runtime_mailbox_message,
+    enqueue_stored_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message_in_transaction,
 };
 pub(super) use listeners::notify_runtime_mailbox_listener;
 pub(crate) use listeners::retire_listed_main_listener;

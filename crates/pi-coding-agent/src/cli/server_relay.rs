@@ -65,6 +65,7 @@ pub(super) async fn check_remote_session(
     ]);
     if child_questions {
         frame.insert("remoteChildQuestions".into(), JsValue::Bool(true));
+        frame.insert("projectChildMail".into(), JsValue::Bool(true));
     }
     let reply = tokio::time::timeout(Duration::from_secs(5), hub.request(frame))
         .await

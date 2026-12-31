@@ -133,6 +133,20 @@ pub(super) async fn check_remote_session(
     Ok(rpc.request("hub_check_mailbox_session", payload).await.err())
 }
 
+pub(super) async fn send_project_child_mail(
+    rpc: &crate::core::extensions::types::WorkerRpc,
+    host: &JsString,
+    session_id: &JsString,
+    message: Value,
+) -> Result<(), JsString> {
+    rpc.request(
+        "mailbox_send",
+        json!({"toHost":host,"recipientSessionId":session_id,"childMessage":message}),
+    )
+    .await
+    .map(|_| ())
+}
+
 fn normalize_send_route(
     params: &SendAgentMessageParams,
     ctx: Option<&ExtensionContext>,
@@ -373,10 +387,20 @@ async fn deliver_sent_agent_message(
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
     let remote_child = remote_agent_id_destination(store, params);
-    if let Some((id, host)) = &remote_child
-        && let Some(reason) = check_remote_session(host, id, ctx).await?
-    {
-        return undelivered_message_result(store, agent, message, params, reason);
+    if let Some((id, host)) = &remote_child {
+        if let Some(rpc) = ctx.map(ExtensionContext::worker_rpc).transpose()?.flatten() {
+            let data = js_json::to_value(message).map_err(|error| HandlerError::new(error.to_string()))?;
+            return match send_project_child_mail(&rpc, host, id, data).await {
+                Ok(()) => Ok(tool_result(
+                    session_message_sent_text(Some(host)),
+                    json!({"agent": agent, "message": message}),
+                )),
+                Err(reason) => undelivered_message_result(store, agent, message, params, reason),
+            };
+        }
+        if let Some(reason) = check_remote_session(host, id, ctx).await? {
+            return undelivered_message_result(store, agent, message, params, reason);
+        }
     }
     let (session_id, agent_id, host) = match &remote_child {
         Some((id, host)) => (Some(id), None, Some(host.clone())),

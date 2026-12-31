@@ -285,12 +285,12 @@ fn seed_remote_child_tree(private: &JsString, foreman_lifecycle: &str) {
 }
 
 /// A parent request from aso as the hub relay imports it for the project main `pilot`.
-fn queue_imported_parent_request(host: &JsString) {
+fn queue_imported_parent_request(host: &JsString, question: bool) {
     use crate::core::session_control_db::{
         EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
         RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
     };
-    let input = EnqueueStoredRuntimeMailboxMessageInput {
+    let mut input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         recipient: RuntimeMailboxAddress {
             session_id: "pilot".into(),
@@ -309,6 +309,9 @@ fn queue_imported_parent_request(host: &JsString) {
             "fromAgentId":"agent_351","toAgentId":"main","body":"report\nready"}),
         updated_at: None,
     };
+    if question {
+        input.message["remoteQuestion"] = js_json!({"requestId":"q1","blocking":true});
+    }
     enqueue_stored_runtime_mailbox_message(host, &input).unwrap();
 }
 
@@ -324,7 +327,7 @@ async fn project_inbox_keeps_a_parent_request_after_a_temporary_delivery_failure
     let host = get_control_db_path(root.path().to_str().unwrap());
     let private = get_control_db_path(root.path().join("one").to_str().unwrap());
     seed_remote_child_tree(&private, "running");
-    queue_imported_parent_request(&host);
+    queue_imported_parent_request(&host, false);
     let failure = root.path().join("one").join(DELIVERY_FAILURE);
     std::fs::write(&failure, "").unwrap();
 
@@ -368,14 +371,32 @@ async fn drain_parent_request(root: &Path, state: &ServerState, host: &JsString)
 /// Live 2026-12-15: aso agent_351's report to its foreman agent_277 inside the pi-rust project
 /// worker stayed queued as "not running".
 #[tokio::test]
-async fn project_inbox_routes_a_remote_childs_parent_request_to_its_direct_parent_agent() {
-    use crate::core::session_control_db::RuntimeMailboxMessageKind;
+async fn project_mailbox_routes_a_remote_childs_question_to_its_direct_parent_agent() {
+    use crate::core::session_control_db::{
+        RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxRegistrationOptions, list_open_questions,
+        register_runtime_mailbox_listener,
+    };
     let root = tempfile::tempdir().unwrap();
     let state = test_mailbox_state();
     let host = get_control_db_path(root.path().to_str().unwrap());
     let private = get_control_db_path(root.path().join("one").to_str().unwrap());
     seed_remote_child_tree(&private, "running");
-    queue_imported_parent_request(&host);
+    let main = RuntimeMailboxAddress {
+        session_id: "pilot".into(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &private,
+        &main,
+        std::process::id(),
+        None,
+        RuntimeMailboxRegistrationOptions {
+            remote_child_questions: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    queue_imported_parent_request(&host, true);
     let worker = drain_parent_request(root.path(), &state, &host).await;
     let rows = list_runtime_mailbox_messages(private).unwrap();
     assert_eq!(rows.len(), 1);
@@ -385,6 +406,10 @@ async fn project_inbox_routes_a_remote_childs_parent_request_to_its_direct_paren
     assert_eq!(rows[0].sender.agent_id, Some("agent_351".into()));
     assert_eq!(rows[0].sender_host, Some("aso".into()));
     assert_eq!(rows[0].kind, RuntimeMailboxMessageKind::ParentRequest);
+    let questions = list_open_questions(&private, &"/home/osso/one/pilot.jsonl".into(), &"agent_351".into()).unwrap();
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].request_id, "q1");
+    assert!(questions[0].blocking);
     assert!(list_runtime_mailbox_messages(&host).unwrap().is_empty());
     stop_workers([worker]).await;
 }
@@ -396,7 +421,7 @@ async fn project_inbox_refuses_a_parent_request_whose_parent_ended_and_tells_the
     let host = get_control_db_path(root.path().to_str().unwrap());
     let private = get_control_db_path(root.path().join("one").to_str().unwrap());
     seed_remote_child_tree(&private, "completed");
-    queue_imported_parent_request(&host);
+    queue_imported_parent_request(&host, false);
     let worker = drain_parent_request(root.path(), &state, &host).await;
     assert!(list_runtime_mailbox_messages(private).unwrap().is_empty());
     assert_eq!(list_runtime_mailbox_messages(&host).unwrap().len(), 1);

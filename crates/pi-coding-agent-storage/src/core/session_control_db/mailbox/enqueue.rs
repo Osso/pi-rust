@@ -151,6 +151,25 @@ pub fn enqueue_stored_runtime_mailbox_message(
     Ok(result.id)
 }
 
+/// Commit a project parent's private inbox entry and its answerable question together.
+pub fn enqueue_project_parent_request(
+    db: &JsString,
+    parent_store: &JsString,
+    input: &EnqueueStoredRuntimeMailboxMessageInput,
+) -> Result<(), ControlDbError> {
+    let prepared = prepare_stored_runtime_mailbox_message(input)?;
+    let delivery = with_control_db(db, |db| {
+        with_immediate_transaction(db, |db| {
+            if read_canonical_mailbox_row_by_store_ref(db, &input.store_ref)?.is_none() {
+                super::record_relay_question(db, parent_store, input)?;
+            }
+            persist_stored_runtime_mailbox_message(db, input, &prepared)
+        })
+    })?;
+    notify_local_runtime_mailbox_listener(None, delivery.listener.as_ref());
+    Ok(())
+}
+
 /// Close the original question and queue its answer together, including answers for the host relay.
 pub fn enqueue_open_question_answer(
     db: &JsString,
@@ -309,7 +328,16 @@ pub(crate) fn same_mailbox_message_identity(
 }
 
 fn serialize_mailbox_retry_identity(mut message: js_json::JsObject, omit_defaulted_birth: bool) -> String {
-    for key in ["claimedAt", "claimantProcessIdentity", "error", "status", "updatedAt"] {
+    for key in [
+        "claimedAt",
+        "claimantProcessIdentity",
+        "error",
+        "status",
+        "updatedAt",
+        "relaySeq",
+        "relayLink",
+        "relayAcknowledged",
+    ] {
         message.shift_remove(key);
     }
     if omit_defaulted_birth {

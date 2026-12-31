@@ -26,15 +26,26 @@ struct LinkedPair {
 impl LinkedPair {
     /// Hub and spoke daemons with a parent session on the hub that runs a prompt.
     async fn prompting_parent() -> Self {
+        Self::start_parent(false).await
+    }
+
+    async fn start_parent(managed: bool) -> Self {
         let model = Model::new().await;
-        let hub_machine = Machine::new("hub-id", model.endpoint, None);
+        let mut hub_machine = Machine::new("hub-id", model.endpoint, None);
+        let parent_cwd = if managed {
+            #[cfg(target_os = "linux")]
+            hub_machine.enable_managed_parent();
+            json!("/home/osso/file-manager")
+        } else {
+            json!(hub_machine.path("work"))
+        };
         let spoke_machine = Machine::new(SPOKE, model.endpoint, Some(&hub_machine));
         let (hub, mut hub_client) = hub_machine.start_daemon().await;
         let (spoke, spoke_client) = spoke_machine.start_daemon().await;
         wait_online(&mut hub_client, SPOKE).await;
         let mut watcher = hub_machine.connect().await;
         watcher.checked("list_machines", json!({})).await;
-        let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
+        let parent = Session::start(&mut hub_client, parent_cwd, false).await;
         let parent_id = parent.id.clone();
         let prompt = tokio::spawn(async move {
             let command = json!({"type":"prompt","message":format!("{PARENT_MARK} delegate")});
@@ -183,8 +194,8 @@ impl LinkedPair {
     }
 }
 
-async fn remote_child_receives_mail(tool: &str, key: &str, text: &str) {
-    let mut pair = LinkedPair::prompting_parent().await;
+async fn remote_child_receives_mail(managed: bool, tool: &str, key: &str, text: &str) {
+    let mut pair = LinkedPair::start_parent(managed).await;
     let (parent, child) = pair.spawn_remote_child().await;
     let id = spawned_agent_id(&parent);
     let text_key = if tool == "steer_agent" { "message" } else { "body" };
@@ -216,12 +227,24 @@ async fn remote_child_receives_mail(tool: &str, key: &str, text: &str) {
 
 #[tokio::test]
 async fn steer_agent_reaches_a_remote_child_by_agent_id() {
-    remote_child_receives_mail("steer_agent", "agentId", "STEER-THE-REMOTE-CHILD").await;
+    remote_child_receives_mail(false, "steer_agent", "agentId", "STEER-THE-REMOTE-CHILD").await;
 }
 
 #[tokio::test]
 async fn send_agent_message_reaches_a_remote_child_by_agent_id() {
-    remote_child_receives_mail("send_agent_message", "toAgentId", "MAIL-THE-REMOTE-CHILD").await;
+    remote_child_receives_mail(false, "send_agent_message", "toAgentId", "MAIL-THE-REMOTE-CHILD").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn managed_parent_steers_its_remote_child_by_agent_id() {
+    remote_child_receives_mail(true, "steer_agent", "agentId", "MANAGED-STEERING").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn managed_parent_mails_its_remote_child_by_agent_id() {
+    remote_child_receives_mail(true, "send_agent_message", "toAgentId", "MANAGED-MAIL").await;
 }
 
 #[tokio::test]
@@ -280,7 +303,7 @@ async fn open_blocking_question(pair: &mut LinkedPair) -> (String, ModelRequest)
         "The remote child asked the spoke's user inbox: {user_questions}"
     );
     let parent = result.expect("Remote question did not reach the parent");
-    assert!(is_parent(&parent));
+    assert!(is_parent(&parent), "{}", last_message(&parent));
     assert_parent_question_once(&parent, &id);
     (id, parent)
 }
@@ -351,9 +374,19 @@ async fn a_remote_child_gets_its_blocking_answer_and_queued_steering() {
     pair.finish_child_and_parent(child).await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn managed_parent_answers_its_remote_child_after_a_spoke_restart() {
+    blocking_answer_after_a_spoke_restart(true).await;
+}
+
 #[tokio::test]
 async fn a_remote_child_gets_its_blocking_answer_after_a_spoke_restart() {
-    let mut pair = LinkedPair::prompting_parent().await;
+    blocking_answer_after_a_spoke_restart(false).await;
+}
+
+async fn blocking_answer_after_a_spoke_restart(managed: bool) {
+    let mut pair = LinkedPair::start_parent(managed).await;
     let (id, parent) = open_blocking_question(&mut pair).await;
     pair.stop_spoke().await;
     answer_child(parent, &id).await;

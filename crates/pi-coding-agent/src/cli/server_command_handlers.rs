@@ -240,7 +240,7 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
         "move_session" => handle_move_session(context).await,
         "move_session_receive" => handle_move_session_receive(context).await,
         "store_remote_grant" => store_remote_grant(context),
-        "check_mailbox_session" => check_mailbox_session(context),
+        "check_mailbox_session" => check_mailbox_session(context).await,
         "check_remote_computer_use" => super::server_computer_use_commands::check_remote(context),
         #[cfg(target_os = "linux")]
         "check_remote_authsudo" => super::server_session_grants::check_remote_authsudo(context).await,
@@ -275,7 +275,7 @@ async fn dispatch_session_and_device_command(command: &str, context: &mut Comman
     }
 }
 
-fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+async fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let Some(id) = context
         .frame
         .get("sessionId")
@@ -292,20 +292,28 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
             js_format!("Unknown or archived session {} on host {}", id, server_host_id()),
         );
     } else if context.frame.get("remoteChildQuestions").and_then(JsValue::as_bool) == Some(true) {
-        return check_remote_question_parent(context, id);
+        return check_remote_question_parent(context, id).await;
     } else {
         context.respond(JsValue::Null);
     }
     Ok(())
 }
 
-fn check_remote_question_parent(context: &CommandContext<'_>, id: &JsString) -> Result<(), JsString> {
+async fn check_remote_question_parent(context: &CommandContext<'_>, id: &JsString) -> Result<(), JsString> {
     use crate::core::host_relay_store::RelaySessions;
     if context.state.is_managed(id).map_err(|error| error.message().clone())? {
-        context.fail(
-            "unsupported_session",
-            "Managed project parents do not support remote child question relay",
-        );
+        // An older child daemon cannot unwrap scoped answers for a managed parent.
+        if context.frame.get("projectChildMail").and_then(JsValue::as_bool) != Some(true) {
+            context.respond(JsValue::Bool(false));
+            return Ok(());
+        }
+        let supported = if let Some(worker) = find_worker(context.state, id) {
+            let reply = rpc_command(&worker, rpc_command_frame("get_state")).await?;
+            reply["success"].as_bool() == Some(true) && reply["data"]["remoteChildQuestions"].as_bool() == Some(true)
+        } else {
+            false
+        };
+        context.respond(JsValue::Bool(supported));
         return Ok(());
     }
     let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;

@@ -11,6 +11,9 @@ use super::supervisor_mail::{is_session_inspection_request, queue_session_inspec
 mod inspection_tests;
 
 pub(super) const USER_QUESTION_ANSWER_PREFIX: &str = "user_question_answer:";
+// This reserved recipient is never a runtime listener. Older daemons cannot deliver scoped mail
+// to a main session without first checking that the sender owns the child.
+pub const PROJECT_CHILD_RELAY_AGENT: &str = "pi-internal:project-child";
 const I64_UPPER_BOUND_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,6 +152,7 @@ const NEXT_RELAY_ROW_SQL: &str = "WITH routed AS (
      json_extract(data, '$.relayLink') AS relay_link
    FROM multi_agent_mailbox_messages
    WHERE json_valid(data) AND json_extract(data, '$.status') = 'pending'
+     AND json_extract(data, '$.relayAcknowledged') IS NULL
    ), addressed AS (
    SELECT *,
      -- 'user@' for federated addresses, '' for plain hosts.
@@ -261,10 +265,21 @@ pub fn next_relay_mailbox_for_link(
     })
 }
 pub fn ack_relay_mailbox(path: &JsString, message: &RelayMailbox) -> Result<(), ControlDbError> {
+    const ACK_FILTER: &str =
+        " WHERE session_path = ? AND message_id = ? AND data = ? AND json_extract(data, '$.relaySeq') = ?";
+    // The project might not have closed its private question yet. Keep the source answer as a
+    // retry receipt for the lifetime of the mailbox message, not as a second outgoing delivery.
+    let operation = if is_project_child_relay(&message.data)
+        && message.data["kind"].as_string().is_some_and(|kind| kind == "reply")
+        && message.data.get("senderHost").is_none()
+    {
+        "UPDATE multi_agent_mailbox_messages SET data = json_set(data, '$.relayAcknowledged', 1)"
+    } else {
+        "DELETE FROM multi_agent_mailbox_messages"
+    };
     control::with_control_db(path, |db| {
         db.execute(
-            "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ? AND message_id = ? AND data = ?
-   AND json_extract(data, '$.relaySeq') = ?",
+            &format!("{operation}{ACK_FILTER}"),
             params![
                 message.session_path,
                 message.message_id,
@@ -360,7 +375,9 @@ fn import_local_mailbox(
     // Only the project main knows its children, so the request waits for it while it restarts or is unloaded.
     let is_managed = |id: &JsString| sessions.map_or(Ok(false), |server| server.is_managed(id));
     let project_parent_request = parent_request && is_managed(&inbound.recipient.session_id)?;
-    let refusal = if parent_request && !project_parent_request {
+    let refusal = if is_project_child_relay(&inbound.data) {
+        route_project_child_mail(path, same_hub, &sender_host, message, &mut inbound)?
+    } else if parent_request && !project_parent_request {
         route_parent_mail(path, host, &sender_host, message, &mut inbound)?
     } else if let Some(server) = sessions.filter(|_| same_hub) {
         unknown_session_notice(host, message, &inbound, &sender_host, server)?
@@ -386,6 +403,64 @@ fn import_local_mailbox(
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())
+}
+
+fn is_project_child_relay(data: &JsValue) -> bool {
+    data["recipientAgentId"]
+        .as_string()
+        .is_some_and(|id| id == PROJECT_CHILD_RELAY_AGENT)
+}
+
+fn route_project_child_mail(
+    path: &JsString,
+    same_hub: bool,
+    sender_host: &JsString,
+    message: &RelayMailbox,
+    inbound: &mut InboundRelayMailbox,
+) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    if same_hub && is_owned_remote_child(path, sender_host, inbound)? {
+        inbound.recipient.agent_id = None;
+        inbound.data["recipientAgentId"] = JsValue::Null;
+        return Ok(None);
+    }
+    let store_ref = control::RuntimeMailboxStoreRef {
+        session_path: message.session_path.clone(),
+        message_id: message.message_id.clone(),
+    };
+    let mail = RelayedMail {
+        sender_host,
+        store_ref: &store_ref,
+        recipient: &inbound.recipient,
+        sender: &inbound.sender,
+    };
+    let reason = js_format!(
+        "Not delivered: session {} is not a remote child of this project session.",
+        inbound.recipient.session_id
+    );
+    Ok(Some(sender_notice(&mail, "not-own-child", reason)))
+}
+
+fn is_owned_remote_child(
+    path: &JsString,
+    sender_host: &JsString,
+    inbound: &InboundRelayMailbox,
+) -> Result<bool, ControlDbError> {
+    let Some(identity) = control::read_session_identity(path, &inbound.recipient.session_id)? else {
+        return Ok(false);
+    };
+    let Some(child) = control::read_session_metadata(path, identity.session_path.as_str())? else {
+        return Ok(false);
+    };
+    let reference = child.parent_session_path.as_ref().map(JsString::to_utf8_lossy);
+    let Some(parent) = reference.as_deref().and_then(control::parse_remote_agent_ref) else {
+        return Ok(false);
+    };
+    Ok(child.is_subagent == Some(true)
+        && sender_host == parent.host
+        && inbound.sender.session_id == parent.session
+        && inbound.data["toAgentId"]
+            .as_string()
+            .is_some_and(|id| id == parent.agent))
 }
 
 fn route_parent_mail(
@@ -633,13 +708,19 @@ fn enqueue_inbound_relay_mailbox(
     inbound: &InboundRelayMailbox,
 ) -> Result<(), ControlDbError> {
     let kind = require_text(inbound.data.get("kind"), "kind")?;
+    let kind = control::to_runtime_mailbox_message_kind(&kind);
+    let session_path = if kind == control::RuntimeMailboxMessageKind::Reply && is_project_child_relay(&message.data) {
+        control::remote_question_store(&inbound.recipient.session_id)
+    } else {
+        message.session_path.clone()
+    };
     let input = control::EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         recipient: inbound.recipient.clone(),
         sender: inbound.sender.clone(),
-        kind: control::to_runtime_mailbox_message_kind(&kind),
+        kind,
         store_ref: control::RuntimeMailboxStoreRef {
-            session_path: message.session_path.clone(),
+            session_path,
             message_id: message.message_id.clone(),
         },
         message: inbound.data.clone(),

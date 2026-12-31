@@ -466,7 +466,7 @@ struct AnswerQuestionParams {
     answers: Value,
     cancelled: Option<bool>,
 }
-fn answer_question(
+async fn answer_question(
     store: &MultiAgentStore,
     params: &AnswerQuestionParams,
     ctx: &ExtensionContext,
@@ -475,7 +475,7 @@ fn answer_question(
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
     let mailbox = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
     let question_id = answer_message_id(&params.agent_id, &params.request_id);
-    if !enqueue_answer(params, &question_id, &mailbox, caller_id.unwrap(), ctx)? {
+    if !enqueue_answer(params, &question_id, &mailbox, caller_id.unwrap(), ctx).await? {
         return Err(HandlerError::new(js_format!(
             "Could not answer {}: no open question has requestId {}; it is unknown or already answered",
             params.agent_id,
@@ -497,7 +497,7 @@ fn answer_question(
     ))
 }
 
-fn enqueue_answer(
+async fn enqueue_answer(
     params: &AnswerQuestionParams,
     question_id: &JsString,
     mailbox: &AnswerMailbox,
@@ -508,23 +508,36 @@ fn enqueue_answer(
         agent_id: ctx.multi_agent_agent_id()?,
         session_id: ctx.session_manager()?.get_session_id(),
     };
-    enqueue_open_question_answer(
-        &mailbox.persistence.control_db_path,
-        &mailbox.persistence.session_path,
-        question_id,
-        |question| {
-            let store_ref = mailbox.answer_ref(question);
-            EnqueueStoredRuntimeMailboxMessageInput {
-                recipient_host: mailbox.host.clone(),
-                recipient: mailbox.recipient.clone(),
-                sender,
-                kind: RuntimeMailboxMessageKind::Reply,
-                message: answer_reply_message(params, &store_ref.message_id, caller_id),
-                store_ref,
-                updated_at: None,
-            }
-        },
-    )
+    let db = &mailbox.persistence.control_db_path;
+    let parent_path = &mailbox.persistence.session_path;
+    if let Some(host) = &mailbox.host
+        && let Some(rpc) = ctx.worker_rpc()?
+    {
+        use crate::core::session_control_db::{delete_open_question, list_open_questions};
+        let open = list_open_questions(db, parent_path, &params.agent_id).map_err(handler)?;
+        let Some(question) = open.iter().find(|question| question.question_id == *question_id) else {
+            return Ok(false);
+        };
+        let message = answer_reply_message(params, &mailbox.answer_ref(question).message_id, caller_id);
+        super::mailbox_runtime::send_project_child_mail(&rpc, host, &mailbox.recipient.session_id, message)
+            .await
+            .map_err(HandlerError::new)?;
+        // The acknowledged host enqueue is durable even if the project exits before this delete.
+        delete_open_question(db, parent_path, question_id).map_err(handler)?;
+        return Ok(true);
+    }
+    enqueue_open_question_answer(db, parent_path, question_id, |question| {
+        let store_ref = mailbox.answer_ref(question);
+        EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: mailbox.host.clone(),
+            recipient: mailbox.recipient.clone(),
+            sender,
+            kind: RuntimeMailboxMessageKind::Reply,
+            message: answer_reply_message(params, &store_ref.message_id, caller_id),
+            store_ref,
+            updated_at: None,
+        }
+    })
     .map_err(handler)
 }
 
@@ -657,7 +670,7 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
     pi.register_tool(tool_definition("answer_question", "Answer Question", "Answer questions a direct child agent sent with ask_questions. A blocking child resumes with these answers as its ask_questions result.", None,
         answer_question_schema(),
         Arc::new(move |_id, params, _signal, _update, ctx| { let store = store.clone(); Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, &js_json::from_value(&params).map_err(handler)?, &ctx) }) })
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, &js_json::from_value(&params).map_err(handler)?, &ctx).await }) })
     )).map_err(handler)
 }
 

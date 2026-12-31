@@ -41,6 +41,38 @@ impl Machine {
         machine
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn enable_managed_parent(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        self.settings["server"]["fileManagerPilot"] = json!(true);
+        self.write_settings();
+        std::fs::create_dir(self.path("project")).unwrap();
+        let models = self.path("project-models");
+        std::fs::create_dir(&models).unwrap();
+        std::fs::copy(self.path("agent/models.json"), models.join("models.json")).unwrap();
+        std::fs::write(models.join("preferences.json"), "{}").unwrap();
+        let launcher = self.path("bin/sudo");
+        // Use the real project worker and a separate state directory, without the privileged launcher.
+        let script = format!(
+            r#"#!/usr/bin/python3
+import os, sys
+assert sys.argv[1:6] == ['-n','/usr/local/libexec/pi-project-launch','file-manager','.','--'], sys.argv
+root = '/home/osso/file-manager'
+worker = '/opt/pi-project/pi-rust'
+os.execlp('bwrap', 'bwrap', '--bind', '/', '/', '--unshare-pid', '--die-with-parent', '--proc', '/proc',
+          '--tmpfs', '/opt', '--ro-bind', {worker:?}, worker, '--ro-bind', {models:?}, '/opt/pi-project/models',
+          '--tmpfs', '/home/osso',
+          '--bind', {project:?}, root, '--chdir', root, '--setenv', 'HOME', root,
+          '--setenv', 'PI_CODING_AGENT_STATE_DIR', root, '--setenv', 'PI_CODING_AGENT_SESSION_DIR', root,
+          '--', worker, *sys.argv[6:])
+"#,
+            worker = env!("CARGO_BIN_EXE_pi"),
+            project = self.path("project")
+        );
+        std::fs::write(&launcher, script).unwrap();
+        std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     pub(super) fn path(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }

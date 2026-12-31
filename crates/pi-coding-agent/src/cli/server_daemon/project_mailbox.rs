@@ -9,6 +9,7 @@ use crate::core::session_control_db::{
     RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
+mod child;
 mod host;
 mod relay;
 pub(crate) use relay::{start_inbox_at, wake_inbox};
@@ -110,6 +111,9 @@ pub(super) async fn send(
     project: &str,
     payload: JsValue,
 ) -> io::Result<JsValue> {
+    if payload.get("childMessage").is_some() {
+        return child::send(state, sender, &payload).await;
+    }
     let mut fields = payload
         .into_object()
         .ok_or_else(|| io::Error::other("Expected a message"))?;

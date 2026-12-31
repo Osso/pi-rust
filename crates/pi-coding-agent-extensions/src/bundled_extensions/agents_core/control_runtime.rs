@@ -328,18 +328,9 @@ pub fn request_agent_steering(
     binding: &AgentSteeringRuntimeBinding,
     runtime_handles: Option<&MultiAgentRuntimeHandles>,
 ) -> Result<AgentSteeringRequestResult, HandlerError> {
-    let Some(current) = store.get_agent(&params.agent_id) else {
-        return Ok(steering_not_found(params));
-    };
-    if !is_active_lifecycle(current.lifecycle) {
-        return Ok(steering_inactive(&current, &params.message));
-    }
-    if is_acp_agent(&current) {
-        return Ok(steering_rejected(&current, &params.message, ACP_STEERING_ERROR));
-    }
-
-    let Some(authority) = read_steering_authority(store, &current, binding)? else {
-        return Ok(steering_ownership_unavailable(&current, &params.message));
+    let (current, authority) = match resolve_steering_target(store, params, binding)? {
+        Ok(target) => target,
+        Err(rejection) => return Ok(*rejection),
     };
     if let Some(host) = remote_steering_host(&current) {
         return queue_remote_steering(&current, params, binding, &authority, host);
@@ -367,6 +358,30 @@ pub fn request_agent_steering(
         }
         SteeringCommandResult::Err { error } => Ok(steering_rejected(&current, &params.message, error.as_str())),
     }
+}
+
+fn resolve_steering_target(
+    store: &MultiAgentStore,
+    params: &AgentSteeringRequest,
+    binding: &AgentSteeringRuntimeBinding,
+) -> Result<Result<(AgentSnapshot, SteeringAuthority), Box<AgentSteeringRequestResult>>, HandlerError> {
+    let Some(current) = store.get_agent(&params.agent_id) else {
+        return Ok(Err(Box::new(steering_not_found(params))));
+    };
+    if !is_active_lifecycle(current.lifecycle) {
+        return Ok(Err(Box::new(steering_inactive(&current, &params.message))));
+    }
+    if is_acp_agent(&current) {
+        return Ok(Err(Box::new(steering_rejected(
+            &current,
+            &params.message,
+            ACP_STEERING_ERROR,
+        ))));
+    }
+    let Some(authority) = read_steering_authority(store, &current, binding)? else {
+        return Ok(Err(Box::new(steering_ownership_unavailable(&current, &params.message))));
+    };
+    Ok(Ok((current, authority)))
 }
 
 fn remote_steering_host(agent: &AgentSnapshot) -> Option<&JsString> {
@@ -464,32 +479,52 @@ pub async fn steer_agent(
         return Ok(steering_identity_unavailable(params));
     };
     use super::mailbox_runtime::{check_remote_session, remote_agent_destination};
+    let request = AgentSteeringRequest {
+        agent_id: params.agent_id.clone(),
+        message: params.message.clone(),
+        file_refs: params.file_refs.clone(),
+        from_user: None,
+        target_checkpoint: params.target_checkpoint,
+    };
     let active_agent = store
         .get_agent(&params.agent_id)
         .filter(|agent| is_active_lifecycle(agent.lifecycle));
     if let Some(agent) = active_agent
         && let Some((id, host)) = remote_agent_destination(&agent)
-        && let Some(reason) = check_remote_session(host, id, ctx).await?
     {
-        return Ok(steering_tool_result(steering_rejected(
-            &agent,
-            &params.message,
-            &reason.to_utf8_lossy(),
-        )));
+        if let Some(rpc) = ctx.map(ExtensionContext::worker_rpc).transpose()?.flatten() {
+            let steered = steer_project_child(store, &request, &binding, host, &rpc).await?;
+            return Ok(steering_tool_result(steered));
+        }
+        if let Some(reason) = check_remote_session(host, id, ctx).await? {
+            return Ok(steering_tool_result(steering_rejected(
+                &agent,
+                &params.message,
+                &reason.to_utf8_lossy(),
+            )));
+        }
     }
-    let steered = request_agent_steering(
-        store,
-        &AgentSteeringRequest {
-            agent_id: params.agent_id.clone(),
-            message: params.message.clone(),
-            file_refs: params.file_refs.clone(),
-            from_user: None,
-            target_checkpoint: params.target_checkpoint,
-        },
-        &binding,
-        Some(runtime_handles),
-    )?;
+    let steered = request_agent_steering(store, &request, &binding, Some(runtime_handles))?;
     Ok(steering_tool_result(steered))
+}
+
+async fn steer_project_child(
+    store: &MultiAgentStore,
+    params: &AgentSteeringRequest,
+    binding: &AgentSteeringRuntimeBinding,
+    host: &JsString,
+    rpc: &crate::core::extensions::types::WorkerRpc,
+) -> Result<AgentSteeringRequestResult, HandlerError> {
+    let (agent, authority) = match resolve_steering_target(store, params, binding)? {
+        Ok(target) => target,
+        Err(rejection) => return Ok(*rejection),
+    };
+    let message = remote_steering_message(&agent, params, binding)?;
+    let data = pi_js_compat::js_json::to_value(&message).map_err(|error| HandlerError::new(error.to_string()))?;
+    match super::mailbox_runtime::send_project_child_mail(rpc, host, &authority.target_session_id, data).await {
+        Ok(()) => Ok(AgentSteeringRequestResult::Ok { agent, message }),
+        Err(reason) => Ok(steering_rejected(&agent, &params.message, &reason.to_utf8_lossy())),
+    }
 }
 
 /// Resolves the caller's steering identity; `None` when the context, control DB or sender is unknown.

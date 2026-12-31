@@ -91,7 +91,17 @@ pub(super) fn dispatch_query(
         "get_state" => {
             let statuses = lock(&state.extension_statuses).clone();
             let model_error = state.model_error(session);
-            js_json::to_value(&session_state(session, &statuses, model_error)?).expect("state must serialize")
+            let mut data =
+                js_json::to_value(&session_state(session, &statuses, model_error)?).expect("state must serialize");
+            if crate::config::is_project_worker() {
+                let db = crate::cli::server_worker::control_db_path()
+                    .map_err(|error| CallbackError::from(error.message().clone()))?;
+                let supported =
+                    crate::core::session_control_db::supports_remote_child_questions(&db, &session.session_id())
+                        .map_err(|error| CallbackError::from(error.message().clone()))?;
+                data["remoteChildQuestions"] = JsValue::Bool(supported);
+            }
+            data
         }
         "get_session_stats" => js_json::to_value(&session.get_session_stats()).expect("stats must serialize"),
         "get_fork_messages" => {

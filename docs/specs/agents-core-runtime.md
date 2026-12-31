@@ -82,7 +82,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Coordination and lifecycle
 
-- [x] `steer_agent` and `send_agent_message` with only a remote child's agent ID as the destination queue mail for the child's session on its host. They report relay queueing, not delivery (`server_remote::spoke_relink::steer_agent_reaches_a_remote_child_by_agent_id`, `server_remote::spoke_relink::send_agent_message_reaches_a_remote_child_by_agent_id`).
+- [x] `steer_agent` and `send_agent_message` with only a remote child's agent ID as the destination queue mail for the child's session on its host. They report relay queueing, not delivery. A managed parent uses its existing daemon pipe and can address only its own remote children by agent ID (`server_remote::spoke_relink`).
 - [x] For a remote child addressed by agent ID, both tools check its resolved session on the destination host and return the host's error if the session is unknown (`server_remote::spoke_relink::agent_id_mail_and_steering_reject_a_deleted_remote_session`).
 - [ ] Both tools return an error if the relay queue rejects the message. The error paths are implemented but do not have a forced-rejection test.
 - [x] Steering that arrives while a remote child waits for a blocking [question](ask-questions.md) stays queued until the child's next delivery checkpoint (`server_remote::spoke_relink::a_remote_child_gets_its_blocking_answer_and_queued_steering`).
