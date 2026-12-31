@@ -15,6 +15,21 @@ const USAGE: &str = "Usage: pi server requests <command>
                             --evidence replaces the old text; --add-words appends his later words
 States: not_checked, partial, fulfilled, missing, dropped";
 
+/// An option of the command and its field in the request to pi server.
+type OptionField = (&'static str, &'static str);
+const CREATE_OPTIONS: [OptionField; 5] = [
+    ("--title", "title"),
+    ("--words", "description"),
+    ("--project", "project"),
+    ("--state", "fulfillment"),
+    ("--evidence", "evidence"),
+];
+const UPDATE_OPTIONS: [OptionField; 3] = [
+    ("--state", "fulfillment"),
+    ("--evidence", "evidence"),
+    ("--add-words", "add_words"),
+];
+
 /// Runs `pi server requests …`; `None` for other server arguments.
 pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     let args = args.strip_prefix(&["server".to_owned(), "requests".to_owned()])?;
@@ -41,40 +56,29 @@ async fn answer(args: &[String], socket: &Path) -> Result<String, String> {
             .map(pretty)
             .ok_or_else(|| format!("No request {id} in this project")),
         ["create", options @ ..] => {
-            let names = [
-                ("--title", "title"),
-                ("--words", "description"),
-                ("--project", "project"),
-                ("--state", "fulfillment"),
-                ("--evidence", "evidence"),
-            ];
-            let mut frame = parse_options(options, &names)?;
+            let frame = parse_options(options, &CREATE_OPTIONS)?;
             if !frame.contains_key("title") || !frame.contains_key("description") {
                 return Err(format!("--title and --words are required\n{USAGE}"));
             }
-            frame.insert("action".into(), "create".into());
-            call(socket, &Value::Object(frame))
-                .await
-                .map(|request| pretty(&request))
+            send_change(socket, "create", frame).await
         }
         ["update", id, options @ ..] if !id.starts_with("--") => {
-            let names = [
-                ("--state", "fulfillment"),
-                ("--evidence", "evidence"),
-                ("--add-words", "add_words"),
-            ];
-            let mut frame = parse_options(options, &names)?;
+            let mut frame = parse_options(options, &UPDATE_OPTIONS)?;
             if frame.is_empty() {
                 return Err(format!("Nothing to change\n{USAGE}"));
             }
-            frame.insert("action".into(), "update".into());
             frame.insert("id".into(), (*id).into());
-            call(socket, &Value::Object(frame))
-                .await
-                .map(|request| pretty(&request))
+            send_change(socket, "update", frame).await
         }
         _ => Err(USAGE.to_owned()),
     }
+}
+
+async fn send_change(socket: &Path, action: &str, mut frame: Map<String, Value>) -> Result<String, String> {
+    frame.insert("action".into(), action.into());
+    call(socket, &Value::Object(frame))
+        .await
+        .map(|request| pretty(&request))
 }
 
 async fn list(socket: &Path) -> Result<Vec<Value>, String> {
@@ -100,7 +104,7 @@ fn pretty(request: &Value) -> String {
     format!("{request:#}")
 }
 
-fn parse_options(options: &[&str], names: &[(&str, &str)]) -> Result<Map<String, Value>, String> {
+fn parse_options(options: &[&str], names: &[OptionField]) -> Result<Map<String, Value>, String> {
     let mut frame = Map::new();
     for pair in options.chunks(2) {
         let [flag, value] = pair else {

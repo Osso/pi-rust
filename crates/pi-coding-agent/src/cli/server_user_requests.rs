@@ -121,12 +121,8 @@ async fn answer(tracker: &Tracker, uid: u32, line: &[u8]) -> Result<Value, Strin
             fulfillment,
             evidence,
         } => {
-            let project = project.unwrap_or_else(|| projects[0].clone());
-            if !projects.contains(&project) {
-                return Err(format!("Project {project} is not one of: {}", projects.join(", ")));
-            }
             let body = fields([
-                ("project", Some(project)),
+                ("project", Some(select_project(project, &projects)?)),
                 ("title", Some(title)),
                 ("description", Some(description)),
                 ("fulfillment", fulfillment),
@@ -140,14 +136,7 @@ async fn answer(tracker: &Tracker, uid: u32, line: &[u8]) -> Result<Value, Strin
             evidence,
             add_words,
         } => {
-            // The tracker does not compare the project of a changed request.
-            if !list(tracker, &projects)
-                .await?
-                .iter()
-                .any(|request| request["id"] == *id)
-            {
-                return Err(format!("No request {id} in: {}", projects.join(", ")));
-            }
+            require_own_request(tracker, &projects, &id).await?;
             let body = fields([
                 ("fulfillment", fulfillment),
                 ("evidence", evidence),
@@ -156,6 +145,23 @@ async fn answer(tracker: &Tracker, uid: u32, line: &[u8]) -> Result<Value, Strin
             write(tracker, "PATCH", &format!("/requests/{id}"), body).await
         }
     }
+}
+
+fn select_project(requested: Option<String>, projects: &[String]) -> Result<String, String> {
+    let project = requested.unwrap_or_else(|| projects[0].clone());
+    if !projects.contains(&project) {
+        return Err(format!("Project {project} is not one of: {}", projects.join(", ")));
+    }
+    Ok(project)
+}
+
+/// The tracker does not compare the project of a changed request.
+async fn require_own_request(tracker: &Tracker, projects: &[String], id: &str) -> Result<(), String> {
+    let own = list(tracker, projects).await?;
+    if !own.iter().any(|request| request["id"] == *id) {
+        return Err(format!("No request {id} in: {}", projects.join(", ")));
+    }
+    Ok(())
 }
 
 /// The peer's own project ID first, then the other tracker projects whose work it does.
