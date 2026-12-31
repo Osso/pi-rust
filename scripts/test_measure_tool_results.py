@@ -84,6 +84,28 @@ class ToolResultsTest(unittest.TestCase):
             output = run_report('--min', '2', *roots)
         self.assertIn('2    2 latest:latest-1 read: Not found', output)
 
+    def test_pyrun_error_with_script_position_is_grouped_by_its_cause(self):
+        text = (
+            "Error: AttributeError: 'CommandResult' object has no attribute 'capture'; it has: exit_code, json\n"
+            "  at script:1:7: print(cli.git('status').capture().run().capture())"
+        )
+        messages = [
+            {'role': 'assistant', 'content': [{'type': 'toolCall', 'id': 'call'}]},
+            {
+                'role': 'toolResult',
+                'toolCallId': 'call',
+                'toolName': 'pyrun_eval',
+                'isError': True,
+                'content': [{'type': 'text', 'text': text}],
+            },
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            write_transcript(Path(root, 'session.jsonl'), messages)
+            output = run_report('--min', '1', root)
+        self.assertIn('pyrun_eval: Error: AttributeError: # object has no attribute #; it has: exit_code, json', output)
+        self.assertIn('CommandResult.capture', output)
+        self.assertNotIn('at script', output)
+
     def test_missing_pyrun_attributes_count_pairs_once_per_failed_result(self):
         command = "AttributeError: 'CommandResult' object has no attribute 'run'"
         other = "AttributeError: 'OtherType' object has no attribute 'run'"

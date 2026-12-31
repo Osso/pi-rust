@@ -29,6 +29,7 @@ MISSING_NAME = re.compile(
 MISSING_ATTRIBUTE = re.compile(r"AttributeError: '([^']+)' object has no attribute '([^']+)'")
 MISSING_PROGRAM = re.compile(r"No such file or directory: '([a-z][a-z0-9._-]{1,30})'")
 VARIABLE_TEXT = re.compile(r"""(["'`]).*?\1|\S*[/\\]\S*|\S*\d\S*""")
+SCRIPT_POSITION = re.compile(r"\s*at script:\d+:\d+: ")
 
 
 def read_messages(path, since, until):
@@ -59,7 +60,11 @@ def result_capped(message):
 
 def failure_class(text):
     """The last line that says something, without the parts that differ between calls."""
-    lines = [line.strip() for line in text.splitlines() if re.search("[A-Za-z]{3}", line)]
+    lines = [
+        line.strip()
+        for line in text.splitlines()
+        if re.search("[A-Za-z]{3}", line) and not SCRIPT_POSITION.match(line)
+    ]
     return VARIABLE_TEXT.sub("#", lines[-1])[:110] if lines else "(no text)"
 
 
@@ -72,7 +77,7 @@ def missing_names(text):
 
 def missing_attributes(text):
     for line in text.splitlines():
-        match = MISSING_ATTRIBUTE.fullmatch(line.removeprefix("Error: "))
+        match = MISSING_ATTRIBUTE.fullmatch(line.removeprefix("Error: ").partition("; it has: ")[0])
         if not match:
             continue
         class_name, attribute = match.groups()
