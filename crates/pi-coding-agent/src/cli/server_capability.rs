@@ -23,7 +23,7 @@ use super::server_command::ServerState;
 use super::server_daemon::project_models::{Relay, bind_relay};
 use super::server_daemon::project_supervisor::{authenticate, registered_project};
 use super::server_deployments::{self, LEASE_WAIT, SignRefusal};
-use super::server_worker::read_projects_mapping;
+use super::server_worker::{project_of_uid, read_projects_mapping};
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::{ReleasePermission, SessionCapability};
 
@@ -362,18 +362,8 @@ async fn attest(
 /// The peer UID selects the project. The worker registration can only veto that selection.
 fn deploy_project_id(state: &ServerState, session: &JsString, uid: u32) -> Option<String> {
     let mapping = read_projects_mapping().ok()?;
-    let mut owners = mapping.lines().filter_map(|row| {
-        let mut fields = row.split_whitespace();
-        let id = fields.next()?;
-        let owner = fields.next()?.parse::<u32>().ok()?;
-        fields.next()?;
-        (owner == uid).then_some(id)
-    });
-    let id = owners.next()?;
-    if owners.next().is_some() || registered_project(state, session)? != id {
-        return None;
-    }
-    Some(id.to_owned())
+    let id = project_of_uid(&mapping, uid)?;
+    (registered_project(state, session)? == id).then(|| id.to_owned())
 }
 
 fn project_session(

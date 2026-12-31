@@ -76,6 +76,10 @@ mod server_session_identity;
 pub mod server_spoke_link;
 mod server_stall_log;
 mod server_subscription_quota;
+#[cfg(target_os = "linux")]
+mod server_user_requests;
+#[cfg(target_os = "linux")]
+mod server_user_requests_cli;
 pub mod server_worker;
 mod server_write_session_file;
 pub mod session_picker;

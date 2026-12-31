@@ -129,7 +129,10 @@ pub async fn handle_server_command(
         return None;
     }
     #[cfg(target_os = "linux")]
-    let capability = super::server_capability_cli::run(args).await;
+    let capability = match super::server_capability_cli::run(args).await {
+        None => super::server_user_requests_cli::run(args).await,
+        result => result,
+    };
     #[cfg(not(target_os = "linux"))]
     let capability = None;
     let result = match capability {
@@ -235,6 +238,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     // After the owned sessions are marked as restoring: a job of one of them waits instead of failing.
     #[cfg(target_os = "linux")]
     let capability = super::server_capability::launch(&path, &state, &host_id);
+    #[cfg(target_os = "linux")]
+    let _user_requests = super::server_user_requests::launch(&path);
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let stopping = std::time::Instant::now();
     // Before the workers end: a later sign request waits for the next server instead of finding no session.

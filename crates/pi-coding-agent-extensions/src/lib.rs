@@ -1,10 +1,12 @@
 //! Bundled native extensions, layered above the coding-agent core.
 
 pub mod bundled_extensions;
-mod lt_cli;
+pub mod lt_cli;
 pub mod native_user_extensions;
 #[path = "native_user_extensions/tps/mod.rs"]
 pub mod tps;
+#[cfg(unix)]
+pub mod user_requests;
 
 #[cfg(test)]
 #[path = "../../pi-coding-agent/tests/support/executable_script.rs"]

@@ -189,6 +189,31 @@ fn goal_context_message(ctx: &ExtensionContext) -> Result<Option<BeforeAgentStar
     }))
 }
 
+/// A main session of a managed project gets the user's open requests with its goal: it then chooses
+/// its next work from what he asked for.
+async fn add_open_requests(
+    ctx: &ExtensionContext,
+    result: &mut Option<BeforeAgentStartEventResult>,
+) -> Result<(), HandlerError> {
+    let Some(message) = result.as_mut().and_then(|result| result.message.as_mut()) else {
+        return Ok(());
+    };
+    if message.custom_type != *GOAL_CONTEXT_TYPE
+        || !crate::config::is_project_worker()
+        || ctx.is_child_agent_runtime()?
+    {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    if let CustomMessageContent::Text(goal) = &mut message.content {
+        use crate::user_requests::{SANDBOX_DIR, SOCKET, reminder};
+        if let Some(requests) = reminder(&std::path::Path::new(SANDBOX_DIR).join(SOCKET)).await {
+            *goal = pi_js_compat::js_format!("{}\n\n{}", &*goal, requests);
+        }
+    }
+    Ok(())
+}
+
 /// The goal the context last stated: `Some(Some(identity))` for a goal, `Some(None)` after a
 /// goal-ended notice, `None` when the context states no goal.
 fn last_stated_goal(entries: &[crate::core::session_manager::SessionEntry]) -> Option<Option<Value>> {
@@ -635,7 +660,9 @@ fn register_goal_before_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRu
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&session_id);
             }
-            goal_context_message(&ctx)
+            let mut result = goal_context_message(&ctx)?;
+            add_open_requests(&ctx, &mut result).await?;
+            Ok(result)
         }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
     })?;
     Ok(())
