@@ -27,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
@@ -41,5 +42,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test
+          # All four machines build the same packages; one of them saves the cache.
+          save-if: ${{ matrix.part == 1 }}
       - run: scripts/ci-setup.sh
       - run: ./run-tests.sh all --locked --no-fail-fast --partition slice:${{ matrix.part }}/4
