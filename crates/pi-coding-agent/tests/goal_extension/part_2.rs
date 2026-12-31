@@ -722,6 +722,14 @@ async fn scheduled_wait_does_not_retry_wait_or_failed_review() {
             assert_eq!(method, "get_scheduled_resume", "waiting must not change the schedule");
             Box::pin(async { Ok(json!({"at":"2099-04-01T10:00:00.000Z","prompt":"Check the deployment."})) })
         }
+
+        fn subscribe(&self, channel: JsString) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+            panic!("unexpected subscription: {channel:?}")
+        }
+
+        fn unregister(&self, channel: &JsString) {
+            panic!("unexpected subscription removal: {channel:?}")
+        }
     }
 
     bind_worker_pipe(Arc::new(WaitingDaemon), false, false).unwrap();
@@ -751,7 +759,7 @@ async fn scheduled_wait_does_not_retry_wait_or_failed_review() {
         assert_eq!(reviews.len(), expected_reviews);
         assert_eq!(
             reviews.last().unwrap().1["scheduledWait"]["prompt"],
-            "Check the deployment."
+            json!("Check the deployment.")
         );
         assert_retry_count(&harness, 0);
         assert!(pi_coding_agent::core::extensions::types::worker_resume_scheduled(&id));

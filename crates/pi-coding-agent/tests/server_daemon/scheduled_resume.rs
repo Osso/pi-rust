@@ -345,7 +345,7 @@ fn assert_scheduled_review(request: &SupervisorRequest, id: &str, at: jiff::Time
     let wait = request.payload.get("scheduledWait").expect("scheduled wait evidence");
     let due: jiff::Timestamp = wait["at"].as_string().unwrap().to_utf8_lossy().parse().unwrap();
     assert_eq!(due.as_millisecond(), at.as_millisecond());
-    assert_eq!(wait["prompt"], FOLLOW_UP);
+    assert_eq!(wait["prompt"], JsValue::String(FOLLOW_UP.into()));
 }
 
 fn wait_on_schedule(fixture: &RealDaemonFixture, request: &SupervisorRequest) {
