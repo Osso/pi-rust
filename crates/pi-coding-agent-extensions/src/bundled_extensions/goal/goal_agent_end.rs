@@ -2,10 +2,13 @@
 
 use std::sync::Arc;
 
-use crate::core::extensions::types::{AgentEndEvent, BoxFuture, ExtensionContext, HandlerError};
+use crate::core::extensions::types::{
+    AgentEndEvent, BoxFuture, ExtensionContext, HandlerError, worker_resume_scheduled,
+};
 
 use super::goal_scheduling::TerminalTurn;
-use super::goal_types::{Goal, GoalEvidenceReview, GoalReviewInput, GoalReviewKind, ReviewedGoalResponse};
+use super::goal_turn::idle_review_input;
+use super::goal_types::{Goal, GoalEvidenceReview, ReviewedGoalResponse};
 
 pub type IsSameGoal = Arc<dyn Fn(ExtensionContext, &Goal) -> Result<bool, HandlerError> + Send + Sync>;
 
@@ -84,7 +87,11 @@ pub async fn handle_goal_agent_end(options: GoalAgentEndOptions) -> Result<(), H
 }
 
 async fn review_idle_turn(options: &GoalAgentEndOptions, goal: &Goal) -> Result<ReviewedGoalResponse, HandlerError> {
-    if goal.continuation_turns.unwrap_or_default() > 0.0 && only_empty_waits(&options.event) {
+    let session_id = options.ctx.session_manager()?.get_session_id();
+    if goal.continuation_turns.unwrap_or_default() > 0.0
+        && only_empty_waits(&options.event)
+        && !worker_resume_scheduled(&session_id)
+    {
         return Ok(ReviewedGoalResponse {
             decision: super::goal_types::GoalSupervisorResponse::Wait {
                 display_id: None,
@@ -93,10 +100,12 @@ async fn review_idle_turn(options: &GoalAgentEndOptions, goal: &Goal) -> Result<
             evidence_count: 0,
         });
     }
-    (options.review_goal)(GoalReviewInput {
-        kind: GoalReviewKind::GoalIdleReview,
-        payload: super::goal_turn::idle_review_payload(goal.objective.clone(), &options.event.messages),
-        ctx: options.ctx.clone(),
-    })
-    .await
+    let input = idle_review_input(
+        options.ctx.clone(),
+        goal.objective.clone(),
+        &options.event.messages,
+        None,
+    )
+    .await?;
+    (options.review_goal)(input).await
 }

@@ -4,7 +4,7 @@ use pi_js_compat::js_json::JsString;
 use std::sync::Arc;
 
 use crate::config::get_user_state_root;
-use crate::core::extensions::types::{BoxFuture, HandlerError};
+use crate::core::extensions::types::{BoxFuture, ExtensionContext, HandlerError};
 use crate::core::session_control_db::{
     SupervisorRequestKind, SupervisorResponse as SupervisorResponseKind, get_control_db_path,
 };
@@ -95,6 +95,19 @@ fn request_kind(kind: GoalReviewKind) -> SupervisorRequestKind {
         GoalReviewKind::GoalCompletionReview => SupervisorRequestKind::GoalCompletionReview,
         GoalReviewKind::GoalIdleReview => SupervisorRequestKind::GoalIdleReview,
     }
+}
+
+pub(super) fn has_scheduled_wait_supervisor(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+    if ctx.no_supervisor()? {
+        return Ok(false);
+    }
+    Ok(ctx.settings_manager()?.is_none_or(|settings| {
+        settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_supervisor_session_id()
+            .is_some()
+    }))
 }
 
 /// `reviewGoalWithResidentSupervisor`.

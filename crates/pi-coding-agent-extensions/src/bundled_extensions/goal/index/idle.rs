@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use super::super::goal_scheduling::WAIT_REVIEW_DELAY;
-use super::super::goal_turn::idle_review_payload;
+use crate::core::extensions::types::{promote_worker_resume_deferral, worker_resume_scheduled};
+
+use super::super::goal_turn::idle_review_input;
 use super::super::supervisor_review::failed_review_delay;
 use super::*;
 
@@ -46,6 +48,7 @@ struct IdleDecisionEffects {
     mission: MissionController,
     on_wait: IdleWaitCallback,
     append_status: AppendSupervisorStatus,
+    scheduled_wait: bool,
 }
 
 async fn apply_goal_idle_decision(
@@ -66,6 +69,7 @@ async fn apply_goal_idle_decision(
             (effects.append_status)(ctx.clone(), &(JsString::from("Goal waiting: ") + &reason), None, None)?;
             Ok(())
         }
+        GoalSupervisorResponse::Wait { .. } | GoalSupervisorResponse::Error { .. } if effects.scheduled_wait => Ok(()),
         GoalSupervisorResponse::Wait { reason, .. } => {
             (effects.on_wait)(JsString::from("Waiting: ") + &reason, WAIT_REVIEW_DELAY).await
         }
@@ -78,6 +82,22 @@ async fn apply_goal_idle_decision(
             display_id,
             ..
         } => continue_goal_from_idle_decision(&goal, &instructions, ctx, &effects.pi, display_id.as_ref()),
+    }
+}
+
+/// Release the deferral before instructions or mission work can start. If the deadline won the
+/// race with `continue`, the due prompt already owns the wake.
+async fn apply_scheduled_wait_decision(
+    session_id: &JsString,
+    decision: &GoalSupervisorResponse,
+) -> Result<bool, HandlerError> {
+    match decision {
+        GoalSupervisorResponse::Continue { .. } => promote_worker_resume_deferral(session_id).await,
+        GoalSupervisorResponse::Complete { .. } => {
+            promote_worker_resume_deferral(session_id).await?;
+            Ok(true)
+        }
+        _ => Ok(true),
     }
 }
 
@@ -144,10 +164,12 @@ pub(super) fn create_idle_goal_scheduler(
         let pi = pi_for_apply.clone();
         let clear = clear_schedules.clone();
         Box::pin(async move {
-            if goal_waits_for_scheduled_resume(&ctx)? {
+            let session_id = ctx.session_manager()?.get_session_id();
+            let scheduled_wait = worker_resume_scheduled(&session_id);
+            clear(&session_id);
+            if scheduled_wait && !apply_scheduled_wait_decision(&session_id, &reviewed.decision).await? {
                 return Ok(());
             }
-            clear(&ctx.session_manager()?.get_session_id());
             let scheduler = slot
                 .get()
                 .and_then(WeakGoalScheduler::upgrade)
@@ -176,6 +198,7 @@ pub(super) fn create_idle_goal_scheduler(
                     mission,
                     on_wait,
                     append_status: grouped,
+                    scheduled_wait,
                 },
             )
             .await?;
@@ -192,16 +215,8 @@ pub(super) fn create_idle_goal_scheduler(
         review_goal: Arc::new(move |ctx, goal: Goal, turn, wake_evidence| {
             let review = review.clone();
             Box::pin(async move {
-                let mut payload = idle_review_payload(goal.objective, &turn);
-                if let Some(evidence) = wake_evidence {
-                    payload.insert("wakeEvidence".into(), evidence);
-                }
-                review(GoalReviewInput {
-                    kind: GoalReviewKind::GoalIdleReview,
-                    payload,
-                    ctx,
-                })
-                .await
+                let input = idle_review_input(ctx, goal.objective, &turn, wake_evidence).await?;
+                review(input).await
             })
         }),
         apply_decision: apply_decision.clone(),

@@ -159,7 +159,11 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     let method = method.to_utf8_lossy();
     if matches!(
         method.as_str(),
-        "schedule_resume" | "has_scheduled_resume" | "cancel_scheduled_resume"
+        "schedule_resume"
+            | "has_scheduled_resume"
+            | "get_scheduled_resume"
+            | "promote_scheduled_resume"
+            | "cancel_scheduled_resume"
     ) {
         return schedule_request(source, sender, &method, &frame["payload"]);
     }
@@ -240,8 +244,10 @@ fn schedule_request(
         .clone()
         .ok_or_else(|| io::Error::other("Missing session path"))?;
     let reply = super::scheduled_resume::request(sender.session_id, path, method, payload)?;
-    source.lock().expect("worker lock").waits_for_schedule =
-        method == "schedule_resume" && payload["reminder"].as_bool() != Some(true);
+    if method != "get_scheduled_resume" {
+        source.lock().expect("worker lock").waits_for_schedule =
+            method == "schedule_resume" && payload["reminder"].as_bool() != Some(true);
+    }
     Ok(reply)
 }
 

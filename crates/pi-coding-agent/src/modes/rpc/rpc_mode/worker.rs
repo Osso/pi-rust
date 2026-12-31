@@ -48,18 +48,20 @@ pub(super) fn read_project_runner_report(session_id: &JsString) -> Option<JsValu
     }
 }
 
-/// Binds the pipe the daemon bound before this process re-executed itself.
-pub(super) fn rebind_restarted_daemon_pipe(state: &RpcState) -> Result<(), CallbackError> {
+/// Bind the daemon transport. A newly launched worker gets its startup schedule with the bind command.
+pub(super) fn bind_startup_daemon_pipe(state: &RpcState) -> Result<bool, CallbackError> {
     let binding = pi_js_compat::process_env::get(WORKER_PIPE_ENV);
     if let Some((pid, computer_use)) = binding.as_deref().and_then(|binding| binding.split_once(':'))
         && pid == std::process::id().to_string()
     {
-        return bind_daemon_pipe(state, computer_use == "true");
+        bind_daemon_pipe(state, computer_use == "true")?;
+        return Ok(false);
     }
-    if is_server_worker() || crate::config::is_project_worker() {
-        return bind_daemon_pipe(state, false);
+    let await_daemon_bind = is_server_worker() || crate::config::is_project_worker();
+    if await_daemon_bind {
+        bind_daemon_pipe(state, false)?;
     }
-    Ok(())
+    Ok(await_daemon_bind)
 }
 
 pub(super) struct WorkerBroker {

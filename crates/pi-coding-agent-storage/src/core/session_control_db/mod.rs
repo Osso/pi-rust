@@ -32,7 +32,8 @@ mod scheduled_resume;
 #[cfg(test)]
 mod scheduled_resume_tests;
 pub use scheduled_resume::{
-    ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes, schedule_resume,
+    ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes,
+    promote_scheduled_resume, schedule_resume,
 };
 mod schema;
 mod session_roots;

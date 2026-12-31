@@ -84,7 +84,9 @@ fn create_goal_retry_scheduler(goal_work: &GoalWorkStarter) -> EmptyResponseSche
                 let goal_work = goal_work.clone();
                 Arc::new(move |ctx| goal_work.start(ctx))
             },
-            is_same_running_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, &goal)),
+            is_same_running_goal: Arc::new(|ctx, goal| {
+                Ok(!goal_waits_for_scheduled_resume(&ctx)? && same_running_goal(&ctx, &goal)?)
+            }),
         },
     )
 }
