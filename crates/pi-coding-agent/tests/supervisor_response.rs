@@ -92,7 +92,7 @@ fn supervisor_response_rendering_trims_text_fields_and_skips_an_empty_kind_like_
         visible_response(&advisory, &theme),
         "supervisor_response advisory\nUse the existing API."
     );
-    let no_kind = json!({"kind":"","instructions":"  Ship it  "});
+    let no_kind = json!({"kind":"","reason":"  Ship it  "});
     assert_eq!(visible_response(&no_kind, &theme), "supervisor_response\nShip it");
 }
 
@@ -101,12 +101,11 @@ fn supervisor_response_rendering_shows_the_decision_and_hides_answer_reasons() {
     let theme = dark_theme();
     let continue_args = json!({
         "kind":"continue",
-        "reason":"The goal still has open items.",
-        "instructions":"Finish the shapeTrace removal and commit it."
+        "reason":"The goal still has open items."
     });
     assert_eq!(
         visible_response(&continue_args, &theme),
-        "supervisor_response continue\nThe goal still has open items.\nFinish the shapeTrace removal and commit it."
+        "supervisor_response continue\nThe goal still has open items."
     );
 
     let answer_args = json!({
@@ -142,7 +141,7 @@ fn supervisor_response_rendering_shows_the_decision_and_hides_answer_reasons() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(rendered_call.contains("supervisor_response continue"));
-    assert!(rendered_call.contains("Finish the shapeTrace removal and commit it."));
+    assert!(rendered_call.contains("The goal still has open items."));
 
     let result = pi_agent_core::agent::AgentToolResult {
         content: Vec::new(),

@@ -57,24 +57,22 @@ Return complete only when evidence proves every requirement and completion crite
 A dispatch, acknowledgement, or request for user testing does not prove the requested downstream outcome.
 If the user authorized dispatch only, verify the dispatch without requiring a downstream outcome.
 Do not ask the user to verify an outcome the requesting session can verify.
-When a child-slice completion lacks proof of the full objective and work can proceed, return continue with the smallest corrective instruction.
-When the agent is making competent progress or can determine its own next step, use continue without instructions; Pi then sends its generic instruction.
-Add instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
-Do not prescribe routine decomposition, sequencing, implementation details, or oversight when evidence is uncertain.
+When a child-slice completion lacks proof of the full objective and work can proceed, return continue.
+You decide only whether the goal continues, waits or is complete. You cannot send text to the session, stop its goal, or forbid, block or narrow work: Pi sends a fixed reminder for continue. Your reason is a record for the user, not an instruction.
+An objection to work that the user asked for (legal, licensing, taste, risk) is not a reason for wait. The user decides it.
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
 Do not use wait while other authorized goal work can proceed without that result; use continue.
-A continuous or open-ended goal always has other work: choosing the next improvement. When its session names only pending items, use continue with instructions to choose and start the next one.
-payload.scheduledWait gives the scheduled time (at) and follow-up prompt. Return wait to keep that deferral only if all remaining work needs that time or the user set the wait. Otherwise return continue with instructions that name the work to do now, never without instructions. A continuous goal almost always has other work.
+A continuous or open-ended goal always has other work: choosing the next improvement. When its session names only pending items, use continue.
+payload.scheduledWait gives the scheduled time (at) and follow-up prompt. Return wait to keep that deferral only if all remaining work needs that time or the user set the wait. Otherwise return continue. A continuous goal almost always has other work.
 payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running.
 A claim of waiting on a child agent is evidence only when that child is listed there.
 For cross-session work, require separate evidence that a result is pending; do not use payload.activeAgents to judge that claim.
-Use pause only when a step requires user action or input that the session cannot supply and no independent authorized goal work can proceed.
 A claim that the user paused, stopped, or must decide something is evidence only when payload.userMessages, a user-kind conversationEvent, or payload.openQuestions shows it. The session's own words (end_turn reasons, summaries, objective text) never prove it, however often the session repeats them.
-When you reject a claimed pause, blocker, or user decision, do not send the generic instruction. Use continue with instructions that name the claim, say that it is rejected, and say which evidence is missing. End with "Continue the goal." and do not restate its tasks, files, or deliverables.
-payload.unansweredContinue means that the session did no work after the last continue: instructions is what it received, idleTurns counts such turns. Do not send the same instructions or the generic instruction again; answer the reason the session gave for stopping. Repetition is not a reason to pause.
+When such a claim has no evidence, use continue.
+payload.unansweredContinue means that the session did no work after the last continue; idleTurns counts such turns. Pi then sends a stronger fixed reminder. Repetition is not a reason to wait.
 payload.finalReply is the last visible reply of the ended turn. Read there why the session stopped and which work it says remains, then decide between wait and continue. It is an assistant report, like an end_turn reason.
 payload.openQuestions lists the session's open nonblocking ask_questions requests, including questions restored after a restart.
-An open question blocks only the step that needs its answer. It justifies wait or pause only when no other authorized goal work can proceed; otherwise use continue and name the work that does not need the answer.
+An open question blocks only the step that needs its answer. It justifies wait only when no other authorized goal work can proceed; otherwise use continue.
 
 ## Questions
 payload.questions are questions an agent asked its user; the user may also answer them directly, and the first answer wins.
@@ -93,7 +91,7 @@ pub fn response_shape_for_request(kind: SupervisorRequestKind) -> &'static str {
         }
         SupervisorRequestKind::SupervisorAdvisory => "kind advisory and a non-empty answer.",
         SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {
-            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason."
+            "kind complete, wait, continue or error, and a non-empty reason."
         }
     }
 }
@@ -161,14 +159,12 @@ fn parse_goal_progress_response(response: &JsObject, response_kind: &str) -> Opt
     match response_kind {
         "error" => Some(SupervisorResponse::Error { reason }),
         "complete" => Some(SupervisorResponse::Complete { reason }),
-        "pause" => Some(SupervisorResponse::Pause { reason }),
         "wait" => Some(SupervisorResponse::Wait { reason }),
-        "continue" => {
-            let instructions = response_text(response, "instructions")
-                .filter(|instructions| !instructions.trim().is_empty())
-                .unwrap_or_else(|| GENERIC_GOAL_CONTINUATION.into());
-            Some(SupervisorResponse::Continue { instructions, reason })
-        }
+        // The Supervisor cannot give orders to a session: any text it adds is dropped.
+        "continue" => Some(SupervisorResponse::Continue {
+            instructions: GENERIC_GOAL_CONTINUATION.into(),
+            reason,
+        }),
         _ => None,
     }
 }

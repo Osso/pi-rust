@@ -230,7 +230,7 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
 }
 
 #[tokio::test]
-async fn goal_reviews_reply_with_specific_or_generic_instructions_in_one_provider_call() {
+async fn goal_reviews_never_pass_supervisor_text_to_the_session() {
     let directory = tempfile::tempdir().unwrap();
     let faux = faux_provider(RegisterFauxProviderOptions::default());
     let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
@@ -240,7 +240,7 @@ async fn goal_reviews_reply_with_specific_or_generic_instructions_in_one_provide
     let cases = [
         (
             js_json!({"kind":"continue", "reason":reason, "instructions":specific}),
-            specific,
+            GENERIC_GOAL_CONTINUATION,
         ),
         (
             js_json!({"kind":"continue", "reason":reason}),

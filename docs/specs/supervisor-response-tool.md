@@ -5,7 +5,7 @@ The structured `supervisor_response` tool returns a Supervisor decision or answe
 ## What it must do
 
 ### Schema and execution
-- [x] Expose the supported response kinds and optional reason, instructions, advisory answer, and question-answer map. Do not offer a `set` decision or an `objective` field.
+- [x] Expose the supported response kinds and optional reason, advisory answer, and question-answer map. Do not offer a `set` or `pause` decision, or an `objective` or `instructions` field.
 - [ ] During goal review, the gate must reject invalid `supervisor_response` arguments and request correction in the same turn. It must not accept the invalid response as a decision or use a fallback. A valid decision remains final.
 - [x] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
 - [x] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.

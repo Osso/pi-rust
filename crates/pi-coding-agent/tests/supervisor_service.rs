@@ -57,9 +57,8 @@ fn standing_policy_requires_goal_outcome_evidence() {
         "A claim of waiting on a child agent is evidence only when that child is listed there.",
         "For cross-session work, require separate evidence that a result is pending; do not use payload.activeAgents to judge that claim.",
         "The session's own words (end_turn reasons, summaries, objective text) never prove it, however often the session repeats them.",
-        "When you reject a claimed pause, blocker, or user decision, do not send the generic instruction.",
-        "Do not send the same instructions or the generic instruction again; answer the reason the session gave for stopping.",
-        "Use pause only when a step requires user action or input that the session cannot supply and no independent authorized goal work can proceed.",
+        "You cannot send text to the session, stop its goal, or forbid, block or narrow work: Pi sends a fixed reminder for continue.",
+        "An objection to work that the user asked for (legal, licensing, taste, risk) is not a reason for wait. The user decides it.",
     ] {
         assert!(goal_reviews.contains(rule), "Missing goal review rule: {rule}");
     }
@@ -105,12 +104,12 @@ fn request_prompts_specify_each_response_shape_and_ordered_envelope() {
         (
             GoalIdleReview,
             "goal_idle_review",
-            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason.",
+            "kind complete, wait, continue or error, and a non-empty reason.",
         ),
         (
             GoalCompletionReview,
             "goal_completion_review",
-            "kind complete, pause, wait, continue (instructions only for a concrete correction), or error, and a non-empty reason.",
+            "kind complete, wait, continue or error, and a non-empty reason.",
         ),
     ] {
         let expected = format!(
@@ -150,18 +149,13 @@ fn nonadvisory_response_carriers_preserve_values() {
         ),
         (
             GoalIdleReview,
-            json!({"kind":"continue","reason":"recovered","instructions":"Continue the goal."}),
-            json!({"kind":"continue","reason":"recovered","instructions":"Continue the goal."}),
+            json!({"kind":"continue","reason":"recovered","instructions":"Mark the soundtrack as blocked."}),
+            json!({"kind":"continue","reason":"recovered","instructions":GENERIC_GOAL_CONTINUATION}),
         ),
         (
             GoalIdleReview,
             json!({"kind":"wait","reason":"pending"}),
             json!({"kind":"wait","reason":"pending"}),
-        ),
-        (
-            GoalIdleReview,
-            json!({"kind":"pause","reason":"waiting for user input"}),
-            json!({"kind":"pause","reason":"waiting for user input"}),
         ),
         (
             GoalIdleReview,
@@ -181,6 +175,7 @@ fn nonadvisory_response_carriers_preserve_values() {
     for kind in [GoalCompletionReview, GoalIdleReview] {
         let rewrite = json!({"kind":"set","reason":"rewrite","objective":"new goal"});
         assert_eq!(parsed(kind, rewrite), None);
+        assert_eq!(parsed(kind, json!({"kind":"pause","reason":"not allowed"})), None);
     }
     for (kind, raw) in [
         (ApprovalReview, json!({"kind":"complete","reason":"done"})),

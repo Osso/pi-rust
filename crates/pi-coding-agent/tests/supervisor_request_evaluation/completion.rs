@@ -3,6 +3,7 @@ use pi_coding_agent_tools::core::session_control_db::{
     SupervisorRequestKind, SupervisorRequestStatus, cancel_supervisor_request_by_route, claim_next_supervisor_request,
     get_control_db_path, list_runtime_mailbox_messages, post_supervisor_request, read_supervisor_request,
 };
+use pi_coding_agent_tools::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent_tools::supervisor::request_evaluation::evaluate_and_complete_supervisor_request;
 use pi_coding_agent_tools::supervisor::service::SupervisorEvaluator;
 use pi_js_compat::{
@@ -116,7 +117,7 @@ async fn completed_requests_reply_only_when_a_route_exists() {
     for has_route in [true, false] {
         let fixture = Fixture::new();
         fixture.post(SupervisorRequestKind::GoalIdleReview, has_route);
-        let expected = json!({"kind":"continue","instructions":"Inspect evidence.","reason":"missing proof"});
+        let expected = json!({"kind":"continue","instructions":GENERIC_GOAL_CONTINUATION,"reason":"missing proof"});
         let stored = fixture.evaluate(fixture.claim(), evaluator(Ok(expected.clone()))).await;
         assert_eq!(stored.status, SupervisorRequestStatus::Completed);
         assert_eq!(stored.response, Some(expected.clone()));
@@ -148,7 +149,7 @@ async fn question_answers_are_attributed_and_escalated_questions_still_reply() {
 
 #[tokio::test(start_paused = true)]
 async fn cancelled_and_preempted_requests_do_not_reply() {
-    let raw = json!({"kind":"continue","instructions":"Inspect evidence.","reason":"missing proof"});
+    let raw = json!({"kind":"continue","instructions":GENERIC_GOAL_CONTINUATION,"reason":"missing proof"});
     let fixture = Fixture::new();
     fixture.post(SupervisorRequestKind::GoalIdleReview, true);
     let request = fixture.claim();
