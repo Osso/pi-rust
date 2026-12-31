@@ -439,6 +439,7 @@ pub(in crate::cli) async fn reopen_owned_session(
         executable.map(std::path::PathBuf::as_path),
     )
     .await?;
+    super::session_start::restore_remote_grant(state, &worker, &resume_path)?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }

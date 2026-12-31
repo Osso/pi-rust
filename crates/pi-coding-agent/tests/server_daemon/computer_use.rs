@@ -18,6 +18,58 @@ async fn managed_project_origin_needs_flag_and_grant_for_remote_input() {
 
 type Client = tokio::io::BufReader<UnixStream>;
 
+/// A deploy restarts the target server; its restored remote child still follows the origin's flag.
+#[tokio::test]
+async fn a_remote_child_keeps_its_grant_after_a_target_restart() {
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    let provider = MockProvider::start(&target).await;
+    let (mut server, mut client, origin) = start_origin(&hub, false).await;
+    let (mut spoke, mut local) = start_target(&hub, &target, &mut client).await;
+    let id = origin["sessionId"].as_str().unwrap();
+    let grant = json!({"type":"grant_remote_execution","hostId":"origin","sessionId":id,"id":"grant"});
+    daemon_data(daemon_request(&mut local, grant).await);
+    let held = pi_coding_agent::cli::server_remote_grants::RemoteGrantStore::new(hub.path("agent"));
+    let token = held.read_held_remote_grant(id, &"target".into()).unwrap().unwrap();
+    let start = json!({
+        "id":"child","type":"start_session","hostId":"target","cwd":target.path("work"),"grant":token,
+        "parent":{"hostId":"origin","sessionId":id,"agentId":"agent_1"}
+    });
+    let child = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    daemon_data(daemon_request(&mut client, set_computer_use(id, true)).await);
+    let request = attach_child(&mut client, &child).await;
+    // A session without an answer has no transcript, so the server would not reopen it.
+    let mut prompt = request.clone();
+    prompt["command"] = json!({"type":"prompt","message":"work"});
+    daemon_data(daemon_request(&mut client, prompt).await);
+    let (stream, _) = provider.request().await;
+    reply_with_tool(stream, "end", "end_turn", json!({"reason":"done"}), Some("done")).await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let before = call_tool_permission(&mut client, request).await;
+    assert_eq!(before, "1");
+
+    target.stop(&mut spoke).await;
+    let (mut spoke, mut local) = start_target(&hub, &target, &mut client).await;
+    for (enabled, expected) in [(true, "1"), (false, "off"), (true, "1")] {
+        daemon_data(daemon_request(&mut client, set_computer_use(id, enabled)).await);
+        let request = attach_child(&mut client, &child).await;
+        assert_eq!(call_tool_permission(&mut client, request).await, expected);
+    }
+    let revoke = json!({"id":"revoke","type":"revoke_remote_execution","hostId":"origin","sessionId":id});
+    daemon_data(daemon_request(&mut local, revoke).await);
+    let request = attach_child(&mut client, &child).await;
+    assert_eq!(call_tool_permission(&mut client, request).await, "off");
+    target.stop(&mut spoke).await;
+    hub.stop(&mut server).await;
+}
+
+/// Attach to the current worker of the child, which changes with a restart.
+async fn attach_child(client: &mut Client, child: &serde_json::Value) -> serde_json::Value {
+    let attach = json!({"id":"attach","type":"attach_session","hostId":"target","sessionId":child["sessionId"],"mode":"control"});
+    let session = daemon_data(daemon_request(client, attach).await)["session"].clone();
+    permission_rpc(&session, Some("target"))
+}
+
 /// A target asks the origin per capability: browser use and computer use are separate flags.
 #[tokio::test]
 async fn origin_answers_browser_use_and_computer_use_separately_for_a_granted_target() {

@@ -388,6 +388,27 @@ fn bind_remote_grant(state: &ServerState, worker: &SharedWorker, child: bool, ha
     }
 }
 
+/// A reopened remote child gets the grant of its recorded parent again: the server keeps the grant of
+/// a running child only in memory, so a server restart or a crash of the worker loses it.
+pub(super) fn restore_remote_grant(
+    state: &ServerState,
+    worker: &SharedWorker,
+    session_path: &JsString,
+) -> Result<(), JsString> {
+    let Some((host_id, session_id)) = super::session_rpc::remote_parent(session_path)? else {
+        return Ok(());
+    };
+    let Some(store) = read_configured_grant_store() else {
+        return Ok(());
+    };
+    let grantee = crate::cli::server_remote_grants::Grantee { host_id, session_id };
+    let hash = store
+        .newest_issued_hash(&grantee)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    bind_remote_grant(state, worker, true, hash);
+    Ok(())
+}
+
 /// Launches the worker for a validated start, with the executable a resumed session last ran.
 pub(super) async fn start_requested_worker(
     context: &CommandContext<'_>,

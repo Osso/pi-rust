@@ -98,6 +98,26 @@ impl RemoteGrantStore {
         self.is_issued_remote_grant_hash(&hash).then_some(hash)
     }
 
+    /// The hash of the newest grant issued to this exact pair; a holder keeps only its latest token.
+    pub fn newest_issued_hash(&self, grantee: &Grantee) -> io::Result<Option<String>> {
+        let mut newest: Option<(String, String)> = None;
+        for path in self.read_issued_paths()? {
+            let Some(record) = missing_as_none(read_grant_json(&path))? else {
+                continue;
+            };
+            let same_host = record["hostId"].as_string() == Some(&grantee.host_id);
+            let same_session = record["sessionId"].as_string() == Some(&grantee.session_id);
+            let Some(hash) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if same_host && same_session {
+                let created_at = encode_node_utf8(&read_issued_field(&record, "createdAt")?);
+                newest = newest.max(Some((created_at, hash.to_owned())));
+            }
+        }
+        Ok(newest.map(|(_, hash)| hash))
+    }
+
     /// Resolve the grant from its local issuance record, never from the caller's label.
     pub fn issued_grantee(&self, hash: &str) -> io::Result<Option<Grantee>> {
         if !self.is_issued_remote_grant_hash(hash) {

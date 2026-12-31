@@ -230,7 +230,6 @@ pub(in crate::cli) fn ungranted_origin(worker: &SharedWorker) -> Result<Option<S
 }
 
 /// `pi-host://<host>/<session id>/<agent>` → `<host>/<session id>`.
-#[cfg(target_os = "linux")]
 fn caller_origin(caller: &str) -> Option<String> {
     let mut parts = caller.strip_prefix("pi-host://")?.splitn(3, '/');
     Some(format!("{}/{}", parts.next()?, parts.next()?))
@@ -248,11 +247,27 @@ fn read_remote_caller(worker: &SharedWorker) -> Result<Option<String>, JsString>
     if tool {
         return crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone());
     }
-    let row = crate::core::session_control_db::read_session_metadata(&db, &path).map_err(|e| e.message().clone())?;
+    read_recorded_parent(&db, &path)
+}
+
+fn read_recorded_parent(db: &JsString, path: &JsString) -> Result<Option<String>, JsString> {
+    let row = crate::core::session_control_db::read_session_metadata(db, path).map_err(|e| e.message().clone())?;
     Ok(row
         .filter(|row| row.is_subagent == Some(true))
         .and_then(|row| row.parent_session_path)
         .map(|p| encode_node_utf8(&p)))
+}
+
+/// Host and session ID of the parent of a sub-agent that another host started.
+pub(super) fn remote_parent(session_path: &JsString) -> Result<Option<(JsString, JsString)>, JsString> {
+    let db = control_db_path().map_err(|e| e.message().clone())?;
+    let origin = read_recorded_parent(&db, session_path)?
+        .as_deref()
+        .and_then(caller_origin);
+    Ok(origin.and_then(|origin| {
+        let (host, session) = origin.split_once('/')?;
+        Some((host.into(), session.into()))
+    }))
 }
 
 async fn query_origin(
