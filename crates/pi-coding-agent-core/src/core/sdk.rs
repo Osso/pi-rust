@@ -488,7 +488,7 @@ fn configured_supervisor_session_model(
     let separator = configured
         .find("/")
         .filter(|&slash| slash > 0 && slash + 1 < configured.len())
-        .ok_or_else(|| CallbackError::new("supervisorModel must be a provider/modelId".into()))?;
+        .ok_or_else(|| CallbackError::new("supervisorModel must be a provider/modelId"))?;
     Ok(Some(SessionModel {
         provider: configured.slice(0, separator),
         model_id: configured.slice(separator + 1, configured.len()),
