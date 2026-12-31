@@ -36,11 +36,25 @@ pub(super) fn signal_payload_group(_pid: u32, _signal: ChildSignal) -> Result<()
     Err(DetachedPayloadError::UnsupportedPlatform.into())
 }
 
+/// The runner adopts orphans of the payload, and an exited one keeps the group alive until it is
+/// reaped. Call this only after the payload's own exit status was read.
+#[cfg(unix)]
+fn reap_payload_group(group: nix::unistd::Pid) {
+    use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+    let members = nix::unistd::Pid::from_raw(-group.as_raw());
+    while !matches!(
+        waitpid(members, Some(WaitPidFlag::WNOHANG)),
+        Ok(WaitStatus::StillAlive) | Err(_)
+    ) {}
+}
+
 #[cfg(unix)]
 pub(super) fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
     let pid = i32::try_from(pid)
         .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {}", pid)))?;
-    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None) {
+    let group = nix::unistd::Pid::from_raw(pid);
+    reap_payload_group(group);
+    match nix::sys::signal::killpg(group, None) {
         Ok(()) => Ok(true),
         Err(nix::errno::Errno::ESRCH) => Ok(false),
         Err(error) => Err(DetachedBashRunnerError::new(js_format!(

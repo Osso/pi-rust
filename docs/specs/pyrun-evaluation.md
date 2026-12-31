@@ -24,6 +24,7 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 - [x] Under a restricted sandbox profile, mount the runner's virtual environment and its Python runtime, including the `home` path named in `pyvenv.cfg` when it is a symlinked alias of the runtime (uv tool installs), so the runner starts.
 - [x] Omit `host` for local evaluations. A call that names this host also runs locally. A call to another host goes through the Pi server hub, with optional `cwd`. It can move to a background job on the remote worker, automatically or on the caller's request, and its finished job mails the caller (2026-12-10, user-approved; see [detached tools](agent-session-detached-tools.md)). A direct RPC evaluation without a durable tool owner (no persisted session) runs in the foreground.
 - [x] The evaluation and its descendants attest to their Pi session through the live worker or the recorded detached runner (`tool_sessions::pyrun_is_attested_to_its_session`).
+- [x] On Linux, a process that outlives its Pyrun or Bash call keeps its session: the call's runner adopts it and stays until the last such process ends. The result of the call does not wait for it. After the runner itself is killed, such a process is unknown to pi server (`main_process::part_3::a_process_that_outlives_its_call_stays_below_the_session_process`).
 
 ### Runner and bridge protocol
 

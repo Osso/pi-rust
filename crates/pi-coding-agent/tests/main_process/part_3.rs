@@ -476,6 +476,55 @@ fn an_orderly_shutdown_ends_a_foreground_evaluation_without_a_session_file() {
     }
 }
 
+/// pi server finds the session of a process through its parents.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_that_outlives_its_call_stays_below_the_session_process() {
+    let fixture = fixture();
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &[]);
+    let pid_file = fixture.work.join("orphan-pid");
+    let pyrun = rpc_pyrun(
+        &mut rpc,
+        "pyrun",
+        serde_json::json!({"code": format!("orphan:{}", pid_file.display())}),
+    );
+    rpc_pyrun_text(&pyrun);
+    assert_adopted_until_exit(&rpc, &pid_file);
+
+    let command = "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > bash-orphan-pid";
+    rpc.send(
+        serde_json::json!({"id": "bash", "type": "call_tool", "toolName": "bash", "params": {"command": command}}),
+    );
+    let bash = rpc.response("bash");
+    assert_eq!(bash["success"], true, "{bash}");
+    assert_adopted_until_exit(&rpc, &fixture.work.join("bash-orphan-pid"));
+}
+
+/// The orphan's new parent is a runner below the RPC process, and that runner ends with the orphan.
+#[cfg(target_os = "linux")]
+fn assert_adopted_until_exit(rpc: &RpcProcess, pid_file: &Path) {
+    let orphan: u32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+    // Let the interpreter or shell of the call exit.
+    std::thread::sleep(Duration::from_millis(500));
+    let runner = parent_pid(orphan);
+    let runner_parent = parent_pid(runner);
+    let pid = rustix::process::Pid::from_raw(i32::try_from(orphan).unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    assert_eq!(runner_parent, rpc.child.id(), "orphan {orphan} has parent {runner}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Path::new(&format!("/proc/{runner}")).exists() {
+        assert!(Instant::now() < deadline, "the runner outlived its last process");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parent_pid(pid: u32) -> u32 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let (_, fields) = stat.rsplit_once(')').unwrap();
+    fields.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
 #[test]
 fn exact_session_id_reopens_persisted_cli_subagent_without_duplicate() {
     use serde_json::json;

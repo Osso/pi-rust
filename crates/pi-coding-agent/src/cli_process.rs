@@ -8,6 +8,8 @@ use crate::bundled_extensions::pyrun::detached_runner::run_detached_pyrun_runner
 use crate::cli_entry::{CliMain, run_cli_entry};
 use crate::core::detached_bash_runner::{read_detached_bash_payload_env, run_detached_bash_runner};
 use crate::internal_runner::DetachedRunnerHost;
+#[cfg(target_os = "linux")]
+use crate::internal_runner::{DETACHED_BASH_RUNNER_MODE, DETACHED_PYRUN_RUNNER_MODE};
 use crate::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use crate::utils::chalk::Chalk;
 
@@ -42,13 +44,48 @@ pub fn run_cli_process(args: &[String]) -> i32 {
             return 1;
         }
     };
+    #[cfg(target_os = "linux")]
+    let is_runner = is_detached_runner(args);
+    #[cfg(target_os = "linux")]
+    if is_runner && let Err(error) = rustix::process::set_child_subreaper(Some(rustix::process::getpid())) {
+        eprintln!("Pi runner: cannot adopt orphaned processes: {error}");
+    }
     let code = runtime.block_on(run_cli(args));
+    #[cfg(target_os = "linux")]
+    if is_runner {
+        drop(runtime);
+        wait_for_adopted_processes();
+        return code;
+    }
     if args == ["server"] {
         // Dropping the runtime waits for every blocking call without a limit. The daemon has saved its
         // sessions and closed its clients, so nothing needs the result of a call that still hangs.
         runtime.shutdown_timeout(BLOCKING_CALLS_GRACE);
     }
     code
+}
+
+#[cfg(target_os = "linux")]
+fn is_detached_runner(args: &[String]) -> bool {
+    args.first()
+        .is_some_and(|mode| mode == DETACHED_BASH_RUNNER_MODE || mode == DETACHED_PYRUN_RUNNER_MODE)
+}
+
+/// A process that outlives its call has the runner as its parent. pi server finds the session of a
+/// process through its parents, so the runner stays until the last such process ends.
+#[cfg(target_os = "linux")]
+fn wait_for_adopted_processes() {
+    use nix::errno::Errno;
+    loop {
+        match nix::sys::wait::wait() {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(Errno::ECHILD) => return,
+            Err(error) => {
+                eprintln!("Pi runner: cannot wait for adopted processes: {error}");
+                return;
+            }
+        }
+    }
 }
 
 async fn run_cli(args: &[String]) -> i32 {

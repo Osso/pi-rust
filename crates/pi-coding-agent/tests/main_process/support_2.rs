@@ -220,6 +220,11 @@ for line in sys.stdin:
             if not release.parent.is_dir():
                 sys.exit("Pyrun test fixture was removed before release")
             time.sleep(0.02)
+    if code.startswith("orphan:"):
+        import subprocess
+        orphan = subprocess.Popen(["sleep", "60"], start_new_session=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pathlib.Path(code[7:]).write_text(str(orphan.pid))
     calls += 1
     print(json.dumps({"type": "completed", "executed": code, "console": [f"calls={calls}"], "value": None}), flush=True)
 "#;
