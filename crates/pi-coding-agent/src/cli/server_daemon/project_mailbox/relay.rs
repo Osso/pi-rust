@@ -4,7 +4,7 @@ use crate::cli::server_command::SharedWorker;
 use crate::core::host_relay_store::{RelayedMail, queue_parent_request_refusal};
 use crate::core::session_control_db::{
     consume_runtime_mailbox_message_by_store_ref, enqueue_project_parent_request, is_relay_parent_request,
-    read_pending_relay_text, route_remote_parent_request,
+    is_remote_job_notice, read_pending_relay_text, route_remote_parent_request,
 };
 use tokio::sync::mpsc;
 
@@ -67,13 +67,20 @@ fn refuse_parent_request(
     queue_parent_request_refusal(db, &host, &mail, &input.message, reason).map_err(io::Error::other)
 }
 
+/// A sub-agent of the project gets only the results of its own remote calls from the host.
+fn is_mail_for_project(id: &JsString, input: &EnqueueStoredRuntimeMailboxMessageInput) -> bool {
+    input.recipient.session_id == *id
+        && input.recipient_host.is_none()
+        && (input.recipient.agent_id.is_none() || is_remote_job_notice(&input.message))
+}
+
 pub(super) fn receive(
     id: &JsString,
     value: &JsValue,
     is_accepted: &RuntimeMailboxAcceptanceCheck,
 ) -> io::Result<Option<JsString>> {
     let mut input: EnqueueStoredRuntimeMailboxMessageInput = js_json::from_value(value).map_err(io::Error::other)?;
-    if input.recipient.session_id != *id || input.recipient.agent_id.is_some() || input.recipient_host.is_some() {
+    if !is_mail_for_project(id, &input) {
         return Err(io::Error::other("Wrong project mailbox address"));
     }
     // The host sends a message again when it could not delete its own copy after the first transfer.
@@ -93,5 +100,48 @@ pub(super) fn receive(
             Ok(None)
         }
         Err(reason) => Ok(Some(reason)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail(agent: Option<&str>, id: &str, kind: RuntimeMailboxMessageKind) -> EnqueueStoredRuntimeMailboxMessageInput {
+        EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: RuntimeMailboxAddress {
+                session_id: "pilot".into(),
+                agent_id: agent.map(Into::into),
+            },
+            sender: RuntimeMailboxAddress {
+                session_id: "peer".into(),
+                agent_id: None,
+            },
+            kind,
+            store_ref: crate::core::session_control_db::RuntimeMailboxStoreRef {
+                session_path: "/job.jsonl".into(),
+                message_id: id.into(),
+            },
+            message: pi_js_compat::js_json!({"id": id, "kind": kind}),
+            updated_at: None,
+        }
+    }
+
+    #[test]
+    fn a_sub_agent_of_the_project_gets_only_its_remote_job_notices() {
+        use RuntimeMailboxMessageKind::{Message, System};
+        let project = "pilot".into();
+        let job = "remote-job:target:job:1:completed";
+        assert!(is_mail_for_project(&project, &mail(None, "message_1", Message)));
+        assert!(is_mail_for_project(&project, &mail(Some("agent_7"), job, System)));
+        assert!(!is_mail_for_project(
+            &project,
+            &mail(Some("agent_7"), "message_1", Message)
+        ));
+        assert!(!is_mail_for_project(
+            &"other".into(),
+            &mail(Some("agent_7"), job, System)
+        ));
     }
 }

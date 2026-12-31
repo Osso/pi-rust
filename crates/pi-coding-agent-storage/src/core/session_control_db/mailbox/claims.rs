@@ -416,36 +416,62 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
     current.same_process(&persisted)
 }
 
-/// Mail of a remote main, sub-agent or detached job for a main session here.
+/// The result of a remote call whose link was lost. It goes to the agent that made the call.
+pub fn is_remote_job_notice(data: &JsValue) -> bool {
+    data["kind"].as_string().is_some_and(|kind| kind == "system")
+        && data["id"].as_string().is_some_and(|id| id.starts_with("remote-job:"))
+}
+
+/// Mail of a remote main or sub-agent for a main session here, or the notice of a remote job for any agent here.
 pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
+    let job_notice = is_remote_job_notice(data);
     let system_notice = data["kind"].as_string().is_some_and(|kind| kind == "system")
         && data["id"].as_string().is_some_and(|id| {
-            id.starts_with("remote-job:")
-                || id.ends_with("-unknown-session")
+            id.ends_with("-unknown-session")
                 || id.ends_with("-not-running")
                 || id.ends_with("-not-own-child")
                 || id.ends_with("-expired")
         });
-    (system_notice || data["kind"].as_string().is_some_and(|kind| kind == "message"))
+    (job_notice || system_notice || data["kind"].as_string().is_some_and(|kind| kind == "message"))
         && data["senderHost"]
             .as_string()
             .is_some_and(|host| !host.units().contains(&u16::from(b'@')))
-        && data["recipientAgentId"].is_null()
+        && (job_notice || data["recipientAgentId"].is_null())
         && data["fromUser"].is_null()
         && data["images"].as_array().is_none_or(|a| a.is_empty())
 }
 
-/// The owning daemon transfers these rows (main text, user questions and remote children's parent requests) to a
-/// registered main's private mailbox.
+/// The owning daemon transfers these rows (main text, user questions, remote children's parent requests and remote job
+/// notices for any agent) to a registered main's private mailbox.
 pub fn read_pending_relay_text(
     path: &JsString,
     id: &JsString,
 ) -> Result<Vec<super::super::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
-    let recipient = RuntimeMailboxAddress {
-        session_id: id.clone(),
-        agent_id: None,
-    };
-    with_control_db(path, |db| read_pending_relay_text_for_recipient(db, &recipient))
+    with_control_db(path, |db| {
+        let mut pending = Vec::new();
+        for agent_id in std::iter::once(None).chain(agents_with_pending_job_notices(db, id)?.into_iter().map(Some)) {
+            let recipient = RuntimeMailboxAddress {
+                session_id: id.clone(),
+                agent_id,
+            };
+            pending.extend(read_pending_relay_text_for_recipient(db, &recipient)?);
+        }
+        Ok(pending)
+    })
+}
+
+fn agents_with_pending_job_notices(db: &Connection, id: &JsString) -> Result<Vec<JsString>, ControlDbError> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT json_extract(data, '$.recipientAgentId') FROM multi_agent_mailbox_messages
+         WHERE message_id LIKE 'remote-job:%' AND json_valid(data)
+           AND json_extract(data, '$.status') = 'pending'
+           AND json_extract(data, '$.recipientSessionId') = ?
+           AND json_extract(data, '$.recipientAgentId') IS NOT NULL",
+    )?;
+    let agents = statement
+        .query_map([id], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(agents)
 }
 
 fn read_pending_relay_text_for_recipient(

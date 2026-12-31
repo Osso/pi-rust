@@ -115,10 +115,13 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     assert_eq!(notice["kind"], "system");
     assert!(notice["body"].to_string().contains("Not delivered yet"), "{notice}");
     check_inbound(&hub, &mut remote, &peer).await;
-    check_inbound_sub_agent_mail(&hub, &target, &peer, "message_1", RuntimeMailboxMessageKind::Message).await;
+    check_inbound_sub_agent_mail(&hub, &target, &peer, "message_1", None).await;
     // 2026-12-29: the result of a remote call that lost its link stayed in the host inbox.
     let job = "remote-job:target:job:1:completed";
-    check_inbound_sub_agent_mail(&hub, &target, &peer, job, RuntimeMailboxMessageKind::System).await;
+    check_inbound_sub_agent_mail(&hub, &target, &peer, job, None).await;
+    // The same result when a sub-agent of the project made the call.
+    let job = "remote-job:target:job:2:completed";
+    check_inbound_sub_agent_mail(&hub, &target, &peer, job, Some("agent_7")).await;
     let payload = json!({"toHost":"target","senderSessionId":"forged","recipientSessionId":peer["sessionId"],"body":"hello-remote"});
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
     let sent = daemon_rpc(&mut client, &project, send).await;
@@ -148,16 +151,21 @@ async fn check_inbound_sub_agent_mail(
     target: &RealDaemonFixture,
     peer: &Value,
     id: &str,
-    kind: RuntimeMailboxMessageKind,
+    recipient_agent: Option<&str>,
 ) {
     use pi_coding_agent::core::session_control_db::{
         EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxStoreRef,
         enqueue_stored_runtime_mailbox_message,
     };
+    let kind = if id.starts_with("remote-job:") {
+        RuntimeMailboxMessageKind::System
+    } else {
+        RuntimeMailboxMessageKind::Message
+    };
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some("origin".into()),
         recipient: RuntimeMailboxAddress {
-            agent_id: None,
+            agent_id: recipient_agent.map(Into::into),
             session_id: "pilot".into(),
         },
         sender: RuntimeMailboxAddress {
@@ -170,7 +178,7 @@ async fn check_inbound_sub_agent_mail(
             message_id: id.into(),
         },
         message: pi_js_compat::js_json!({
-            "id":id,"kind":kind,"status":"pending","fromAgentId":"agent_1","toAgentId":"main",
+            "id":id,"kind":kind,"status":"pending","fromAgentId":"agent_1","toAgentId":recipient_agent.unwrap_or("main"),
             "body":"hello-from-child","fileRefs":[{"path":"/tmp/report.md"}],
         }),
         updated_at: None,
@@ -179,6 +187,7 @@ async fn check_inbound_sub_agent_mail(
     let message = take_project_mail(hub).await;
     assert_eq!(message["id"], id);
     assert_eq!(message["body"], "hello-from-child");
+    assert_eq!(message["recipientAgentId"].as_str(), recipient_agent);
     assert_eq!(message["senderAgentId"], "agent_1");
 }
 
