@@ -14,10 +14,14 @@ if [[ ${GITHUB_ACTIONS:-} != true ]]; then
 	exit 1
 fi
 
-sudo apt-get update
-sudo apt-get install -y bubblewrap ripgrep fd-find
-# The test sandbox mounts over the program file, so a link does not work.
-sudo cp -L /usr/bin/fdfind /usr/local/bin/fd
+# The Ubuntu package server is sometimes slow (15 MB of lists took two minutes), so
+# take only bubblewrap from it, and new lists only when the image's lists are too old.
+sudo apt-get install -y bubblewrap || { sudo apt-get update && sudo apt-get install -y bubblewrap; }
+install_release_program() {
+	curl -LsSf --retry 3 "$2" | sudo tar zxf - -C /usr/local/bin --strip-components=1 --no-same-owner --wildcards "*/$1"
+}
+install_release_program rg https://github.com/BurntSushi/ripgrep/releases/download/14.1.0/ripgrep-14.1.0-x86_64-unknown-linux-musl.tar.gz
+install_release_program fd https://github.com/sharkdp/fd/releases/download/v9.0.0/fd-v9.0.0-x86_64-unknown-linux-musl.tar.gz
 # The test sandbox (scripts/test-sandbox.py) needs unprivileged user namespaces.
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 curl -LsSf https://get.nexte.st/0.9.151/linux | tar zxf - -C "$HOME/.cargo/bin"
