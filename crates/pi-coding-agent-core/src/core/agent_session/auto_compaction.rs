@@ -1,4 +1,6 @@
 use super::*;
+use pi_js_compat::abort::AbortReason;
+use pi_js_compat::node_error::NativeNodeError;
 
 #[derive(Default)]
 struct CompactionBoundary {
@@ -172,6 +174,19 @@ impl AgentSession {
         let controller = lock(&self.inner.auto_compaction_abort_controller).clone();
         if let Some(controller) = controller {
             controller.abort(None);
+        }
+    }
+
+    /// Interrupt a pre-turn summary without cancelling an idle supervisor review.
+    pub(super) fn interrupt_foreground_compaction(&self) {
+        if self.inner.idle_compaction.running.load(Ordering::SeqCst) {
+            return;
+        }
+        let controller = lock(&self.inner.auto_compaction_abort_controller).clone();
+        if let Some(controller) = controller {
+            controller.abort(Some(
+                NativeNodeError::new("AbortError", "Turn interrupted during compaction").into(),
+            ));
         }
     }
 
@@ -404,16 +419,14 @@ impl AgentSession {
             source_hint,
         }));
         if abort.aborted() {
-            self.cancel_auto_compaction(reason, &controller_abort);
-            return Ok(false);
+            return self.cancel_auto_compaction(reason, &controller_abort);
         }
         let started_at = now_millis();
         let Some((extension_compaction, from_extension)) = self
             .run_auto_compaction_hooks(cached.as_ref(), &preparation, &path_entries, reason, will_retry, &abort)
             .await
         else {
-            self.cancel_auto_compaction(reason, &controller_abort);
-            return Ok(false);
+            return self.cancel_auto_compaction(reason, &controller_abort);
         };
         let result = match extension_compaction {
             Some(_) if abort.aborted() => Err(error("Compaction cancelled")),
@@ -437,10 +450,7 @@ impl AgentSession {
                 .await
             {
                 Ok(Some(result)) => Ok(result),
-                Ok(None) => {
-                    self.cancel_auto_compaction(reason, &controller_abort);
-                    return Ok(false);
-                }
+                Ok(None) => return self.cancel_auto_compaction(reason, &controller_abort),
                 Err(error) => Err(error),
             },
         };
@@ -454,8 +464,7 @@ impl AgentSession {
                 &abort,
             )
             .await;
-        self.clear_auto_compaction_controller(&controller_abort);
-        Ok(should_continue)
+        self.complete_auto_compaction(&controller_abort, should_continue)
     }
 
     /// Runs the `session_before_compact` hooks of an automatic compaction and returns the
@@ -609,7 +618,11 @@ impl AgentSession {
         }
     }
 
-    pub(super) fn cancel_auto_compaction(&self, reason: &str, controller_abort: &AbortController) {
+    fn cancel_auto_compaction(
+        &self,
+        reason: &str,
+        controller_abort: &AbortController,
+    ) -> Result<bool, AgentSessionError> {
         self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
             event_type: "compaction_end",
             reason: reason.to_owned(),
@@ -618,7 +631,20 @@ impl AgentSession {
             will_retry: false,
             error_message: None,
         })));
-        self.clear_auto_compaction_controller(controller_abort);
+        self.complete_auto_compaction(controller_abort, false)
+    }
+
+    fn complete_auto_compaction(
+        &self,
+        controller: &AbortController,
+        should_continue: bool,
+    ) -> Result<bool, AgentSessionError> {
+        self.clear_auto_compaction_controller(controller);
+        // A turn interrupt carries an error; a plain compaction cancellation only skips the summary.
+        match controller.signal().reason() {
+            Some(AbortReason::Error(interruption)) => Err(interruption.into()),
+            _ => Ok(should_continue),
+        }
     }
 
     pub fn set_auto_compaction_enabled(&self, enabled: bool) {

@@ -68,6 +68,91 @@ async fn socket_interrupts_an_active_turn_without_pausing_the_goal() {
     fixture.stop(&mut server).await;
 }
 
+fn seed_pre_turn_compaction(fixture: &RealDaemonFixture, id: &str) -> std::path::PathBuf {
+    let settings = fixture.path("agent/settings.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    config["compaction"] = json!({"enabled":true,"idle":false,"keepRecentMessages":1,"thresholdTokens":1});
+    std::fs::write(settings, config.to_string()).unwrap();
+
+    let path = fixture.seed_ended_session(id);
+    let transcript = std::fs::read_to_string(&path).unwrap();
+    let mut turn = transcript
+        .lines()
+        .skip(1)
+        .map(|row| serde_json::from_str::<Value>(row).unwrap());
+    let mut user = turn.next().unwrap();
+    let mut assistant = turn.next().unwrap();
+    user["id"] = json!("third");
+    user["parentId"] = json!("second");
+    assistant["id"] = json!("fourth");
+    assistant["parentId"] = json!("third");
+    std::fs::write(&path, format!("{transcript}{user}\n{assistant}\n")).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn socket_interrupts_pre_turn_compaction_without_starting_the_prompt() {
+    use pi_coding_agent::core::session_control_db::write_session_goal;
+
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let id = "pre-turn-compaction";
+    let path = seed_pre_turn_compaction(&fixture, id);
+    let (mut server, mut control) = fixture.start().await;
+    let mut prompt_client = BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    let session = socket_data(&mut control, resume(&json!(id))).await["session"].clone();
+    socket_data(
+        &mut prompt_client,
+        json!({"id":"attach","type":"attach_session","sessionId":id,"mode":"control"}),
+    )
+    .await;
+    let goal = r#"{"objective":"Review evidence"}"#.into();
+    write_session_goal(fixture.db(), path.to_str().unwrap(), Some(&goal)).unwrap();
+
+    let text = "This interrupted prompt must not start";
+    let prompt = json!({"id":"prompt","type":"session_rpc","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"],
+        "command":{"type":"prompt","message":text}});
+    prompt_client
+        .get_mut()
+        .write_all(format!("{prompt}\n").as_bytes())
+        .await
+        .unwrap();
+    let (_held_summary_request, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, text), 0, "{context}");
+    let before = listed_session(&mut control, &json!(id)).await;
+    assert_eq!(before["turn"]["busy"], false, "{before}");
+    assert_eq!(before["goalActive"], true, "{before}");
+    assert_eq!(
+        socket_data(&mut control, runtime_command("interrupt_session", &session)).await,
+        json!({})
+    );
+
+    let end = tokio::time::timeout(
+        Duration::from_secs(8),
+        daemon_event(&mut prompt_client, |frame| frame["event"]["type"] == "compaction_end"),
+    )
+    .await
+    .expect("interrupt ends compaction while the provider is held open");
+    assert_eq!(end["event"]["reason"], "threshold", "{end}");
+    assert_eq!(end["event"]["aborted"], true, "{end}");
+    let reply = daemon_data(daemon_response(&mut prompt_client, &prompt["id"]).await);
+    assert_eq!(reply["response"]["success"], false, "{reply}");
+    assert_eq!(
+        reply["response"]["error"], "Turn interrupted during compaction",
+        "{reply}"
+    );
+    let after = listed_session(&mut control, &json!(id)).await;
+    assert_eq!(after["turn"], before["turn"], "{after}");
+    assert_eq!(after["runtimeInstanceId"], session["runtimeInstanceId"], "{after}");
+    assert_eq!(after["goalActive"], true, "{after}");
+    assert!(!std::fs::read_to_string(path).unwrap().contains(text));
+    fixture.stop(&mut server).await;
+}
+
 pub(super) async fn wait_for_aborted_turn(client: &mut Socket, id: &Value) -> Value {
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {

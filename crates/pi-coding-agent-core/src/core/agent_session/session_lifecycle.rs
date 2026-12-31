@@ -170,6 +170,17 @@ impl AgentSession {
         Ok(())
     }
 
+    /// Interrupts a turn or its pre-turn compaction, leaving an idle session alone.
+    pub async fn interrupt_turn(&self) -> Result<(), AgentSessionError> {
+        if self.has_active_dispatch() || self.is_streaming() {
+            self.abort_compaction();
+            self.abort().await?;
+        } else {
+            self.interrupt_foreground_compaction();
+        }
+        Ok(())
+    }
+
     pub(super) async fn stop_agent_run(&self) {
         self.abort_codex_restriction_advice();
         self.cancel_codex_restriction_validation();

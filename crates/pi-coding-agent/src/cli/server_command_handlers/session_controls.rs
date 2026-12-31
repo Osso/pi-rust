@@ -42,14 +42,12 @@ pub(super) async fn interrupt_session(context: &CommandContext<'_>) -> Result<()
     let Some(worker) = worker_for_stop(context, id) else {
         return Ok(());
     };
-    if worker.lock().expect("worker state lock").turn.busy {
-        let reply = rpc_during_activity(&worker, rpc_command_frame("abort"), activity).await?;
-        if reply["success"].as_bool() != Some(true) {
-            return Err(reply["error"]
-                .as_string()
-                .cloned()
-                .unwrap_or_else(|| "Worker refused the abort".into()));
-        }
+    let reply = rpc_during_activity(&worker, rpc_command_frame("interrupt_turn"), activity).await?;
+    if reply["success"].as_bool() != Some(true) {
+        return Err(reply["error"]
+            .as_string()
+            .cloned()
+            .unwrap_or_else(|| "Worker refused the interrupt".into()));
     }
     context.respond(JsValue::Object(JsObject::new()));
     Ok(())
