@@ -42,6 +42,19 @@ fn continue_goal_from_idle_decision(
     send_supervisor_instructions(pi, instructions, display_id)
 }
 
+const REFUSED_WAIT: &str = "Your scheduled wait was not accepted: the goal has work that does not need that time. The follow-up is now a reminder and still arrives at its time.";
+const CHOOSE_OTHER_WORK: &str = "Choose the next such work and start it now.";
+
+/// The agent does not see the review, so it must learn what happened to its wait.
+fn refused_wait_instructions(instructions: &JsString) -> JsString {
+    let next = if *instructions == GENERIC_GOAL_CONTINUATION {
+        CHOOSE_OTHER_WORK.into()
+    } else {
+        instructions.clone()
+    };
+    pi_js_compat::js_format!("{} {}", REFUSED_WAIT, next)
+}
+
 struct IdleDecisionEffects {
     pi: ExtensionApi,
     goal_work: GoalWorkStarter,
@@ -81,7 +94,14 @@ async fn apply_goal_idle_decision(
             instructions,
             display_id,
             ..
-        } => continue_goal_from_idle_decision(&goal, &instructions, ctx, &effects.pi, display_id.as_ref()),
+        } => {
+            let instructions = if effects.scheduled_wait {
+                refused_wait_instructions(&instructions)
+            } else {
+                instructions
+            };
+            continue_goal_from_idle_decision(&goal, &instructions, ctx, &effects.pi, display_id.as_ref())
+        }
     }
 }
 

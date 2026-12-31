@@ -54,7 +54,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 ### Review of a scheduled goal wait
 - A turn that ends with a running goal and a pending `reminder: false` schedule gets one normal idle Supervisor review. Its `scheduledWait` evidence gives the absolute time (`at`) and the follow-up `prompt`. A new message starts a turn; review that turn when it ends if the deferral still waits.
 - `wait` or a failed review leaves the deferral intact. Do not wait for child agents or schedule a retry or the usual 55-minute review. The daemon can unload the worker as usual. Reopening the session, unloading it, or restarting the server does not by itself start a turn or review while the deferral waits, even if the last turn did not schedule it.
-- `continue` changes the deferral to a reminder before the goal continues with the Supervisor's instructions. Keep the originally saved time and prompt.
+- `continue` changes the deferral to a reminder before the goal continues with the Supervisor's instructions. Keep the originally saved time and prompt. The instructions start with a fixed note that the wait was not accepted and that the follow-up still arrives as a reminder; without instructions from the Supervisor, the note asks the agent to choose other work.
 - `pause` applies the normal idle pause decision and leaves the deferral intact. `complete` applies the normal completion decision and changes the deferral to a reminder. The follow-up stays scheduled but does not block normal mission continuation.
 - A session with no running goal or no configured Supervisor keeps the deferral without this review. A reminder keeps its normal behavior and does not add `scheduledWait` evidence.
 

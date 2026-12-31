@@ -303,6 +303,7 @@ use pi_coding_agent::core::session_control_db::{SupervisorRequest, SupervisorReq
 
 const REVIEW_CLAIM: &str = "scheduled-resume-review";
 const CONTINUE_INSTRUCTIONS: &str = "Verify the registrar now.";
+const REFUSED_WAIT: &str = "Your scheduled wait was not accepted: the goal has work that does not need that time. The follow-up is now a reminder and still arrives at its time.";
 
 async fn claim_idle_review(fixture: &RealDaemonFixture) -> SupervisorRequest {
     use pi_coding_agent::core::session_control_db::claim_next_supervisor_request;
@@ -356,25 +357,38 @@ fn wait_on_schedule(fixture: &RealDaemonFixture, request: &SupervisorRequest) {
     );
 }
 
-fn continue_goal(fixture: &RealDaemonFixture, request: &SupervisorRequest) {
+fn continue_goal(fixture: &RealDaemonFixture, request: &SupervisorRequest, instructions: &str) {
     reply_to_idle_review(
         fixture,
         request,
-        json!({"kind":"continue","reason":"independent work","instructions":CONTINUE_INSTRUCTIONS}),
+        json!({"kind":"continue","reason":"independent work","instructions":instructions}),
     );
 }
 
 #[tokio::test]
 async fn scheduled_wait_continue_preserves_the_follow_up_as_a_reminder() {
-    check_immediate_continuation(false).await;
+    check_immediate_continuation(
+        false,
+        CONTINUE_INSTRUCTIONS,
+        &format!("{REFUSED_WAIT} {CONTINUE_INSTRUCTIONS}"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn scheduled_wait_continue_without_instructions_asks_for_other_work() {
+    // The Supervisor service stores this text when the Supervisor names no work.
+    use pi_coding_agent::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
+    let expected = format!("{REFUSED_WAIT} Choose the next such work and start it now.");
+    check_immediate_continuation(false, GENERIC_GOAL_CONTINUATION, &expected).await;
 }
 
 #[tokio::test]
 async fn scheduled_wait_default_reminder_does_not_defer_an_active_goal() {
-    check_immediate_continuation(true).await;
+    check_immediate_continuation(true, CONTINUE_INSTRUCTIONS, &format!("\\n{CONTINUE_INSTRUCTIONS}")).await;
 }
 
-async fn check_immediate_continuation(reminder: bool) {
+async fn check_immediate_continuation(reminder: bool, instructions: &str, expected_text: &str) {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
@@ -410,15 +424,10 @@ async fn check_immediate_continuation(reminder: bool) {
     } else {
         assert_scheduled_review(&review, id, at, "The reminder is scheduled.");
     }
-    continue_goal(&fixture, &review);
+    continue_goal(&fixture, &review, instructions);
     let (continuing, context) = provider.request().await;
     assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap(), vec![expected]);
-    assert_eq!(
-        count_user_text(&context, CONTINUE_INSTRUCTIONS),
-        1,
-        "{}",
-        context["messages"]
-    );
+    assert_eq!(count_user_text(&context, expected_text), 1, "{}", context["messages"]);
     assert_eq!(count_user_text(&context, FOLLOW_UP), 0);
     let summary = session_summary(&mut client, id).await.unwrap();
     assert_eq!(summary["owner"], "server");
