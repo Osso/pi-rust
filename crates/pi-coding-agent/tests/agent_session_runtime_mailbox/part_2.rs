@@ -118,6 +118,7 @@ async fn steer_agent_turn_with(
 #[tokio::test(start_paused = true)]
 async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
     let (env, store, message_id) = steer_agent_turn("worker").await;
+    let agent = settled_agent(&store).await;
     let delivered = env
         .session
         .messages()
@@ -147,7 +148,6 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         .expect("steering status")
         .is_none()
     );
-    let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
     assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
     assert_eq!(
         agent.result.as_ref().and_then(|result| result.summary.as_ref()),
@@ -163,6 +163,19 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
     assert_eq!(status, None);
 }
 
+async fn settled_agent(store: &MultiAgentStore) -> pi_coding_agent::core::multi_agent_store::AgentSnapshot {
+    for _ in 0..500 {
+        let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
+        if agent.lifecycle != AgentLifecycle::Running {
+            return agent;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // The test clock is paused; the store and the mailbox use real threads.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    store.get_agent(&JsString::from("agent_1")).expect("agent")
+}
+
 /// A child can write its report, call a tool, and end the turn without more text.
 #[tokio::test(start_paused = true)]
 async fn steered_child_keeps_a_report_that_precedes_its_last_tool_call() {
@@ -174,8 +187,10 @@ async fn steered_child_keeps_a_report_that_precedes_its_last_tool_call() {
         faux_assistant_message(report, FauxAssistantMessageOptions::default()),
         faux_assistant_message("", FauxAssistantMessageOptions::default()),
     ];
-    let (_env, store, _) = steer_agent_turn_with("worker", replies).await;
-    let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
+    let (env, store, _) = steer_agent_turn_with("worker", replies).await;
+    // The mailbox poll can deliver the steering just after the prompt; that run then ends the agent.
+    let agent = settled_agent(&store).await;
+    drop(env);
     assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
     assert_eq!(
         agent.result.and_then(|result| result.summary),
