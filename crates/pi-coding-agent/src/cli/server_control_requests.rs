@@ -26,7 +26,8 @@ fn owned_session_worker(context: &CommandContext<'_>) -> Option<(JsString, Share
     Some((session_id, worker))
 }
 
-/// Prompts the session with the message, as a follow-up when a turn is running.
+/// Prompts the session with the message. In a running turn a program's text arrives at the next
+/// model request, like session mail; other text waits for the end of the turn.
 pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result<(), JsString> {
     let Some(message) = context.frame.get("message").and_then(JsValue::as_string).cloned() else {
         context.fail("invalid_request", "message is required");
@@ -39,8 +40,14 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
     let mut prompt = JsObject::new();
     prompt.insert("type".into(), JsValue::String("prompt".into()));
     prompt.insert("message".into(), JsValue::String(message));
-    prompt.insert("streamingBehavior".into(), JsValue::String("followUp".into()));
-    if let Some(automatic) = context.frame.get("automatic") {
+    let automatic = context.frame.get("automatic");
+    let behavior = if automatic == Some(&JsValue::Bool(true)) {
+        "steer"
+    } else {
+        "followUp"
+    };
+    prompt.insert("streamingBehavior".into(), JsValue::String(behavior.into()));
+    if let Some(automatic) = automatic {
         prompt.insert("automatic".into(), automatic.clone());
     }
     let live_response = {

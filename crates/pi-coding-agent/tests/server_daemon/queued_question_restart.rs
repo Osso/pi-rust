@@ -114,6 +114,36 @@ async fn queue_trigger_during_tool(
     daemon_data(daemon_request(client, trigger).await);
 }
 
+/// Incident 2026-12-31: eight alerts of a relay waited up to two hours for the end of a long turn.
+#[tokio::test]
+async fn an_automatic_message_reaches_the_model_inside_the_running_turn() {
+    const ALERT: &str = "Alert 875: disk full.";
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    queue_trigger_during_tool(&mut client, &session, &provider).await;
+    let alert = json!({
+        "id":"alert","type":"send_session_message","sessionId":session["sessionId"],"message":ALERT,"automatic":true
+    });
+    daemon_data(daemon_request(&mut client, alert).await);
+
+    let question = wait_for_listed_question(&mut client, "open-tool").await;
+    let answer =
+        json!({"id":"answer","type":"answer_question","questionId":question["questionId"],"answers":{QUESTION:"Yes"}});
+    daemon_data(daemon_request(&mut client, answer).await);
+    let (_request, context) = provider.request().await;
+    let context = context.to_string();
+    assert_eq!(context.matches(ALERT).count(), 1);
+    assert_eq!(
+        context.matches(TRIGGER).count(),
+        0,
+        "other messages wait for the end of the turn"
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// Incident 2026-12-30: a daily trigger was accepted while a tool ran, then a deploy restarted
 /// the server and the message was gone.
 #[tokio::test]
