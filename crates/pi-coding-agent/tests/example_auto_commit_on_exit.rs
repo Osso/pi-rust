@@ -1,7 +1,6 @@
 #[path = "../examples/extensions/auto_commit_on_exit.rs"]
 mod example;
-#[path = "support/extension_examples_e_git.rs"]
-mod git_support;
+use crate::git_support;
 use crate::shared_extension_examples_e as harness;
 use serde_json::{Value, json};
 
@@ -45,7 +44,3 @@ async fn reopened_history_supplies_the_shutdown_commit_subject() {
 }
 
 // Shared support is compiled once per integration target.
-#[path = "support/extension_examples_e.rs"]
-pub mod shared_extension_examples_e;
-#[path = "support/extensions.rs"]
-pub mod shared_extensions;

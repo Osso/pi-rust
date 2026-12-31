@@ -177,9 +177,3 @@ fn scripted_sibling_moves() -> pi_agent_core::agent::StreamFn {
 }
 
 // Shared support is compiled once per integration target.
-#[path = "support/extensions.rs"]
-pub mod shared_extensions;
-#[path = "support/scripted_registry.rs"]
-pub mod shared_scripted_registry;
-#[path = "support/ui_thread.rs"]
-pub mod shared_ui_thread;

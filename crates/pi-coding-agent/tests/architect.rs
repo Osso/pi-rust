@@ -158,8 +158,6 @@ async fn assert_project_spec_tool_execution(
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.
-#[path = "support/scripted_registry.rs"]
-pub mod shared_scripted_registry;
 
 #[path = "architect/part_1.rs"]
 mod part_1;

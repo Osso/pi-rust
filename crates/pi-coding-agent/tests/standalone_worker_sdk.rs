@@ -175,5 +175,3 @@ async fn standalone_sdk_rejects_persisted_or_orchestrated_options_before_runtime
 }
 
 // Shared support is compiled once per integration target.
-#[path = "support/scripted_registry.rs"]
-pub mod shared_scripted_registry;

@@ -14,8 +14,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use serde_json::json;
 use tokio::sync::Notify;
 
-#[path = "support/scripted_registry.rs"]
-mod scripted_registry;
+use crate::scripted_registry;
 
 const CODEX_IDLE_DUE_MS: u64 = 38_880_000;
 const IDLE_COMPACTION_TIMEOUT: Duration = Duration::from_secs(30);

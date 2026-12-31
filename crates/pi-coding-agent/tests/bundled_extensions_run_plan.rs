@@ -1,9 +1,7 @@
 //! Differential coverage for the `run-plan` bundled extension.
 
-use pi_js_compat::js_json::JsString;
-#[path = "support/bundled_extension_commands.rs"]
-mod command_support;
 use crate::shared_bundled_extensions as support;
+use pi_js_compat::js_json::JsString;
 
 use std::fs;
 use std::sync::Arc;
@@ -299,7 +297,3 @@ fn find_next_plan_item_skips_checked_items() {
 }
 
 // Shared support is compiled once per integration target.
-#[path = "support/bundled_extensions.rs"]
-pub mod shared_bundled_extensions;
-#[path = "support/extensions.rs"]
-pub mod shared_extensions;

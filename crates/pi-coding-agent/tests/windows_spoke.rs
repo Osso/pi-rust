@@ -7,8 +7,7 @@
 //! to a loopback socket this test listens on. A libtest helper would print its banner on the
 //! link's stdout, which the spoke rejects as an invalid frame.
 
-#[path = "support/windows_cleanup.rs"]
-mod windows_cleanup;
+use crate::windows_cleanup;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

@@ -3,8 +3,7 @@
 //! the `message_end`/`agent_end` event (in-turn stream error). Other failures
 //! carry no field. See docs/specs/rpc-mode.md.
 
-#[path = "support/mode_harness.rs"]
-pub mod mode_harness;
+use crate::mode_harness;
 
 use mode_harness::ModeHarness;
 use serde_json::{Value, json};

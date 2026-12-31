@@ -57,5 +57,3 @@ fn sends_commands_over_stdin_for_the_legacy_wsl_shim() {
 }
 
 // Shared support is compiled once per integration target.
-#[path = "support/executable_script.rs"]
-pub mod shared_executable_script;

@@ -1,4 +1,4 @@
-use crate::extension_support as fixture;
+use crate::shared_extensions as fixture;
 use crate::shared_ui_thread as ui_thread;
 use futures_util::FutureExt;
 use pi_coding_agent::core::auth_storage::AuthStorage;
