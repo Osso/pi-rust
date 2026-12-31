@@ -9,7 +9,7 @@ use pi_coding_agent::supervisor::service::{
     parse_supervisor_response_with_payload,
 };
 use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::{JsString, JsValue};
+use pi_js_compat::js_json::JsValue;
 
 #[path = "supervisor_service_runtime.rs"]
 mod runtime;
