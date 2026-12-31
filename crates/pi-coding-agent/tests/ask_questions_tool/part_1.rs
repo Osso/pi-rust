@@ -564,7 +564,7 @@ async fn blocking_abort_withdraws_the_supervisor_request() {
     assert_eq!(request.status, SupervisorRequestStatus::Cancelled);
     assert_eq!(
         request.response.unwrap()["reason"],
-        json!("The user answered the questions locally")
+        json!("The question was closed without an answer")
     );
 }
 

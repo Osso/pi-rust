@@ -20,7 +20,8 @@ use crate::supervisor::project_resolver::{DEFAULT_SUPERVISOR_KB_DIR, resolve_sup
 use super::ask_questions::{PanelResult, QuestionRace};
 
 const NO_DEADLINE: &str = "9999-12-31T23:59:59.999Z";
-const WITHDRAWN_REASON: &str = "The user answered the questions locally";
+/// Stored only for a question without an answer: withdrawn by the agent, cancelled, or its turn aborted.
+const CLOSED_UNANSWERED_REASON: &str = "The question was closed without an answer";
 
 #[derive(Clone)]
 pub(super) struct SupervisorQuestionHandle {
@@ -76,7 +77,7 @@ impl SupervisorQuestionState {
             &self.control_db_path,
             &self.supervisor,
             &self.route,
-            &WITHDRAWN_REASON.into(),
+            &CLOSED_UNANSWERED_REASON.into(),
             local_answers,
             images,
         )
