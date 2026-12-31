@@ -32,3 +32,5 @@ fn no_op_ui_status_does_not_evaluate_a_callable() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/scripted_registry.rs"]
+pub mod shared_scripted_registry;

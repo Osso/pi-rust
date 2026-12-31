@@ -542,3 +542,5 @@ async fn viewed_model_command_ignores_target_setter_boolean_like_frozen() {
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.
+#[path = "support/scripted_registry.rs"]
+pub mod shared_scripted_registry;

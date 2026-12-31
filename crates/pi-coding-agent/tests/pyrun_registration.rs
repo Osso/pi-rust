@@ -71,3 +71,5 @@ async fn pyrun_agent_messages_call_the_messaging_tools_like_frozen() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;

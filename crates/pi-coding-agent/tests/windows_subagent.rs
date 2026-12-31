@@ -4,8 +4,10 @@
 //! through a real `pi server --link` connector. A parent session on the hub spawns a child on the
 //! spoke; the child writes a file there and the parent receives the child's reply.
 
-use crate::model_server;
-use crate::windows_cleanup;
+#[path = "support/model_server.rs"]
+mod model_server;
+#[path = "support/windows_cleanup.rs"]
+mod windows_cleanup;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

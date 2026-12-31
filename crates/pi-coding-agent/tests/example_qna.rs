@@ -1,5 +1,6 @@
 #[path = "../examples/extensions/qna.rs"]
 mod example;
+use crate::shared_extensions as extension_support;
 #[path = "support/extension_examples_b.rs"]
 mod support;
 use pi_coding_agent::core::extensions::*;
@@ -40,3 +41,9 @@ async fn reopened_history_supplies_the_answer_for_question_extraction() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
+#[path = "support/scripted_registry.rs"]
+pub mod shared_scripted_registry;
+#[path = "support/ui_thread.rs"]
+pub mod shared_ui_thread;

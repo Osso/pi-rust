@@ -216,3 +216,6 @@ async fn default_resource_loader_options_build_a_loader() {
 }
 
 use crate::shared_scripted_registry as scripted_registry;
+
+#[path = "support/scripted_registry.rs"]
+pub mod shared_scripted_registry;

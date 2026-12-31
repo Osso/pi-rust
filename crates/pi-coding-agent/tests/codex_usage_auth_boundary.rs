@@ -34,3 +34,7 @@ async fn usage_does_not_use_environment_api_key_fallback() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/bundled.rs"]
+pub mod shared_bundled;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;

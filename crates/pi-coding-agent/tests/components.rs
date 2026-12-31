@@ -27,7 +27,8 @@ use pi_tui::tui::Component;
 /// Serializes tests that replace the process-global keybindings.
 static KEYBINDINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-use crate::render_theme;
+#[path = "support/render_theme.rs"]
+mod render_theme;
 
 fn install_dark_theme() {
     set_theme_instance(render_theme::dark_theme());

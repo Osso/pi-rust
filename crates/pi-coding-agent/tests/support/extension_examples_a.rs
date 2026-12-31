@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 #[path = "footer_thread.rs"]
 mod footer_thread;
-use crate::shared_extensions as fixture;
+use crate::extension_support as fixture;
 
 pub type Trace = Arc<Mutex<Vec<Value>>>;
 

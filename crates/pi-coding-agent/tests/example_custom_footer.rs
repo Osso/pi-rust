@@ -1,5 +1,6 @@
 #[path = "../examples/extensions/custom_footer.rs"]
 mod example;
+use crate::shared_extensions as extension_support;
 #[path = "support/extension_examples_a.rs"]
 mod harness;
 use serde_json::{Value, json};
@@ -22,3 +23,5 @@ async fn reopened_history_contributes_to_footer_usage() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;

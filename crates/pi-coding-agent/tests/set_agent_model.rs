@@ -361,3 +361,9 @@ async fn a_model_change_becomes_the_default_only_when_it_is_saved() {
 use crate::shared_scripted_registry as scripted_registry;
 
 // Shared support is compiled once per integration target.
+#[path = "support/bundled.rs"]
+pub mod shared_bundled;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
+#[path = "support/scripted_registry.rs"]
+pub mod shared_scripted_registry;
