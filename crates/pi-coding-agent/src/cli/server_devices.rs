@@ -477,3 +477,19 @@ fn persist_approved<'a>(path: &Path, approved: impl Iterator<Item = &'a Approved
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_nonce_is_refused_for_two_minutes_and_accepted_afterwards() {
+        let mut nonces = RecentNonces::default();
+        let start = Instant::now();
+        let nonce = || ("device".to_owned(), "nonce".to_owned());
+        assert!(nonces.record(start, nonce()).is_ok());
+        let last_refused = start + Duration::from_millis(119_999);
+        assert!(matches!(nonces.record(last_refused, nonce()), Err(NonceError::Replay)));
+        assert!(nonces.record(start + Duration::from_secs(120), nonce()).is_ok());
+    }
+}

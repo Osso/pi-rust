@@ -318,25 +318,6 @@ async fn device_listener_checks_frame_signature_time_replay_approval_and_allowli
 }
 
 #[tokio::test]
-async fn device_listener_expires_nonces_after_two_minutes() {
-    let fixture = RealDaemonFixture::new();
-    let address = reserve_address();
-    write_settings(&fixture, settings(address));
-    let (mut server, mut admin) = fixture.start().await;
-    let key = DeviceKey::fixture();
-    let client = device_client(address);
-    let result = signed(&client, &key, hello("before", 1)).await;
-    assert_eq!(result["error"]["code"], "device_not_approved");
-    approve(&mut admin, TEST_FINGERPRINT).await;
-    let result = signed(&client, &key, hello("early", 1)).await;
-    assert_eq!(result["error"]["code"], "replay");
-    tokio::time::sleep(Duration::from_secs(120)).await;
-    let result = signed(&client, &key, hello("expired", 1)).await;
-    assert_eq!(daemon_data(result)["version"], 1);
-    fixture.stop(&mut server).await;
-}
-
-#[tokio::test]
 async fn device_listener_caps_remembered_nonces_and_rejects_new_ones_when_full() {
     let fixture = RealDaemonFixture::new();
     let address = reserve_address();
