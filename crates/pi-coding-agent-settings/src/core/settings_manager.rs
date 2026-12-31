@@ -430,10 +430,6 @@ impl SettingsManager {
         crate::config::is_project_worker() || self.get_supervisor_session_id().is_some()
     }
 
-    pub fn get_supervisor_model(&self) -> Option<&JsString> {
-        self.settings.get("supervisorModel").and_then(Value::as_string)
-    }
-
     /// The configured `approvalPolicy`, or the policy of a configured `approvalPreset`.
     /// When neither setting is present, use auto-approve.
     pub fn get_approval_policy(&self) -> ApprovalPolicy {

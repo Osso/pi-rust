@@ -132,7 +132,7 @@ fn in_memory_changes_override_file_changes_for_the_same_key() {
 fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
     let workspace = Workspace::new();
     workspace.write_global(
-        r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"keepRecentMessages":7,"thresholdTokens":90000},"supervisorModel":"openai/global","sandboxProfile":"read-only"}"#,
+        r#"{"nested":{"child":{"global":1,"shared":"global"}},"compaction":{"keepRecentMessages":7,"thresholdTokens":90000},"sandboxProfile":"read-only"}"#,
     );
     workspace.write_project(
         r#"{"nested":{"child":{"project":2,"shared":"project"}},"compaction":{"backgroundStartTokens":50000}}"#,
@@ -141,7 +141,6 @@ fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
     let overrides = settings(json!({
         "nested": {"child": {"override": 3}},
         "compaction": {"thresholdTokens": 120000},
-        "supervisorModel": "openai/override",
         "sandboxProfile": "full-access"
     }));
     manager.apply_overrides(&overrides);
@@ -151,7 +150,6 @@ fn repinned_settings_merge_recursively_and_keep_runtime_overrides() {
     assert_eq!(merged["nested"]["child"]["project"], JsValue::from(json!(2)));
     assert_eq!(merged["nested"]["child"]["override"], JsValue::from(json!(3)));
     assert_eq!(merged["nested"]["child"]["shared"], JsValue::from(json!("project")));
-    assert_eq!(manager.get_supervisor_model(), Some(&JsString::from("openai/override")));
     assert_eq!(manager.get_configured_sandbox_profile(), SandboxProfileName::FullAccess);
     assert_eq!(manager.get_sandbox_profile(), SandboxProfileName::FullAccess);
     let compaction = manager.get_compaction_settings().unwrap();

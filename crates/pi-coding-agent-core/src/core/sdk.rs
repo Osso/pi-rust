@@ -140,21 +140,17 @@ pub fn cli_session_rules_scope(settings_manager: &SettingsManager, session_manag
 }
 
 pub fn main_session_rules_scope(settings_manager: &SettingsManager, session_manager: &SessionManager) -> RulesScope {
-    if is_configured_supervisor_session(settings_manager, session_manager) {
-        RulesScope::Supervisor
-    } else {
-        RulesScope::Main
-    }
-}
-
-fn is_configured_supervisor_session(settings_manager: &SettingsManager, session_manager: &SessionManager) -> bool {
     let settings = settings_manager.get_merged_settings();
     let supervisor_session_id = settings
         .get(&JsString::from("supervisor"))
         .and_then(JsValue::as_object)
         .and_then(|supervisor| supervisor.get(&JsString::from("sessionId")))
         .and_then(JsValue::as_string);
-    supervisor_session_id == Some(session_manager.get_session_id())
+    if supervisor_session_id == Some(session_manager.get_session_id()) {
+        RulesScope::Supervisor
+    } else {
+        RulesScope::Main
+    }
 }
 
 fn rules_scope_for_runtime_role(
@@ -446,13 +442,7 @@ fn resolve_session_model(
         lock(settings_manager).disable_session_network();
     }
 
-    let saved_model = if options.model.is_some() {
-        None
-    } else {
-        configured_supervisor_session_model(&lock(settings_manager), session_manager)?
-            .or_else(|| persisted_session_model(persisted_settings.as_ref()))
-            .or_else(|| existing_session_model.cloned())
-    };
+    let saved_model = persisted_session_model(persisted_settings.as_ref()).or_else(|| existing_session_model.cloned());
     let (model, model_fallback_message) = select_session_model(
         options.model.clone(),
         saved_model,
@@ -473,26 +463,6 @@ fn resolve_session_model(
     );
 
     Ok((model, thinking_level, model_fallback_message))
-}
-
-fn configured_supervisor_session_model(
-    settings: &SettingsManager,
-    session: &SessionManager,
-) -> Result<Option<SessionModel>, CallbackError> {
-    let Some(configured) = settings.get_supervisor_model().filter(|model| !model.is_empty()) else {
-        return Ok(None);
-    };
-    if !is_configured_supervisor_session(settings, session) {
-        return Ok(None);
-    }
-    let separator = configured
-        .find("/")
-        .filter(|&slash| slash > 0 && slash + 1 < configured.len())
-        .ok_or_else(|| CallbackError::new("supervisorModel must be a provider/modelId"))?;
-    Ok(Some(SessionModel {
-        provider: configured.slice(0, separator),
-        model_id: configured.slice(separator + 1, configured.len()),
-    }))
 }
 
 fn persisted_session_model(

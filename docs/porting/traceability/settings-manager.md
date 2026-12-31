@@ -79,7 +79,6 @@ All 70 frozen getters/is methods are observed in `snapshot`; all 53 setters have
 | `getMergedSettings` | `get_merged_settings` | effective getter snapshot |
 | `getAgentProfile` | `get_agent_profile` | effective getter snapshot |
 | `getPermissionPromptTool` | `get_permission_prompt_tool` | effective getter snapshot |
-| `getSupervisorModel` | `get_supervisor_model` | merged settings snapshot and isolated override test |
 | `getApprovalPolicy` | `get_approval_policy` | effective getter snapshot |
 | `getApprovalPreset` | `get_approval_preset` | effective getter snapshot |
 | `setApprovalPolicy` | `set_approval_policy` | API mutation then effective snapshot and persisted file comparison |
@@ -262,7 +261,7 @@ Source reads with `readFileSync(path, "utf-8")` (settings-manager.ts:282); nativ
 
 - `deepMergeSettings` now merges nested plain objects recursively. Runtime overrides remain the final layer after reload, project-trust changes, and saves; they do not enter persisted scope snapshots.
 - `compaction.thresholdTokens` and `backgroundStartTokens` require positive integers. `keepRecentMessages` defaults to20; `thresholdPercent` is not interpreted and causes an initial scoped load error while remaining unknown persisted data.
-- `supervisorModel` is exposed from merged settings. Sandbox reads honor runtime overrides; a higher-scope approval policy replaces an inherited preset that names a different policy. `setWarnings` merges supplied warning keys and marks only those children as modified.
+- Sandbox reads honor runtime overrides; a higher-scope approval policy replaces an inherited preset that names a different policy. `setWarnings` merges supplied warning keys and marks only those children as modified.
 - Added native persistence/behavior cases: `repinned_settings_merge_recursively_and_keep_runtime_overrides`, `removed_compaction_percentage_is_reported_on_load`, `higher_scope_approval_policy_replaces_a_conflicting_preset`, and `empty_and_non_object_settings_files_are_reported`.
 - Updated reciprocal `differential_settings_manager` fixtures and TS oracle observations to cover the new compaction keys, nested values, supervisor model, retained legacy percentage data, and project/global file writes. `threshold_helper` now compares both token-count exports against the common pin.
 

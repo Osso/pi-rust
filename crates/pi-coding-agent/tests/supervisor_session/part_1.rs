@@ -1,7 +1,7 @@
 use super::*;
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
-    RegisterFauxProviderOptions, faux_assistant_message, faux_provider, faux_tool_call,
+    FauxAssistantMessageOptions, FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
+    faux_assistant_message, faux_provider, faux_tool_call,
 };
 use pi_ai::types::{Context, Message, TextOrImageContent, UserContent, UserMessage};
 use pi_coding_agent::core::agent_session::AgentSession;
@@ -12,32 +12,13 @@ use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent::supervisor::service::SUPERVISOR_REQUEST_POLICY;
 use pi_js_compat::js_json;
-use pi_js_compat::js_json::{encode_node_utf8, parse_lossless, stringify_lossless};
+use pi_js_compat::js_json::{encode_node_utf8, parse_lossless};
 
-async fn start_supervisor_turn_session(
-    cwd: &str,
-    faux: &FauxProviderHandle,
-    supervisor_model_id: Option<&str>,
-) -> AgentSession {
+async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> AgentSession {
     let path = JsString::from(cwd);
     let manager = SessionManager::create(&path, Some(&path), None).unwrap();
     let mut settings = supervisor_settings(manager.get_session_id().clone(), None, None);
-    let default_model = faux.get_model(None).unwrap();
-    settings.insert("defaultProvider".into(), js_json!(default_model.provider));
-    settings.insert("defaultModel".into(), js_json!(default_model.id));
-    settings.insert("approvalPolicy".into(), js_json!("auto-approve"));
-    if let Some(id) = supervisor_model_id {
-        settings.insert(
-            "supervisorModel".into(),
-            js_json!(format!("{}/{id}", default_model.provider)),
-        );
-    }
-    std::fs::write(
-        Path::new(cwd).join("settings.json"),
-        stringify_lossless(&JsValue::Object(settings)),
-    )
-    .unwrap();
-    let settings = SettingsManager::create(&path, Some(&path), Default::default()).unwrap();
+    settings.insert("approvalPolicy".into(), JsValue::String("auto-approve".into()));
     let model_registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
         serde_json::Map::new(),
     ))
@@ -52,9 +33,13 @@ async fn start_supervisor_turn_session(
         cwd: Some(path.clone()),
         agent_dir: Some(path),
         model_registry: Some(model_registry),
+        model: faux.get_model(None),
         control_db_path: Some(get_control_db_path(cwd)),
         session_manager: Some(manager),
-        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+            settings,
+            Default::default(),
+        )))),
         resource_loader: Some(Arc::new(StaticResourceLoader {
             extensions: Some(LoadExtensionsResult {
                 extensions: vec![extension],
@@ -157,7 +142,7 @@ fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error
 async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     let directory = tempfile::tempdir().unwrap();
     let faux = faux_provider(RegisterFauxProviderOptions::default());
-    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux, None).await;
+    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
     let db = session.control_db_path().unwrap();
     let escalate = js_json!({"kind":"escalate", "reason":"The user must choose."});
     let complete = js_json!({"kind":"complete", "reason":"The build passed."});
@@ -246,23 +231,9 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
 
 #[tokio::test]
 async fn goal_reviews_reply_with_specific_or_generic_instructions_in_one_provider_call() {
-    let Some(agent_dir) =
-        isolate_agent_dir("part_1::goal_reviews_reply_with_specific_or_generic_instructions_in_one_provider_call")
-    else {
-        return;
-    };
-    let faux = faux_provider(RegisterFauxProviderOptions {
-        models: Some(
-            ["default", "supervisor"]
-                .map(|id| FauxModelDefinition {
-                    id: id.into(),
-                    ..Default::default()
-                })
-                .into(),
-        ),
-        ..Default::default()
-    });
-    let session = start_supervisor_turn_session(agent_dir.to_str().unwrap(), &faux, Some("supervisor")).await;
+    let directory = tempfile::tempdir().unwrap();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
     let db = session.control_db_path().unwrap();
     let specific = "  Run the release build.\nAttach its log to the report.  ";
     let reason = "The release build has no result.";
@@ -293,15 +264,6 @@ async fn goal_reviews_reply_with_specific_or_generic_instructions_in_one_provide
             assert_eq!(faux.state().lock().unwrap().call_count, call_count);
         }
     }
-    let messages = session.messages();
-    let used_models: Vec<_> = messages
-        .iter()
-        .filter_map(|message| match message {
-            AgentMessage::Assistant(message) => Some(message.model.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(used_models, ["supervisor"; 4]);
     session.dispose();
 }
 

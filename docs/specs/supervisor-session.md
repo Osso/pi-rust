@@ -6,7 +6,6 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 - [x] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
 - [x] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
-- [x] At startup, use a nonempty `supervisorModel` (`provider/modelId`) for the configured Supervisor session in preference to its saved or default model. An explicit startup model still takes precedence.
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Close the wake socket and stop taking requests on shutdown without waiting for the current evaluation to finish.
 - [x] Block chat calls to `supervisor_response` once the request turn settles.
@@ -37,7 +36,6 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Implementation inventory
 
-- `crates/pi-coding-agent-core/src/core/sdk.rs`: configured Supervisor session model selection at startup.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/mod.rs`: extension registration and lifecycle hooks.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/ask_command.rs`: `/ask` target selection, question storage, and mailbox enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.
