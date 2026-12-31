@@ -214,55 +214,6 @@ async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
     assert!(goal.review_evidence.is_none());
 }
 
-/// Vermintide Reference, 2026-12-22: 54 identical continues in seven minutes, then a pause.
-#[tokio::test]
-async fn a_continue_that_produced_no_work_is_not_repeated() {
-    let harness = harness(
-        "unanswered-continue",
-        GoalSupervisorResponse::Continue {
-            display_id: None,
-            instructions: GENERIC_GOAL_CONTINUATION.into(),
-            reason: "work remains".into(),
-        },
-    )
-    .await;
-    harness.run_command("set Investigate the Keep").await;
-    let stop = async || {
-        harness.run_end_turn("The user's pause remains in effect.", false).await;
-        harness.run_agent_end(vec![assistant_message("Paused.", "stop")]).await;
-        let sent = harness.records.lock().unwrap().messages.last().unwrap().clone();
-        let review = harness.review_payloads.lock().unwrap().last().unwrap().1.clone();
-        let sent = pi_js_compat::js_json::to_value(&sent).unwrap()["content"].clone();
-        (
-            sent.as_string().unwrap().to_utf8_lossy(),
-            review["unansweredContinue"].clone(),
-        )
-    };
-    let generic = |text: &str| text.contains(GENERIC_GOAL_CONTINUATION);
-
-    let (first, review) = stop().await;
-    assert!(generic(&first) && review.is_null(), "{first} {review:?}");
-
-    let (second, review) = stop().await;
-    assert!(!generic(&second), "{second}");
-    assert!(
-        second.contains("1 time(s)") && second.contains("not evidence"),
-        "{second}"
-    );
-    assert_eq!(
-        review,
-        json!({"instructions": GENERIC_GOAL_CONTINUATION, "idleTurns": 1})
-    );
-
-    let (third, review) = stop().await;
-    assert!(!generic(&third) && third != second, "{third}");
-    assert_eq!(review["idleTurns"], json!(2));
-
-    harness.run_tool_result("read").await;
-    let (after_work, review) = stop().await;
-    assert!(generic(&after_work) && review.is_null(), "{after_work} {review:?}");
-}
-
 #[tokio::test]
 async fn status_and_clear_report_and_remove_the_goal() {
     let harness = harness(
@@ -624,6 +575,170 @@ async fn session_goal_reports_permanent_provider_error_when_retry_disabled() {
     })
     .await
     .expect("goal skip status appears after permanent provider error with retry disabled");
+    session.dispose();
+}
+
+/// The review lists the child agents with this tool, also between two turns of the model.
+fn list_agents_extension() -> pi_coding_agent::core::extensions::ExtensionFactory {
+    Arc::new(|api| {
+        api.register_tool(pi_coding_agent::core::extensions::types::ToolDefinition {
+            name: "list_agents".into(),
+            label: "List agents".into(),
+            description: "List agents".into(),
+            prompt_snippet: None,
+            prompt_guidelines: None,
+            approval_required: None,
+            approval_kind: None,
+            parameters: serde_json::json!({"type":"object","properties":{"parentId":{"type":"string"}}}),
+            render_shell: None,
+            prepare_arguments: None,
+            prepare_execution: None,
+            execution_mode: None,
+            execute: Arc::new(|_, _, _, _, _| {
+                let mut result = AgentToolResult::text("[]");
+                result.details = Some(json!({"agents": []}));
+                Box::pin(async move { Ok(result) })
+            }),
+            render_call: None,
+            render_result: None,
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
+}
+
+/// Answers `continue` to the first reviews, then pauses. Records each payload.
+fn continue_until_review(
+    last: usize,
+    payloads: &Arc<Mutex<Vec<pi_js_compat::js_json::JsObject>>>,
+) -> GoalSupervisorReview {
+    let payloads = Arc::clone(payloads);
+    Arc::new(move |input| {
+        let mut payloads = payloads.lock().unwrap();
+        payloads.push(input.payload.clone());
+        let decision = if payloads.len() < last {
+            GoalSupervisorResponse::Continue {
+                display_id: None,
+                instructions: GENERIC_GOAL_CONTINUATION.into(),
+                reason: "work remains".into(),
+            }
+        } else {
+            GoalSupervisorResponse::Pause {
+                display_id: None,
+                reason: "test ends".into(),
+            }
+        };
+        Box::pin(async move { Ok(decision) })
+    })
+}
+
+fn supervisor_messages(session: &pi_coding_agent::core::agent_session::AgentSession) -> Vec<String> {
+    let messages = session.messages();
+    let supervisor = messages.iter().filter_map(|message| match message {
+        pi_agent_core::agent::AgentMessage::Custom(custom) if custom["customType"] == json!("supervisor") => {
+            Some(custom["content"].as_string()?.to_utf8_lossy())
+        }
+        _ => None,
+    });
+    supervisor.collect()
+}
+
+/// Vermintide Reference, 2026-12-22: 54 identical continues in seven minutes, then a pause.
+/// Pi Rust, 2026-12-31: the `list_agents` call of the review itself counted as work.
+#[tokio::test]
+async fn a_continue_that_produced_no_work_is_not_repeated() {
+    use pi_ai::providers::faux::{
+        FauxAssistantMessageOptions, RegisterFauxProviderOptions, faux_assistant_message, faux_provider, faux_text,
+        faux_tool_call,
+    };
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::bundled_extensions::goal::goal_state::{create_goal, save_goal};
+    use pi_coding_agent::core::agent_session::PromptOptions;
+    use pi_coding_agent::core::resource_loader::InlineExtension;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let cwd: JsString = directory.path().to_str().unwrap().into();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory([(
+        "faux",
+        serde_json::json!({"type":"api_key","key":"test-key"}),
+    )]))
+    .unwrap();
+    crate::shared_scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let payloads = Arc::new(Mutex::new(Vec::new()));
+    let goal = goal_extension_factory(GoalExtensionOptions {
+        review_goal: Some(continue_until_review(5, &payloads)),
+    });
+    let inline = |path: &str, factory| InlineExtension::Factory {
+        extension_path: Some(path.into()),
+        factory,
+    };
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(registry),
+        model: faux.get_model(None),
+        session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+        extension_factories: vec![
+            inline("<inline:goal>", goal),
+            inline("<inline:agents>", list_agents_extension()),
+        ],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    session.bind_extensions(Default::default()).await.unwrap();
+    let context = session.extension_runner().create_context();
+    save_goal(
+        &context.session_manager().unwrap(),
+        &create_goal("Ship it".into(), &cwd),
+    )
+    .unwrap();
+
+    let call = |name: &str, arguments: Value| faux_tool_call(name, arguments.as_object().unwrap().clone(), None);
+    let reply = |content| faux_assistant_message(content, FauxAssistantMessageOptions::default()).into();
+    let end_turn = || call("end_turn", json!({"reason": "Everything waits."}));
+    faux.set_responses(vec![
+        reply(vec![faux_text("Everything waits."), end_turn()]),
+        reply(vec![end_turn()]),
+        reply(vec![end_turn()]),
+        reply(vec![call("ls", json!({"path": "."}))]),
+        reply(vec![end_turn()]),
+        reply(vec![end_turn()]),
+    ]);
+    session
+        .prompt("Work on the goal", PromptOptions::default())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while payloads.lock().unwrap().len() < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("five reviews");
+
+    let sent = supervisor_messages(&session);
+    let expected = [
+        GENERIC_GOAL_CONTINUATION,
+        "1 time(s)",
+        "2 time(s)",
+        GENERIC_GOAL_CONTINUATION,
+    ];
+    assert_eq!(sent.len(), expected.len(), "{sent:#?}");
+    for (sent_text, expected) in sent.iter().zip(expected) {
+        assert!(sent_text.contains(expected), "{expected}: {sent:#?}");
+    }
+    let idle_turns: Vec<_> = payloads
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|payload| payload.get("unansweredContinue").map(|sent| sent["idleTurns"].clone()))
+        .collect();
+    assert_eq!(idle_turns, [None, Some(json!(1)), Some(json!(2)), None, Some(json!(1))]);
     session.dispose();
 }
 

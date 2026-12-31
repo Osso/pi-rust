@@ -490,11 +490,11 @@ fn register_goal_session_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime
 
 fn register_agent_goal_handlers(
     pi: &ExtensionApi,
-    review_goal: &GoalEvidenceReview,
+    evidence: &GoalReviewEvidenceController,
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), String> {
     register_goal_agent_start(pi, runtime)?;
-    register_goal_agent_end(pi, review_goal, runtime)?;
+    register_goal_agent_end(pi, evidence, runtime)?;
     register_goal_before_agent_start(pi, runtime)
 }
 
@@ -518,15 +518,16 @@ fn register_goal_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) 
 
 fn register_goal_agent_end(
     pi: &ExtensionApi,
-    review_goal: &GoalEvidenceReview,
+    evidence: &GoalReviewEvidenceController,
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), String> {
-    let review_goal = Arc::clone(review_goal);
+    let evidence = evidence.clone();
     let runtime = runtime.clone();
     pi.on_agent_end(move |event: AgentEndEvent, ctx: ExtensionContext| {
-        let review_goal = Arc::clone(&review_goal);
+        let evidence = evidence.clone();
         let runtime = runtime.clone();
         Box::pin(async move {
+            evidence.record_ended_turn(&ctx.session_manager()?.get_session_id(), &event.messages);
             if event.session_continuation.is_some() || completion_wait_holds_agent_end(&ctx, &runtime)? {
                 return Ok(None);
             }
@@ -538,7 +539,7 @@ fn register_goal_agent_end(
                     run_scheduled_goal_agent_end(ScheduledGoalAgentEndOptions {
                         event,
                         ctx: ctx.clone(),
-                        review_goal,
+                        review_goal: evidence.review,
                         scheduler: runtime.scheduler.clone(),
                         empty_response_scheduler: runtime.empty_response_scheduler.clone(),
                         apply_decision: Arc::clone(&runtime.apply_decision),
@@ -697,7 +698,7 @@ pub fn install_goal_extension(pi: &ExtensionApi, options: GoalExtensionOptions) 
     let runtime = create_goal_extension_runtime(pi, &evidence.review, &evidence, status);
     register_manage_goal(pi, &evidence.review, &evidence, &runtime)?;
     register_session_goal_handlers(pi, &evidence, &runtime).map_err(HandlerError::new)?;
-    register_agent_goal_handlers(pi, &evidence.review, &runtime).map_err(HandlerError::new)?;
+    register_agent_goal_handlers(pi, &evidence, &runtime).map_err(HandlerError::new)?;
     register_goal_command(pi, &runtime).map_err(HandlerError::new)?;
     runtime
         .mission

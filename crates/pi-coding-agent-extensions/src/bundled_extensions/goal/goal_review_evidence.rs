@@ -1,5 +1,6 @@
 //! Port of `packages/coding-agent/extensions/goal/src/goal-review-evidence.ts`.
 
+use pi_agent_core::agent::types::AgentMessage;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::HashMap;
@@ -45,7 +46,7 @@ struct SentContinue {
     instructions: JsString,
     /// Consecutive earlier continues that the session answered without work.
     idle_turns: usize,
-    /// The session called a tool other than `end_turn` since.
+    /// The model called a tool other than `end_turn` since.
     worked: bool,
 }
 
@@ -324,10 +325,6 @@ impl GoalReviewEvidenceController {
 
     pub fn append_tool_result(&self, event: &ToolResultEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         append_end_turn_evidence(event, ctx)?;
-        let session_id = ctx.session_manager()?.get_session_id();
-        if event.tool_name.as_str() != "end_turn" {
-            self.record_work(&session_id);
-        }
         let Some(answers) = answered_questions_text(event) else {
             return Ok(());
         };
@@ -363,7 +360,15 @@ impl GoalReviewEvidenceController {
         Ok(())
     }
 
-    fn record_work(&self, session_id: &JsString) {
+    /// Reads the work from the messages of the ended turn: `tool_result` events also report the
+    /// tools that Pi calls itself, such as `list_agents` for each review.
+    pub fn record_ended_turn(&self, session_id: &JsString, messages: &[AgentMessage]) {
+        let worked = messages
+            .iter()
+            .any(|message| matches!(message, AgentMessage::ToolResult(result) if result.tool_name != "end_turn"));
+        if !worked {
+            return;
+        }
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(sent) = sessions
             .get_mut(session_id)
