@@ -42,7 +42,8 @@ impl AgentSession {
         let (result, resumed) = self
             .resume_after_manual_compaction(result, interrupts_turn, guard)
             .await;
-        *lock(&self.inner.interrupted_turn.abort_controller) = None;
+        // A second compaction can interrupt the resumed run and owns the slot then.
+        lock(&self.inner.interrupted_turn.abort_controller).take_if(|current| *current == controller_abort);
         let cancelled = !resumed && controller_abort.signal().aborted();
         // Shutdown also cancels the compaction, but then the turn continues at the next start.
         if cancelled && was_running_agent_turn && interrupts_turn && !self.inner.disposed.load(Ordering::SeqCst) {

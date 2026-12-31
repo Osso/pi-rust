@@ -510,6 +510,93 @@ async fn a_stop_between_manual_compaction_and_the_resumed_turn_prevents_that_tur
     fixture.session.dispose();
 }
 
+/// The first compaction returns while the second one, which interrupted its resumed turn, still runs.
+#[tokio::test]
+async fn a_stop_during_a_second_manual_compaction_of_the_same_turn_stops_that_turn() {
+    let probe = HoldToolProbe {
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        signal: Arc::new(Mutex::new(None)),
+    };
+    let second_started = Arc::new(tokio::sync::Notify::new());
+    let second_release = Arc::new(tokio::sync::Notify::new());
+    let compactions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let compaction = hold_tool_compaction_factory(&probe, false);
+    let (hook_started, hook_release) = (Arc::clone(&second_started), Arc::clone(&second_release));
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let (started, release) = (Arc::clone(&hook_started), Arc::clone(&hook_release));
+        let compactions = Arc::clone(&compactions);
+        api.on_compaction(move |_: CompactionEvent, _: ExtensionContext| {
+            let (started, release) = (Arc::clone(&started), Arc::clone(&release));
+            let second = compactions.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1;
+            Box::pin(async move {
+                if second {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Ok(None)
+            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .unwrap();
+        compaction(api)
+    });
+    let fixture = hold_tool_fixture(factory, true).await;
+    let mut responses = vec![hold_tool_response(), hold_tool_response()];
+    responses.push(faux_assistant_message("resumed", Default::default()).into());
+    fixture.faux.set_responses(responses);
+    let deadline = std::time::Duration::from_secs(5);
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    tokio::time::timeout(deadline, probe.started.notified()).await.unwrap();
+    let session = fixture.session.clone();
+    let first = tokio::spawn(async move { session.compact(None).await.map(|_| ()) });
+    tokio::time::timeout(deadline, probe.started.notified())
+        .await
+        .expect("the turn resumed");
+    let session = fixture.session.clone();
+    let second = tokio::spawn(async move { session.compact(None).await.map(|_| ()) });
+    tokio::time::timeout(deadline, second_started.notified()).await.unwrap();
+    let _ = tokio::time::timeout(deadline, first)
+        .await
+        .expect("the first compaction returned");
+
+    fixture.session.interrupt_turn().await.unwrap();
+    second_release.notify_one();
+
+    let stopped = tokio::time::timeout(deadline, second)
+        .await
+        .expect("the second compaction ended");
+    assert_eq!(
+        stopped.unwrap().unwrap_err().message().to_utf8_lossy(),
+        "Compaction cancelled"
+    );
+    settle_turn(prompt).await;
+    assert_eq!(
+        fixture.faux.state().lock().unwrap().call_count,
+        2,
+        "must not resume the stopped turn"
+    );
+    let entries = serde_json::to_value(fixture.session.session_manager().get_entries()).unwrap();
+    assert_eq!(
+        entries.as_array().unwrap().last().unwrap()["customType"],
+        "turn_stopped"
+    );
+    fixture.session.dispose();
+}
+
+fn hold_tool_response() -> pi_ai::providers::faux::FauxResponseStep {
+    let call = pi_ai::providers::faux::faux_tool_call(
+        "hold",
+        pi_js_compat::js_json::JsObject::new(),
+        Some("hold-call".into()),
+    );
+    let options = FauxAssistantMessageOptions {
+        stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+        ..Default::default()
+    };
+    faux_assistant_message(vec![call], options).into()
+}
+
 #[tokio::test]
 async fn idle_wait_follows_the_interrupted_turn_into_manual_compaction() {
     let probe = HoldToolProbe {
