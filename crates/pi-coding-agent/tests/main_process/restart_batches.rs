@@ -244,7 +244,7 @@ fn rpc_abort_cancels_the_bash_job_a_restored_batch_adopted() {
     let interrupted = interrupt_running_bash_call(&fixture, 0);
     let session_id = interrupted.state["sessionId"].as_str().expect("session ID");
     let mut reopened = spawn_rpc(&fixture, &["--session", session_id]);
-    wait_for_restored_call_start(&reopened);
+    wait_for_adopted_job(&reopened);
     reopened.send(json!({"id": "abort", "type": "abort"}));
     expect_confirmed_abort(&reopened, "abort");
     interrupted.assert_adopted_job_was_cancelled(&fixture);
@@ -265,7 +265,7 @@ fn rpc_switch_away_cancels_the_bash_job_a_restored_batch_adopted() {
     let session_a = interrupted.state["sessionFile"].clone();
     rpc.send(json!({"id": "to_a", "type": "switch_session", "sessionPath": session_a}));
     assert_eq!(rpc.response("to_a")["success"], true);
-    wait_for_restored_call_start(&rpc);
+    wait_for_adopted_job(&rpc);
     rpc.send(json!({"id": "to_b", "type": "switch_session", "sessionPath": session_b}));
     expect_confirmed_abort(&rpc, "to_b");
     interrupted.assert_adopted_job_was_cancelled(&fixture);
@@ -314,6 +314,13 @@ fn wait_for_restored_call_start(rpc: &RpcProcess) {
     rpc.wait_for_frame("restored t_slow", |frame| {
         frame["type"] == "tool_execution_start" && frame["toolCallId"] == "t_slow"
     });
+}
+
+/// No frame reports the adoption, which follows the start event within milliseconds. An abort
+/// before it leaves the job running, as specified, so the abort tests wait longer than that.
+fn wait_for_adopted_job(rpc: &RpcProcess) {
+    wait_for_restored_call_start(rpc);
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 impl RunningBashCall {
