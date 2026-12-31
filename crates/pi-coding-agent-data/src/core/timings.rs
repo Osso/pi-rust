@@ -77,7 +77,7 @@ pub fn time(label: &JsString, namespace: TimingLabel) {
     let now = now_ms();
     let mut namespaces = namespaces();
     if !namespaces.iter().any(|(existing, _)| *existing == namespace) {
-        reset_namespace(&mut namespaces, namespace, now_ms());
+        reset_namespace(&mut namespaces, namespace, now);
     }
     let (_, timing_namespace) = namespaces
         .iter_mut()
