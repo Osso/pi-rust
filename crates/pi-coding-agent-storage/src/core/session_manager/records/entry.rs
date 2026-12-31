@@ -170,7 +170,7 @@ impl SessionEntry {
         }
     }
 
-    pub(crate) fn custom_type(&self) -> Option<&JsString> {
+    pub fn custom_type(&self) -> Option<&JsString> {
         match self {
             Self::Known(KnownSessionEntry::Custom(entry)) => Some(&entry.custom_type),
             Self::Unknown(object) if self.entry_type() == "custom" => object.get("customType")?.as_string(),

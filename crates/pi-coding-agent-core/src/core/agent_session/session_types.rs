@@ -219,6 +219,9 @@ pub struct PromptOptions {
     pub on_user_message_prepared: Option<UserMessagePreparedCallback>,
 }
 
+/// Saved after a user stop ended a turn.
+pub(super) const STOPPED_TURN_ENTRY: &str = "turn_stopped";
+
 /// How the first turn of a session that was just opened starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenedSessionWork {

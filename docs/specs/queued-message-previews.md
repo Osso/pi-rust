@@ -31,7 +31,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - `interactive_mode::ui_tests::coordination_and_relocation::hidden_coordination_queue_keeps_user_input_and_delivery_intact`: real UI/session integration.
 - `interactive_mode::ui_tests::coordination_and_relocation::local_follow_up_preview_never_takes_a_sender_from_its_text`: editor follow-up vs extension follow-up rows while streaming.
 
-- `server_daemon::queued_question_restart::accepted_messages_reach_the_model_after_a_daemon_restart`, `an_aborted_queue_stays_empty_after_a_daemon_restart`: real daemon and provider requests.
+- `server_daemon::queued_question_restart::accepted_messages_reach_the_model_after_a_daemon_restart`, `an_aborted_turn_and_its_queue_stay_stopped_after_a_daemon_restart`: real daemon and provider requests.
 - `pi-coding-agent-storage::core::session_history::queued::tests`: delivery matching, clearing, fork, age and compaction.
 
 ## Known gaps (current cycle)

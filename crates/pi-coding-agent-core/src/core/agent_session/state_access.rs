@@ -97,13 +97,27 @@ impl AgentSession {
     }
 
     /// The work of a session that was just opened, if it has any. Consumes the extension request.
+    /// After a stopped turn only an accepted message starts work.
     pub fn take_opened_session_work(&self) -> Option<OpenedSessionWork> {
         let prompt = self.lock_opened_session_prompt().take();
         self.restore_queued_messages();
-        if should_continue_interrupted_session(&self.messages()) || self.pending_message_count() > 0 {
+        if self.pending_message_count() > 0 {
+            return Some(OpenedSessionWork::InterruptedTurn);
+        }
+        if self.last_turn_was_stopped() {
+            return None;
+        }
+        if should_continue_interrupted_session(&self.messages()) {
             return Some(OpenedSessionWork::InterruptedTurn);
         }
         prompt.map(OpenedSessionWork::Prompt)
+    }
+
+    fn last_turn_was_stopped(&self) -> bool {
+        lock(&self.inner.session_manager)
+            .branch_from_leaf(None)
+            .take_while(|entry| entry.entry_type() != "message")
+            .any(|entry| entry.custom_type().is_some_and(|found| *found == STOPPED_TURN_ENTRY))
     }
 
     pub async fn run_opened_session_work(&self, work: OpenedSessionWork) -> Result<(), AgentSessionError> {

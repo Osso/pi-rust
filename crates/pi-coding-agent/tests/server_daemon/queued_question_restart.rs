@@ -140,7 +140,7 @@ async fn accepted_messages_reach_the_model_after_a_daemon_restart() {
 }
 
 #[tokio::test]
-async fn an_aborted_queue_stays_empty_after_a_daemon_restart() {
+async fn an_aborted_turn_and_its_queue_stay_stopped_after_a_daemon_restart() {
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
@@ -151,6 +151,12 @@ async fn an_aborted_queue_stays_empty_after_a_daemon_restart() {
     let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
     let state = worker_rpc(&mut client, &restored, json!({"type":"get_state"})).await;
     assert_eq!(state["pendingMessageCount"], 0, "{state}");
+    assert_eq!(state["isStreaming"], false, "{state}");
+    worker_rpc(&mut client, &restored, json!({"type":"prompt","message":"Next."})).await;
+    let (_request, context) = provider.request().await;
+    let context = context.to_string();
+    assert!(context.contains("Next."));
+    assert_eq!(context.matches(TRIGGER).count(), 0);
     drop(client);
     fixture.stop(&mut server).await;
 }

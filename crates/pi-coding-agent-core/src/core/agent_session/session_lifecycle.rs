@@ -159,7 +159,8 @@ impl AgentSession {
             .expect("the session owns the settlement sender");
     }
 
-    /// Aborts the current operation and waits for the agent to become idle.
+    /// Aborts the current operation and waits for the agent to become idle. A turn that this ends
+    /// stays ended when the session opens again.
     pub async fn abort(&self) -> Result<(), AgentSessionError> {
         self.cancel_supervisor_review();
         self.record_cleared_queue()?;
@@ -167,7 +168,11 @@ impl AgentSession {
         lock(&self.inner.follow_up_messages).clear();
         self.inner.agent.clear_all_queues();
         self.emit_queue_update();
+        let ends_turn = self.has_active_dispatch() || self.is_streaming();
         self.stop_agent_run().await;
+        if ends_turn {
+            lock(&self.inner.session_manager).append_custom_entry(&STOPPED_TURN_ENTRY.into(), None)?;
+        }
         Ok(())
     }
 
