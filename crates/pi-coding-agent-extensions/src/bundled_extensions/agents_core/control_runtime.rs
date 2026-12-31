@@ -328,7 +328,7 @@ pub fn request_agent_steering(
     binding: &AgentSteeringRuntimeBinding,
     runtime_handles: Option<&MultiAgentRuntimeHandles>,
 ) -> Result<AgentSteeringRequestResult, HandlerError> {
-    let (current, authority) = match resolve_steering_target(store, params, binding)? {
+    let (current, authority) = match read_steering_target(store, params, binding)? {
         Ok(target) => target,
         Err(rejection) => return Ok(*rejection),
     };
@@ -360,8 +360,8 @@ pub fn request_agent_steering(
     }
 }
 
-fn resolve_steering_target(
-    store: &MultiAgentStore,
+fn read_steering_target(
+    store: &Arc<MultiAgentStore>,
     params: &AgentSteeringRequest,
     binding: &AgentSteeringRuntimeBinding,
 ) -> Result<Result<(AgentSnapshot, SteeringAuthority), Box<AgentSteeringRequestResult>>, HandlerError> {
@@ -509,13 +509,13 @@ pub async fn steer_agent(
 }
 
 async fn steer_project_child(
-    store: &MultiAgentStore,
+    store: &Arc<MultiAgentStore>,
     params: &AgentSteeringRequest,
     binding: &AgentSteeringRuntimeBinding,
     host: &JsString,
     rpc: &crate::core::extensions::types::WorkerRpc,
 ) -> Result<AgentSteeringRequestResult, HandlerError> {
-    let (agent, authority) = match resolve_steering_target(store, params, binding)? {
+    let (agent, authority) = match read_steering_target(store, params, binding)? {
         Ok(target) => target,
         Err(rejection) => return Ok(*rejection),
     };
