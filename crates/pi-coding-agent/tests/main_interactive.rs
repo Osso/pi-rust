@@ -412,6 +412,8 @@ fn spawn_pty_command(
         .arg("-qefc")
         .arg(command_line)
         .env_remove("PI_CODING_AGENT_DIR")
+        // `script` runs the command in this shell; a service account can have `nologin`.
+        .env("SHELL", "/bin/sh")
         .arg("/dev/null")
         .current_dir(&fixture.work)
         .stdin(Stdio::piped())
