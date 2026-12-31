@@ -8,6 +8,7 @@ pub(super) fn start_prompt(
     message: JsString,
     images: Option<Vec<pi_ai::types::ImageContent>>,
     streaming_behavior: Option<StreamingBehavior>,
+    source: InputSource,
 ) {
     state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
     let session = state.current_session();
@@ -15,7 +16,7 @@ pub(super) fn start_prompt(
     let options = PromptOptions {
         images,
         streaming_behavior,
-        source: Some(InputSource::Rpc),
+        source: Some(source),
         preflight_result: Some(acknowledge_prompt_on_preflight(
             state,
             id.clone(),

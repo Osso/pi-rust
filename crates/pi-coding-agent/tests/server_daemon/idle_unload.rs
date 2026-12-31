@@ -357,7 +357,7 @@ async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_p
     let sent = daemon_data(
         daemon_request(
             &mut client,
-            json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"wake prompt"}),
+            json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"wake prompt","automatic":true}),
         )
         .await,
     );
@@ -388,6 +388,10 @@ async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_p
     })
     .await
     .expect("woken turn settled");
+    let summary = session_summary(&mut client, &id).await.unwrap();
+    let transcript = std::fs::read_to_string(summary["sessionPath"].as_str().unwrap()).unwrap();
+    let wake = transcript.lines().find(|line| line.contains("wake prompt")).unwrap();
+    assert!(wake.contains(r#""inputSource":"extension""#), "{wake}");
     drop(client);
     fixture.stop(&mut server).await;
 }

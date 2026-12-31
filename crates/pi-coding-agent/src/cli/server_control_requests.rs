@@ -36,6 +36,13 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
         context.fail("invalid_request", "sessionId is required");
         return Ok(());
     };
+    let mut prompt = JsObject::new();
+    prompt.insert("type".into(), JsValue::String("prompt".into()));
+    prompt.insert("message".into(), JsValue::String(message));
+    prompt.insert("streamingBehavior".into(), JsValue::String("followUp".into()));
+    if let Some(automatic) = context.frame.get("automatic") {
+        prompt.insert("automatic".into(), automatic.clone());
+    }
     let live_response = {
         let activity = crate::cli::server_daemon::lock_session_activity().await;
         if let Some(worker) = find_worker(context.state, &session_id) {
@@ -43,7 +50,7 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
                 context.fail("not_managed", "Tool sessions do not take control commands");
                 return Ok(());
             }
-            Some(send_prompt_to_worker(&worker, message.clone(), activity).await?)
+            Some(rpc_during_activity(&worker, prompt.clone(), activity).await?)
         } else {
             None
         }
@@ -55,7 +62,7 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
             Ok(true) => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
                 Ok(worker) => {
                     let activity = crate::cli::server_daemon::lock_session_activity().await;
-                    send_prompt_to_worker(&worker, message, activity).await?
+                    rpc_during_activity(&worker, prompt, activity).await?
                 }
                 Err(error) => {
                     eprintln!(
@@ -90,18 +97,6 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
     }
     context.respond(JsValue::object([("sessionId", JsValue::String(session_id))]));
     Ok(())
-}
-
-async fn send_prompt_to_worker(
-    worker: &SharedWorker,
-    message: JsString,
-    activity: tokio::sync::MutexGuard<'static, ()>,
-) -> Result<JsValue, JsString> {
-    let mut prompt = JsObject::new();
-    prompt.insert("type".into(), JsValue::String("prompt".into()));
-    prompt.insert("message".into(), JsValue::String(message));
-    prompt.insert("streamingBehavior".into(), JsValue::String("followUp".into()));
-    rpc_during_activity(worker, prompt, activity).await
 }
 
 /// Stops the worker cleanly and reopens its session. A clean stop is not a crash, so repeated

@@ -760,6 +760,69 @@ fn rpc_empty_follow_up_is_rejected_but_an_image_only_follow_up_queues() {
     assert_eq!(code, 0, "{error}");
 }
 
+/// An alert relay or a client that writes a prompt itself does not speak with the user's rank.
+#[test]
+fn rpc_automatic_messages_are_not_stored_as_the_users_words() {
+    let mut s = Session::start();
+    for (id, automatic) in [("typed", json!(null)), ("alert", json!(true))] {
+        let mut prompt = json!({"id":id,"type":"prompt","message":format!("{id} text")});
+        if automatic == true {
+            prompt["automatic"] = automatic;
+        }
+        let accepted = s.command(prompt);
+        assert_eq!(accepted["success"], true, "{accepted}");
+        s.settled();
+    }
+    for kind in ["prompt", "steer", "follow_up"] {
+        let refused = s.command(json!({"id":"bad","type":kind,"message":"text","automatic":"yes"}));
+        assert_eq!(refused["success"], false, "{refused}");
+    }
+
+    let entries = s.command(json!({"id":"entries","type":"get_entries"}));
+    let sources = entries["data"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["message"]["role"] == "user")
+        .map(|entry| entry["message"]["inputSource"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(sources, [json!("rpc"), json!("extension")]);
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_refused_relocation_keeps_the_queued_message() {
+    let mut s = Session::start();
+    let fixture = write_long_session_fixture(&s);
+    let cwd = s.root.path().join("cwd");
+    let default_file = |cwd: &std::path::Path| {
+        let directory = pi_coding_agent::core::session_manager::get_default_session_dir(
+            &cwd.to_str().unwrap().into(),
+            Some(&s.root.path().join("agent").to_str().unwrap().into()),
+        )
+        .unwrap();
+        std::path::PathBuf::from(directory.to_utf8_lossy()).join(fixture.file_name().unwrap())
+    };
+    let other = cwd.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let (current, occupied) = (default_file(&cwd), default_file(&other));
+    std::fs::copy(&fixture, &current).unwrap();
+    std::fs::write(&occupied, "another session").unwrap();
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":current}));
+    assert_eq!(switched["success"], true, "{switched}");
+    let queued = s.command(json!({"id":"queue","type":"follow_up","message":"keep this message"}));
+    assert_eq!(queued["success"], true, "{queued}");
+
+    let refused = s.command(json!({"id":"refused","type":"set_cwd","cwd":"other"}));
+
+    assert_eq!(refused["success"], false, "{refused}");
+    let state = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(state["data"]["pendingMessageCount"], 1, "{state}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
 /// pi server keys browser use, computer use and local network by transcript path, so a
 /// relocation reports the session's transcript path once the session is rebound.
 #[test]

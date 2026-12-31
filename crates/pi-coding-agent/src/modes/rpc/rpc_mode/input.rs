@@ -422,8 +422,18 @@ fn core_user_message(
     Ok((message, images))
 }
 
+/// A program marks its own text with `automatic`, so that it does not count as the user's words.
+fn message_source(command: &JsValue, tag: &str) -> Result<InputSource, CallbackError> {
+    match command.get("automatic") {
+        None | Some(JsValue::Bool(false)) => Ok(InputSource::Rpc),
+        Some(JsValue::Bool(true)) => Ok(InputSource::Extension),
+        Some(_) => Err(CallbackError::new(format!("{tag}.automatic must be a boolean"))),
+    }
+}
+
 async fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Result<(), CallbackError> {
     let (message, images) = core_user_message(command, "prompt", false)?;
+    let source = message_source(command, "prompt")?;
     let streaming = command
         .get("streamingBehavior")
         .map(|_| {
@@ -446,6 +456,7 @@ async fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Resu
         message,
         images,
         streaming.map(to_session_streaming_behavior),
+        source,
     );
     Ok(())
 }
@@ -539,16 +550,13 @@ async fn dispatch_prompting(
     match tag {
         "steer" | "follow_up" => {
             let (message, images) = core_user_message(command, tag, true)?;
+            let source = message_source(command, tag)?;
             crate::core::extensions::types::refresh_worker_resume_schedule(&session.session_id()).await?;
             let images = images.as_deref();
             if tag == "steer" {
-                session
-                    .steer_from(&message, images, pi_ai::types::InputSource::Rpc)
-                    .await?;
+                session.steer_from(&message, images, source).await?;
             } else {
-                session
-                    .follow_up_from(&message, images, pi_ai::types::InputSource::Rpc)
-                    .await?;
+                session.follow_up_from(&message, images, source).await?;
             }
         }
         "abort" => {
