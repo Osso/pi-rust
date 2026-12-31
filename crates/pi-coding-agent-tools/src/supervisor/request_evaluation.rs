@@ -6,7 +6,7 @@ use crate::core::session_control_db::{
 };
 use crate::supervisor::mail::send_supervisor_reply;
 use crate::supervisor::service::{RunSupervisorRequestInput, SupervisorEvaluator, run_supervisor_request};
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
 pub const GENERIC_GOAL_CONTINUATION: &str =
     "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text.";
