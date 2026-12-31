@@ -398,7 +398,7 @@ async fn project_mailbox_routes_a_remote_childs_question_to_its_direct_parent_ag
     .unwrap();
     queue_imported_parent_request(&host, true);
     let worker = drain_parent_request(root.path(), &state, &host).await;
-    let rows = list_runtime_mailbox_messages(private).unwrap();
+    let rows = list_runtime_mailbox_messages(&private).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].recipient.session_id, "foreman-session");
     assert_eq!(rows[0].recipient.agent_id, Some("agent_277".into()));

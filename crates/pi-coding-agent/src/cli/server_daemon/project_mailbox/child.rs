@@ -132,7 +132,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let origin: JsString = dir.path().join("origin.sqlite").to_str().unwrap().into();
         let target: JsString = dir.path().join("target.sqlite").to_str().unwrap().into();
-        let host = "target".into();
+        let host: JsString = "target".into();
         seed_child(&target);
         let answer = js_json!({"type":"ask_questions_answer","requestId":"q1","answers":{"Q":"A"}});
         let id = remote_question_answer_id(&"ask_questions:agent_1:q1".into(), true);
