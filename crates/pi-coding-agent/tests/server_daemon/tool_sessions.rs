@@ -275,6 +275,31 @@ print('identity:', pid, reply.get('sessionId'), reply['status'])"#;
     );
 }
 
+/// A `host=` call runs in a tool session: a process that it leaves behind continues there too.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_process_that_outlives_its_tool_session_call_continues() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let output = fixture.path("work/outlived");
+    let code = format!(
+        "cli.command('/bin/sh', '-c', 'sleep 2; echo done > {}').spawn()",
+        output.display()
+    );
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":code}});
+    let result = worker_rpc(&mut client, &tool, call).await;
+    assert!(!output.exists(), "the call waited for the process: {result}");
+    let written = tokio::time::timeout(Duration::from_secs(10), async {
+        while !output.exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    assert!(written.await.is_ok(), "the process ended with its call: {result}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// Python that marks `started`, runs past any short auto-detach delay, then prints `remote-pyrun-done`.
 fn slow_pyrun_code(started: &Path) -> String {
     let started = serde_json::to_string(started).unwrap();
