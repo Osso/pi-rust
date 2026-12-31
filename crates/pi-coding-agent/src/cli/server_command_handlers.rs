@@ -423,15 +423,17 @@ fn with_machine_entries(
     };
     let mut tagged = local
         .into_iter()
-        .map(|mut entry| {
-            entry.insert("hostId".into(), JsValue::String(host_id.clone()));
-            entry
-        })
+        .map(|entry| with_host_id(entry, &host_id))
         .collect::<Vec<_>>();
     if !frame.contains_key("hostId") {
         tagged.extend(cached.into_iter().filter_map(|entry| entry.into_object()));
     }
     tagged
+}
+
+fn with_host_id(mut row: JsObject, host_id: &JsString) -> JsObject {
+    row.insert("hostId".into(), JsValue::String(host_id.clone()));
+    row
 }
 
 async fn handle_unload_session(context: &CommandContext<'_>) -> Result<(), JsString> {

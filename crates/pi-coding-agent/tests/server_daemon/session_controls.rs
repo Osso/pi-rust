@@ -87,18 +87,23 @@ async fn socket_resumes_only_listed_sessions_and_reports_stops() {
     let fixture = RealDaemonFixture::new();
     fixture.seed_ended_session("saved");
     fixture.seed_ended_session("archived");
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    fixture.set_server_settings(json!({"hub":host}));
     let (mut server, mut client) = fixture.start().await;
     let id = json!("saved");
     let saved = listed_session(&mut client, &id).await;
+    assert_eq!(saved["hostId"], host, "{saved}");
     assert_eq!(saved["status"], "ended", "{saved}");
     assert!(saved.get("endedBy").is_none(), "{saved}");
     assert_resume_refusals(&mut client, &id).await;
     let session = socket_data(&mut client, resume(&id)).await["session"].clone();
     assert_eq!(session["sessionId"], id, "{session}");
     assert_eq!(session["sessionPath"], saved["sessionPath"], "{session}");
+    assert_eq!(session, listed_session(&mut client, &id).await);
     let runtime = session["runtimeInstanceId"].as_str().expect("loaded runtime");
     let repeated = socket_data(&mut client, resume(&id)).await;
     assert_eq!(repeated["session"]["runtimeInstanceId"], runtime);
+    assert_eq!(repeated["session"], listed_session(&mut client, &id).await);
 
     socket_data(&mut client, runtime_command("unload_session", &session)).await;
     let unloaded = listed_session(&mut client, &id).await;

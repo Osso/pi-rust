@@ -59,13 +59,20 @@ pub(super) async fn resume_session(context: &CommandContext<'_>) -> Result<(), J
     let id = context.frame["sessionId"].as_string().expect("validated session ID");
     context.state.restoring.wait_for(id).await;
     let _activity = lock_session_activity().await;
-    let Some(session) = find_admin_session(context)? else {
+    let Some(mut session) = find_admin_session(context)? else {
         return Ok(());
     };
-    if session["status"].as_string().is_some_and(|status| status == "ended") {
+    let ended = session["status"].as_string().is_some_and(|status| status == "ended");
+    if ended {
         reopen_owned_session(context.state, id, None).await?;
-        return session_start::respond_started_session(context, id);
+        session = find_session_summary(context.state, id)?.ok_or("Started session is not in the session directory")?;
+    }
+    if let Some(hub) = context.state.hub.lock().expect("server hub lock").as_ref() {
+        session = with_host_id(session, &hub.host_id);
     }
     context.respond(object_with_entry("session", session));
+    if ended {
+        context.publish_updates();
+    }
     Ok(())
 }
