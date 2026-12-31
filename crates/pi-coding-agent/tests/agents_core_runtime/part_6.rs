@@ -525,6 +525,39 @@ async fn wait_slice_uses_latest_model_request_and_does_not_cancel_active_agents(
     waiting.await.unwrap();
 }
 
+/// Osso Lang 2026-12-29: three restarts during one wait made it last 52 minutes.
+#[tokio::test(start_paused = true)]
+async fn wait_slice_of_a_restored_wait_continues_from_the_request_that_made_the_call() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let requested_at = now.as_millis() as i64 - 24 * 60_000;
+    let call = json!({"role":"assistant","content":[{"type":"toolCall","id":"wait","name":"wait_agent","arguments":{}}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":requested_at});
+    SessionManager::open(&JsString::from(&test.session_path), None, None)
+        .unwrap()
+        .append_message(pi_js_compat::js_json::from_value(&call).unwrap())
+        .unwrap();
+    let (handles, runner, ctx) = wait_slice_fixture(&test, &store, None).await;
+    emit_event(&runner, json!({"type":"session_start","reason":"startup"})).await;
+    emit_event(&runner, json!({"type":"agent_start"})).await;
+    let signal = pi_js_compat::abort::AbortController::new();
+    let waiting = tokio::spawn({
+        let signal = signal.signal();
+        async move { wait_agents(&store, &handles, Some(signal), Some(&ctx)).await.unwrap() }
+    });
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_millis(60_000 + 1)).await;
+    tokio::task::yield_now().await;
+    let finished = waiting.is_finished();
+    signal.abort(None);
+    let result = waiting.await.unwrap();
+    assert!(finished, "the restart does not start the 25 minutes again");
+    assert_eq!(result.details.unwrap(), json!({"timedOut":true}));
+}
+
 /// A reopened session re-runs a restored `wait_agent` call before any model request; the run's
 /// start bounds that wait (agent_526 incident, 2026-12-16).
 #[tokio::test(start_paused = true)]

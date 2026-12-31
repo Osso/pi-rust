@@ -15,6 +15,8 @@ use crate::core::extensions::types::{
     ExtensionApi, ExtensionCommandContext, HandlerError, SessionShutdownEvent, SessionShutdownReason, ToolDefinition,
 };
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore};
+use crate::core::readonly_session_manager::ReadonlySessionManager;
+use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
 use crate::core::system_prompt::MAIN_SESSION_EXPLORE_PREFERENCE;
 
 use super::control_runtime::{
@@ -619,18 +621,30 @@ fn now_epoch_ms() -> i64 {
         .as_millis() as i64
 }
 
+fn latest_assistant_message_started_at(session: &ReadonlySessionManager) -> Option<i64> {
+    let parent = |entry: &SessionEntry| entry.parent_id().and_then(|id| session.get_entry(id));
+    std::iter::successors(session.get_leaf_entry(), parent).find_map(|entry| match entry.known().as_deref() {
+        Some(KnownSessionEntry::Message(message)) => match message.message.as_ref() {
+            pi_agent_core::AgentMessage::Assistant(assistant) => Some(assistant.timestamp as i64),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 fn register_wait_slice_hooks(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
-    // A run starts the slice too: a reopened session re-runs its restored tool calls, such as
-    // `wait_agent`, before it makes any model request.
+    // A reopened session re-runs its restored tool calls, such as `wait_agent`, before it makes any
+    // model request: their slice continues from the request that made the calls.
     let started = registration.runtime_handles.latest_model_request_started_at.clone();
     pi.on_agent_start(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
         let started = started.clone();
         Box::pin(async move {
             if !ctx.is_child_agent_runtime()? {
-                *started.lock().expect("model request start") = Some(now_epoch_ms());
+                let latest = latest_assistant_message_started_at(&ctx.session_manager()?);
+                *started.lock().expect("model request start") = Some(latest.unwrap_or_else(now_epoch_ms));
             }
             Ok(None)
         }) as crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>>
