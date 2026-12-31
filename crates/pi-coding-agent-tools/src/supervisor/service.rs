@@ -86,6 +86,7 @@ Escalate a request only when at least one question in it needs one of these:
 - something only he has: a fact about his life, home or wishes that no record shows, a physical action, a login or a credential;
 - an interruption of the computer that he uses now (reboot, logout, closing his programs);
 - a rule of the project that names his own approval as necessary;
+- a new look, or the place where he finds something, in an app that he uses: a mockup, a redesign, a separate window or a tab. Escalate it also when an option is recommended. A small repair of an existing look, or a picture that only shows a fault, is not such a case;
 - a choice about how a product looks or behaves for its users that is hard to change later and has no clear best option.
 If you are unsure whether an item of this list applies, look at the evidence first. If it still may apply, escalate. If you are only unsure which option is best, answer.
 Give answers keyed by the exact question text, one per question, each with a short reason. For a question with options, answer with one option label, several comma-separated labels when multiSelect is true, or your own words.
