@@ -81,10 +81,14 @@ pub(super) fn list(state: &ServerState) -> io::Result<JsValue> {
 }
 
 /// Whether `mailbox_send` can reach this main: running, still starting or wakeable.
-pub(super) fn target(state: &ServerState, payload: &JsValue) -> io::Result<JsValue> {
+/// The sender's own main is not such a target: its sub-agents at every depth share its private store.
+pub(super) fn target(state: &ServerState, sender: &JsString, payload: &JsValue) -> io::Result<JsValue> {
     let id = payload["sessionId"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+    if id == sender {
+        return Ok(JsValue::Bool(false));
+    }
     if host_main(state, id) || live_project_main(state, id) {
         return Ok(JsValue::Bool(true));
     }

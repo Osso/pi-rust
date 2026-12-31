@@ -1297,6 +1297,12 @@ async fn managed_main_reaches_an_unloaded_or_starting_host_main_once() {
         let unload = json!({"id":"unload","type":"unload_session","sessionId":id,
             "runtimeInstanceId":host["runtimeInstanceId"]});
         daemon_data(daemon_request(&mut client, unload).await);
+        let own = json!({"type":"call_tool","probe":{"method":"mailbox_target","payload":{"sessionId":"pilot"}}});
+        let own = daemon_rpc(&mut client, &project, own).await["response"]["data"].clone();
+        assert_eq!(
+            own["data"], false,
+            "sub-agents write to their own main in its store: {own}"
+        );
         let body = "project text for the sleeping host main";
         if starting {
             use pi_coding_agent::core::session_control_db::{ScheduledResume, schedule_resume};

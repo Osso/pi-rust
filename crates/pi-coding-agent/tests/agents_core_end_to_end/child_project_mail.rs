@@ -52,10 +52,14 @@ fn tool_call_message(name: &str, arguments: JsValue) -> pi_ai::providers::faux::
 async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     let ChildMail { texts, sends, .. } = send_from_child(|_| "sibling-main".into()).await;
     assert_eq!(texts, [JsString::from("Sent.")]);
-    assert_eq!(
-        sends,
-        [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
-    );
+    let [mail] = sends.as_slice() else {
+        panic!("one mail expected: {sends:?}")
+    };
+    assert_eq!(mail["recipientSessionId"], json!("sibling-main"));
+    let body = mail["body"].as_string().unwrap().to_utf8_lossy();
+    let (header, text) = body.split_once('\n').unwrap();
+    assert!(header.starts_with("[From sub-agent agent_"), "{header}");
+    assert_eq!(text, "status\nready");
 }
 
 /// Live 2026-12-17: WoO periodic audits addressing their own project main got

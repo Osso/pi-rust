@@ -39,7 +39,7 @@ pub(super) async fn deliver(
     let sender = message_sender_agent_or_empty(store, sender_id);
     let current_sender = current_message_sender_agent(store, &sender)?;
     let rpc = ctx.worker_rpc()?;
-    let mut payload = json!({"recipientSessionId":recipient,"body":params.message});
+    let mut payload = json!({"recipientSessionId":recipient,"body":body_with_sender(&sender, &params.message)});
     if let Some(host) = &params.to_host {
         payload["toHost"] = Value::String(host.clone());
     }
@@ -59,6 +59,19 @@ pub(super) async fn deliver(
         session_message_sent_text(params.to_host.as_ref()),
         json!({"agent":current_sender,"message":record}),
     ))
+}
+
+/// The daemon addresses the mail from the worker's main, so replies reach that main. Name the
+/// sub-agent in the text, or the recipient takes its words for those of the main.
+fn body_with_sender(sender: &AgentSnapshot, body: &JsString) -> JsString {
+    if sender.id == MAIN_THREAD_AGENT_ID {
+        return body.clone();
+    }
+    js_format!(
+        "[From sub-agent {} of this session; a reply goes to its main.]\n{}",
+        sender.id,
+        body
+    )
 }
 
 async fn send(rpc: Option<&WorkerRpc>, session: JsString, mut payload: Value) -> Result<(), JsString> {

@@ -256,7 +256,7 @@ async fn dispatch_project(
     match method {
         "mailbox_list" => project_mailbox::list(state),
         "mailbox_send" => project_mailbox::send(state, sender, &project, payload.clone()).await,
-        "mailbox_target" => project_mailbox::target(state, payload),
+        "mailbox_target" => project_mailbox::target(state, &sender, payload),
         "answer_user_question" => project_mailbox::answer_user_question(&sender, payload),
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",
