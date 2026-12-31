@@ -348,6 +348,12 @@ fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity) -> io::Resul
         }
         "start_session" => inject_start_session(frame, worker),
         "attach_session" | "stop_session" | "detach_session" => require_remote_session(frame),
+        "store_remote_grant" => {
+            require_remote_session(frame)?;
+            // A worker can only grant access to its own host.
+            frame.insert("grantorHostId".into(), JsValue::String(server_host_id()));
+            Ok(())
+        }
         "session_rpc" => {
             require_remote_session(frame)?;
             reject_private_rpc(frame)

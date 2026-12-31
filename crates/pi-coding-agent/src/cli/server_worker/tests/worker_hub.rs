@@ -250,6 +250,7 @@ async fn run_hub_scenario(state: &Arc<ServerState>, spoke: &FakeSpoke, root: &Pa
     relay.attach_tool().await;
     relay.call_tool().await;
     relay.start_child().await;
+    relay.grant_child_host_access().await;
     relay.attach_child().await;
     relay.prompt_and_read_reply().await;
     assert_refusals(&worker, &channel).await;
@@ -390,6 +391,19 @@ impl WorkerRelay<'_> {
         spoke_reply(self.state, self.spoke, &start, data, true);
         let event = hub_log_event_nth(self.root, "start_session", 2).await;
         assert_eq!(event["frame"]["data"]["session"]["sessionId"], js_json!("child"));
+    }
+
+    async fn grant_child_host_access(&self) {
+        self.send(js_json!({"type":"store_remote_grant","id":"child-grant","hostId":SPOKE,
+            "sessionId":"child","grantorHostId":"forged-host","token":"child-token"}))
+            .await;
+        let grant = wait_for_spoke_frame(self.spoke, "store_remote_grant", 1).await;
+        assert_eq!(grant["sessionId"], js_json!("child"));
+        assert_eq!(grant["grantorHostId"], js_json!(local_host()));
+        assert_eq!(grant["token"], js_json!("child-token"));
+        spoke_reply(self.state, self.spoke, &grant, js_json!({}), true);
+        let event = hub_log_event(self.root, "store_remote_grant").await;
+        assert_eq!(event["frame"]["success"], js_json!(true));
     }
 
     async fn attach_child(&self) {

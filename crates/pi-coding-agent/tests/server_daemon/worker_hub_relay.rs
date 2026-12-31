@@ -225,6 +225,21 @@ async fn channel_reply(
         .clone()
 }
 
+/// A hub daemon on host `target` with a link from host `origin`.
+async fn start_hub_linked_to_origin(
+    hub: &RealDaemonFixture,
+    allow_remote_execution: bool,
+) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+    hub.set_server_settings(json!({"hub":"target","allowRemoteExecution":allow_remote_execution}));
+    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "target").spawn().unwrap();
+    let socket = hub.path("runtime/pi/server.sock");
+    let mut link = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
+    let hello = json!({"type":"link_hello","version":1,"hostId":"origin","serverInstanceId":"origin-1"});
+    link.get_mut().write_all(format!("{hello}\n").as_bytes()).await.unwrap();
+    daemon_event(&mut link, |frame| frame["type"] == "link_hello_ack").await;
+    (server, link)
+}
+
 /// The reverse direction: a spoke worker's tool session on the hub is remote execution. The hub
 /// applies `allowRemoteExecution` and binds the grant the spoke daemon injected (live
 /// 2026-12-15: the hub dropped the grant, so browser use for the tool session was refused).
@@ -232,13 +247,7 @@ async fn channel_reply(
 async fn the_hub_admits_a_spoke_workers_tool_session_only_with_its_remote_grant() {
     use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
     let hub = RealDaemonFixture::new();
-    hub.set_server_settings(json!({"hub":"target","allowRemoteExecution":false}));
-    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "target").spawn().unwrap();
-    let socket = hub.path("runtime/pi/server.sock");
-    let mut link = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
-    let hello = json!({"type":"link_hello","version":1,"hostId":"origin","serverInstanceId":"origin-1"});
-    link.get_mut().write_all(format!("{hello}\n").as_bytes()).await.unwrap();
-    daemon_event(&mut link, |frame| frame["type"] == "link_hello_ack").await;
+    let (mut server, mut link) = start_hub_linked_to_origin(&hub, false).await;
     let grantee = Grantee {
         host_id: "origin".into(),
         session_id: "origin-session".into(),
@@ -257,6 +266,36 @@ async fn the_hub_admits_a_spoke_workers_tool_session_only_with_its_remote_grant(
     granted["grant"] = json!(token.to_utf8_lossy());
     let started = channel_reply(&mut link, "worker-1", granted).await;
     assert_eq!(started["success"], true, "{started}");
+    drop(link);
+    hub.stop(&mut server).await;
+}
+
+/// `spawn_agent` with `grantHostAccess`: the parent on a spoke starts a child on the hub and
+/// delivers a grant for its own host. The hub stores it only for that parent's child.
+#[tokio::test]
+async fn the_hub_stores_a_spoke_parents_grant_only_for_its_own_child() {
+    use pi_coding_agent::cli::server_remote_grants::RemoteGrantStore;
+    let hub = RealDaemonFixture::new();
+    let (mut server, mut link) = start_hub_linked_to_origin(&hub, true).await;
+    let start = json!({"id":"child","type":"start_session","hostId":"target","cwd":hub.path("work"),
+        "parent":{"hostId":"origin","sessionId":"origin-session","agentId":"agent_1"}});
+    let started = channel_reply(&mut link, "worker-1", start).await;
+    assert_eq!(started["success"], true, "{started}");
+    let child = started["data"]["session"]["sessionId"].as_str().unwrap().to_owned();
+    let grant = |id: &str, session: &str| {
+        json!({"id":id,"type":"store_remote_grant","hostId":"target","sessionId":session,
+            "grantorHostId":"origin","token":"child-token"})
+    };
+
+    let stored = channel_reply(&mut link, "worker-1", grant("own", &child)).await;
+    assert_eq!(stored["success"], true, "{stored}");
+    let held = RemoteGrantStore::new(hub.path("agent"))
+        .read_held_remote_grant(&child, &"origin".into())
+        .unwrap();
+    assert_eq!(held, Some("child-token".into()));
+
+    let refused = channel_reply(&mut link, "worker-1", grant("foreign", "other-session")).await;
+    assert_eq!(refused["error"]["code"], "not_allowed", "{refused}");
     drop(link);
     hub.stop(&mut server).await;
 }
