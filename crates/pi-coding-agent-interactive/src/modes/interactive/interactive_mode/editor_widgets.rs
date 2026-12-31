@@ -283,6 +283,11 @@ impl InteractiveMode {
     }
 
     pub(super) fn update_editor_border_color(&self) {
+        self.apply_editor_border_color();
+        self.ui.request_render();
+    }
+
+    pub(super) fn apply_editor_border_color(&self) {
         let editor = self.editor();
         let Ok(mut editor) = editor.try_borrow_mut() else {
             self.actions.borrow_mut().push_back(ModeAction::RefreshEditorBorder);
@@ -296,7 +301,6 @@ impl InteractiveMode {
         let style: pi_tui::components::text::StyleFn =
             Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color, text)));
         editor.set_border_color(style);
-        self.ui.request_render();
     }
 
     pub(super) fn render_widgets(&self) {

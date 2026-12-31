@@ -1,5 +1,11 @@
 use super::*;
 
+/// Between two rounds of the main loop while something happens.
+const ACTIVE_TICK: Duration = Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS);
+/// The same without activity: lets the processor sleep. Input and session events do not wait for it.
+const IDLE_TICK: Duration = Duration::from_millis(250);
+const IDLE_AFTER: Duration = Duration::from_secs(2);
+
 impl InteractiveMode {
     pub(super) fn subscribe_to_agent(self: &Rc<Self>) {
         if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
@@ -45,16 +51,27 @@ impl InteractiveMode {
         let mode = Rc::clone(&self);
         let input_consumer = tokio::task::spawn_local(async move { mode.consume_user_inputs().await });
 
+        let mut last_activity = Instant::now();
         loop {
-            tokio::select! {
+            let tick = if last_activity.elapsed() < IDLE_AFTER {
+                ACTIVE_TICK
+            } else {
+                IDLE_TICK
+            };
+            let ticked = tokio::select! {
                 Some(event) = event_receiver.recv() => {
                     self.handle_session_event(event);
+                    false
                 }
-                _ = self.drive_editor_autocomplete() => {}
-                () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}
-                _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
+                _ = self.drive_editor_autocomplete() => false,
+                () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => false,
+                () = self.ui.wait_for_input() => false,
+                _ = tokio::time::sleep(self.next_timer_poll_delay(tick)) => true,
+            };
+            let changed = self.poll_interactive_ui().await;
+            if changed || !ticked {
+                last_activity = Instant::now();
             }
-            self.poll_interactive_ui().await;
             if self.shutdown_requested.get() {
                 break;
             }
@@ -92,7 +109,8 @@ impl InteractiveMode {
         self.schedule_anthropic_subscription_auth_warning(None);
     }
 
-    async fn poll_interactive_ui(self: &Rc<Self>) {
+    /// Returns whether something asked for a render.
+    async fn poll_interactive_ui(self: &Rc<Self>) -> bool {
         self.ui
             .process_events_with_async(async || {
                 self.drain_actions().await;
@@ -102,14 +120,18 @@ impl InteractiveMode {
             .await;
         self.handle_terminal_errors();
         self.poll_timers();
+        self.apply_editor_border_color();
+        let changed = self.ui.has_pending_render();
+        // Not every change of the shown state asks for a render, so each round renders.
+        self.ui.request_render();
         self.ui
             .flush_pending_renders()
             .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
         self.poll_child_view_events();
         self.poll_multi_agent_updates();
-        self.update_editor_border_color();
         self.handle_ui_requests().await;
         self.drain_actions().await;
+        changed || self.ui.has_pending_render()
     }
 
     pub(super) async fn consume_user_inputs(&self) {

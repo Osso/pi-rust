@@ -9,7 +9,6 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 #[cfg(unix)]
 use std::sync::mpsc::channel;
@@ -85,6 +84,10 @@ pub trait Terminal {
     /// Drain queued input/resize events. The default has no event source.
     fn poll_events(&mut self) -> Vec<TerminalEvent> {
         Vec::new()
+    }
+    /// Notified when [`Terminal::poll_events`] has something new. `None`: the caller must poll.
+    fn input_signal(&self) -> Option<Arc<tokio::sync::Notify>> {
+        None
     }
     /// Drain terminal I/O failures observed since the last call.
     ///

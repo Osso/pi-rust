@@ -345,3 +345,48 @@ fn sighup_restarts_interactive_mode_in_place() {
     child.wait().ok();
     reader.join().expect("pty reader");
 }
+
+/// Voluntary context switches of all threads of `pid`.
+#[cfg(target_os = "linux")]
+fn wake_ups(pid: u32) -> u64 {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .expect("threads")
+        .filter_map(|task| std::fs::read_to_string(task.ok()?.path().join("status")).ok())
+        .filter_map(|status| {
+            let count = status
+                .lines()
+                .find_map(|line| line.strip_prefix("voluntary_ctxt_switches:"))?;
+            count.trim().parse::<u64>().ok()
+        })
+        .sum()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_idle_prompt_seldom_wakes_and_still_shows_a_key() {
+    let fixture = fixture();
+    let mut child = crate::shared_pty::spawn(
+        Path::new(env!("CARGO_BIN_EXE_pi")),
+        &["--offline"],
+        &agent_environment(&fixture),
+        &fixture.work,
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let before = wake_ups(child.child.id());
+        std::thread::sleep(Duration::from_secs(1));
+        let count = wake_ups(child.child.id()) - before;
+        // A 10 ms poll of the input alone makes 100.
+        if !child.output().is_empty() && count < 50 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{count} wake-ups in one second at an idle prompt"
+        );
+    }
+    child.write_input("idlekey");
+    child.wait_for("idlekey", Duration::from_secs(5));
+    child.write_input("\x03\x03");
+    assert_eq!(child.wait(Duration::from_secs(20)), 0);
+}

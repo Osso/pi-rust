@@ -8,16 +8,21 @@ use super::*;
 pub(super) enum Termios {}
 
 #[cfg(unix)]
-fn wait_for_stdin(stdin: &std::io::Stdin) -> std::io::Result<bool> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let mut descriptors = [PollFd::new(stdin, PollFlags::IN)];
-    let timeout = Timespec {
-        tv_sec: 0,
-        tv_nsec: 10_000_000,
-    };
-    match poll(&mut descriptors, Some(&timeout)) {
-        Ok(count) => Ok(count > 0),
-        Err(rustix::io::Errno::INTR) => Ok(false),
+enum StdinWait {
+    Ready,
+    Interrupted,
+    Stopped,
+}
+
+/// Waits without a time limit. Closing the write end of `stop` ends the wait.
+#[cfg(unix)]
+fn wait_for_stdin(stdin: &std::io::Stdin, stop: &std::io::PipeReader) -> std::io::Result<StdinWait> {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let mut descriptors = [PollFd::new(stdin, PollFlags::IN), PollFd::new(stop, PollFlags::IN)];
+    match poll(&mut descriptors, None) {
+        Ok(_) if !descriptors[1].revents().is_empty() => Ok(StdinWait::Stopped),
+        Ok(_) => Ok(StdinWait::Ready),
+        Err(rustix::io::Errno::INTR) => Ok(StdinWait::Interrupted),
         Err(error) => Err(error.into()),
     }
 }
@@ -37,28 +42,24 @@ fn send_stdin_chunk(stdin: &std::io::Stdin, sender: &std::sync::mpsc::Sender<Vec
 pub(super) fn read_stdin_chunks(
     sender: std::sync::mpsc::Sender<Vec<u8>>,
     errors: std::sync::mpsc::Sender<std::io::Error>,
-    stop: &AtomicBool,
+    stop: &std::io::PipeReader,
+    input_signal: &tokio::sync::Notify,
 ) {
     let stdin = std::io::stdin();
-    while !stop.load(Ordering::Relaxed) {
-        match wait_for_stdin(&stdin) {
-            Ok(false) => continue,
-            Err(error) => {
-                let _ = errors.send(error);
-                break;
-            }
-            Ok(true) => {}
-        }
-        if stop.load(Ordering::Relaxed) {
+    loop {
+        let read = match wait_for_stdin(&stdin, stop) {
+            Ok(StdinWait::Interrupted) => continue,
+            Ok(StdinWait::Stopped) => break,
+            Ok(StdinWait::Ready) => send_stdin_chunk(&stdin, &sender),
+            Err(error) => Err(error),
+        };
+        let more = read.unwrap_or_else(|error| {
+            let _ = errors.send(error);
+            false
+        });
+        input_signal.notify_one();
+        if !more {
             break;
-        }
-        match send_stdin_chunk(&stdin, &sender) {
-            Ok(true) => {}
-            Ok(false) => break,
-            Err(error) => {
-                let _ = errors.send(error);
-                break;
-            }
         }
     }
 }

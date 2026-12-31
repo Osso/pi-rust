@@ -323,6 +323,11 @@ impl TuiBase {
         self.schedule_render();
     }
 
+    /// Whether a render waits for [`Self::flush_pending_renders`].
+    pub fn has_pending_render(&self) -> bool {
+        self.inner.render_requested.get()
+    }
+
     pub(super) fn request_immediate_render(&self) {
         self.cancel_render_timer();
         self.inner.render_requested.set(true);

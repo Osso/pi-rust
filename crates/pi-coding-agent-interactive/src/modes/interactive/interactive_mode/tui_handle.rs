@@ -166,6 +166,23 @@ impl InteractiveTuiHandle {
         }
     }
 
+    /// Waits for terminal input or a resize; forever when the terminal does not report them.
+    pub(super) async fn wait_for_input(&self) {
+        let signal = match self.renderer() {
+            Renderer::Main(tui) => tui.base().terminal().borrow().input_signal(),
+        };
+        match signal {
+            Some(signal) => signal.notified().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    pub(super) fn has_pending_render(&self) -> bool {
+        match self.renderer() {
+            Renderer::Main(tui) => tui.base().has_pending_render(),
+        }
+    }
+
     pub(super) fn flush_pending_renders(&self) -> Result<(), CallbackError> {
         match self.renderer() {
             Renderer::Main(tui) => tui.base().flush_pending_renders(),

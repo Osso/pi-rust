@@ -339,7 +339,8 @@ impl InteractiveMode {
         });
     }
 
-    pub(super) fn next_timer_poll_delay(&self) -> Duration {
+    /// Time to the next animation frame, at most `limit`.
+    pub(super) fn next_timer_poll_delay(&self, limit: Duration) -> Duration {
         let now = Instant::now();
         let daxnuts = self.active_daxnuts_animations.borrow();
         let armin = self.active_armin_animations.borrow();
@@ -350,7 +351,7 @@ impl InteractiveMode {
         daxnuts_deadlines
             .chain(armin_deadlines)
             .map(|deadline| deadline.saturating_duration_since(now))
-            .fold(Duration::from_millis(PARTIAL_UPDATE_RENDER_THROTTLE_MS), Duration::min)
+            .fold(limit, Duration::min)
     }
 
     pub(super) fn poll_extension_dialog_countdowns(&self, now: Instant) {

@@ -12,7 +12,9 @@ pub struct ProcessTerminal {
     input_handler: Option<Receiver<Vec<u8>>>,
     read_errors: Option<Receiver<std::io::Error>>,
     pending_errors: Vec<TerminalIoError>,
-    reader_stop: Option<Arc<AtomicBool>>,
+    /// Closing it stops the reader thread.
+    reader_stop: Option<std::io::PipeWriter>,
+    input_signal: Arc<tokio::sync::Notify>,
     reader_thread: Option<std::thread::JoinHandle<()>>,
     kitty_protocol_active: bool,
     modify_other_keys_active: bool,
@@ -46,6 +48,7 @@ impl ProcessTerminal {
             read_errors: None,
             pending_errors: Vec::new(),
             reader_stop: None,
+            input_signal: Arc::default(),
             reader_thread: None,
             kitty_protocol_active: false,
             modify_other_keys_active: false,
@@ -159,17 +162,18 @@ impl ProcessTerminal {
     }
 
     #[cfg(unix)]
-    fn start_stdin_reader(&mut self) {
+    fn start_stdin_reader(&mut self) -> std::io::Result<()> {
         let (sender, receiver) = channel::<Vec<u8>>();
         let (error_sender, error_receiver) = channel::<std::io::Error>();
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread_stop = Arc::clone(&stop);
+        let (thread_stop, stop) = std::io::pipe()?;
+        let input_signal = Arc::clone(&self.input_signal);
         self.reader_thread = Some(std::thread::spawn(move || {
-            read_stdin_chunks(sender, error_sender, &thread_stop)
+            read_stdin_chunks(sender, error_sender, &thread_stop, &input_signal);
         }));
         self.input_handler = Some(receiver);
         self.read_errors = Some(error_receiver);
         self.reader_stop = Some(stop);
+        Ok(())
     }
 
     fn collect_read_errors(&mut self) {
@@ -252,9 +256,11 @@ enum KeyboardProtocolRead {
 impl Terminal for ProcessTerminal {
     #[cfg(unix)]
     fn start(&mut self) -> Result<(), CallbackError> {
-        let resize_signal = Some(ResizeSignalListener::start().map_err(|error| {
-            CallbackError::from_error("Failed to listen for terminal resize signals".into(), error)
-        })?);
+        let resize_signal = Some(
+            ResizeSignalListener::start(Arc::clone(&self.input_signal)).map_err(|error| {
+                CallbackError::from_error("Failed to listen for terminal resize signals".into(), error)
+            })?,
+        );
         self.was_raw = if rustix::termios::isatty(std::io::stdin()) {
             Some(open_stdin_raw()?)
         } else {
@@ -265,7 +271,8 @@ impl Terminal for ProcessTerminal {
         self.last_size = terminal_size();
         self.resize_signal = resize_signal;
         self.pending_events.push(TerminalEvent::Resize);
-        self.start_stdin_reader();
+        self.start_stdin_reader()
+            .map_err(|error| CallbackError::from_error("Failed to start the terminal input reader".into(), error))?;
         self.query_and_enable_kitty_protocol();
         Ok(())
     }
@@ -298,9 +305,7 @@ impl Terminal for ProcessTerminal {
         }
         self.stdin_buffer = None;
         self.stdin_utf8_buffer.clear();
-        if let Some(stop) = self.reader_stop.take() {
-            stop.store(true, Ordering::Relaxed);
-        }
+        self.reader_stop = None;
         if let Some(thread) = self.reader_thread.take() {
             thread.join().expect("stdin reader must stop before restart");
         }
@@ -404,6 +409,10 @@ impl Terminal for ProcessTerminal {
             self.write(TERMINAL_PROGRESS_CLEAR_SEQUENCE);
         }
         self.publish_terminal_restore();
+    }
+
+    fn input_signal(&self) -> Option<Arc<tokio::sync::Notify>> {
+        Some(Arc::clone(&self.input_signal))
     }
 
     fn poll_events(&mut self) -> Vec<TerminalEvent> {

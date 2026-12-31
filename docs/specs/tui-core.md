@@ -40,6 +40,7 @@ Tests: Markdown 93 native + 2 differential; utility 5 filtered `suite_core` test
 - [x] In Termux, draw a two-row Kitty image that appears after an empty frame on a height-only resize. Do not clear the screen or send a Kitty delete command.
 - [x] On a differential redraw, delete an old Kitty placement in the changed rows before drawing its replacement.
 - [x] A frame that changes no line, cursor position, cursor visibility or height writes nothing to the terminal. An idle Pi wrote the cursor about 19 times each second (`render_region::an_unchanged_frame_writes_nothing_until_the_cursor_changes`).
+- [x] Terminal input and resizes wake the interactive loop at once. Without them, session events or a requested render for 2 s, the loop runs 4 times each second instead of 20, and the input thread sleeps until input arrives. Changes from other sources (extension requests, child transcripts) can then show up to 250 ms late (`main_interactive::part_2::an_idle_prompt_seldom_wakes_and_still_shows_a_key`).
 
 [Capture-terminal proof](../porting/traceability/tui.md#empty-prior-frame-on-termux-resize).
 
