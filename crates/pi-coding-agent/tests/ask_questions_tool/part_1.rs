@@ -219,6 +219,13 @@ fn isolated_question_repository() -> tempfile::TempDir {
     dir
 }
 
+fn first_text(content: &[pi_ai::types::TextOrImageContent]) -> String {
+    match &content[0] {
+        pi_ai::types::TextOrImageContent::Text(text) => text.text.to_utf8().unwrap(),
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
     let dir = isolated_question_repository();
@@ -303,6 +310,11 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
         .expect("question tool completed")
         .unwrap()
         .unwrap();
+    let text = first_text(&result.content);
+    assert!(
+        text.contains("The Supervisor answers for the user. Act on this answer"),
+        "{text}"
+    );
     let details = result.details.unwrap();
     assert_eq!(details["answers"]["Question?"], json!("blue (Supervisor: evidence)"));
     assert_eq!(details["answeredBy"], json!("supervisor"));

@@ -51,18 +51,14 @@ pub(super) fn format_queued_result(request: &JsString, result: &PanelResult) -> 
     let title = if result.cancelled {
         js_format!("Questions cancelled (request {})", request)
     } else {
-        let prefix = if result
-            .answered_by
-            .as_ref()
-            .is_some_and(|answerer| answerer == "supervisor")
-        {
+        let prefix = if answered_by_supervisor(result) {
             SUPERVISOR_ANSWER_TITLE_PREFIX
         } else {
             QUEUED_ANSWER_TITLE_PREFIX
         };
         JsString::from(prefix) + request + "):"
     };
-    title + "\n" + format_answers(&result.answers) + image_labels(&result.images)
+    title + "\n" + format_answers_for_agent(result) + image_labels(&result.images)
 }
 
 /// Returns the request ID for a reply written by this session's own queued question tool.

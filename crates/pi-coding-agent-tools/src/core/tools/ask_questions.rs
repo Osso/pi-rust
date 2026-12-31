@@ -74,6 +74,9 @@ const UNAVAILABLE_ERROR: &str =
 const QUEUED_ANSWER_MESSAGE_ID_PREFIX: &str = "ask_questions:";
 const QUEUED_ANSWER_TITLE_PREFIX: &str = "User answered questions (request ";
 const SUPERVISOR_ANSWER_TITLE_PREFIX: &str = "Supervisor answered questions (request ";
+/// Without it, agents took the answer for advice and asked the user the same question again.
+const SUPERVISOR_ANSWER_NOTE: &str =
+    "\nThe Supervisor answers for the user. Act on this answer; do not ask the user the same question again.";
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionOption {
@@ -224,6 +227,23 @@ fn question_result_with_answerer(params: &JsValue, text: impl Into<JsString>, re
         details["answeredBy"] = Value::String(answered_by.clone());
     }
     question_result_with_metadata(params, text, details)
+}
+
+fn answered_by_supervisor(result: &PanelResult) -> bool {
+    result
+        .answered_by
+        .as_ref()
+        .is_some_and(|answerer| answerer == "supervisor")
+}
+
+/// The answers, with the note on their authority when the Supervisor gave them.
+fn format_answers_for_agent(result: &PanelResult) -> JsString {
+    let answers = format_answers(&result.answers);
+    if answered_by_supervisor(result) && !result.cancelled {
+        answers + SUPERVISOR_ANSWER_NOTE
+    } else {
+        answers
+    }
 }
 
 fn queued_question_result(params: &JsValue, request: &JsString) -> AgentToolResult {

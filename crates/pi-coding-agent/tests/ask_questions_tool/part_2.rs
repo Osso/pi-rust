@@ -48,7 +48,7 @@ async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_
     let message = wait_for_queued_reply(&db, "ask_questions:queued-supervisor").await;
     assert_eq!(
         message.body,
-        "Supervisor answered questions (request queued-supervisor):\n- Question? → blue (Supervisor: evidence)"
+        "Supervisor answered questions (request queued-supervisor):\n- Question? → blue (Supervisor: evidence)\nThe Supervisor answers for the user. Act on this answer; do not ask the user the same question again."
     );
     assert_eq!(
         read_queued_question_request_id(&message, &session),
