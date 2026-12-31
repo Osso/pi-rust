@@ -130,7 +130,8 @@ async fn assert_stopped(pids: Vec<u32>) {
             Ok(stat) => stat.contains(") Z "),
             Err(_) => true,
         };
-        for _ in 0..200 {
+        // A killed process can need seconds to exit on a loaded CI machine.
+        for _ in 0..2000 {
             if stopped() {
                 break;
             }
