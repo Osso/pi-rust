@@ -39,7 +39,7 @@ in `<prefix>/share/pi` and atomically renames it to `<prefix>/share/pi/pi`.
 It leaves the existing `<prefix>/bin/pi` symlink unchanged, does not create it
 if it is missing, and does not modify or restart services.
 
-Native macOS verification is pending.
+Verified on macOS 2026-12-30 (`b45dc3988`): build, launchd service, health and hub link. A Claude answer and Terminal use are not tested yet.
 
 ## Commands
 
