@@ -320,22 +320,6 @@ pub fn last_output_lines(output: &JsString) -> Option<JsString> {
     Some(tail.content)
 }
 
-#[cfg(test)]
-mod last_output_tests {
-    use super::*;
-
-    #[test]
-    fn last_output_is_complete_when_short_and_names_a_missing_start() {
-        let lines = |range: std::ops::Range<usize>| range.map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-        assert_eq!(last_output_lines(&"\n".into()), None);
-        assert_eq!(last_output_lines(&lines(0..60).into()), Some(lines(0..60).into()));
-        assert_eq!(
-            last_output_lines(&lines(0..150).into()),
-            Some(format!("[The start is missing here.]\n{}", lines(50..150)).into())
-        );
-    }
-}
-
 pub fn sha256_hex(data: &[u8]) -> String {
     format!("{:x}", Sha256::digest(data))
 }
@@ -765,5 +749,21 @@ fn detached_worker_adapter(input: &RegisterDetachedJobInput) -> AgentWorkerAdapt
         handle_id: input.worker_handle_id.clone(),
         cwd: Some(input.cwd.clone()),
         tool_call_id: input.tool_call_id.clone(),
+    }
+}
+
+#[cfg(test)]
+mod last_output_tests {
+    use super::*;
+
+    #[test]
+    fn last_output_is_complete_when_short_and_names_a_missing_start() {
+        let lines = |range: std::ops::Range<usize>| range.map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        assert_eq!(last_output_lines(&"\n".into()), None);
+        assert_eq!(last_output_lines(&lines(0..60).into()), Some(lines(0..60).into()));
+        assert_eq!(
+            last_output_lines(&lines(0..150).into()),
+            Some(format!("[The start is missing here.]\n{}", lines(50..150)).into())
+        );
     }
 }
