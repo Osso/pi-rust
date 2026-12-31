@@ -258,6 +258,9 @@ fn replace_prompt_inputs(line: &str) -> String {
     static PREFIX: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r#""requestPrefixHash":"[0-9a-f]{64}""#).expect("request prefix regex"));
     let line = DATE.replace_all(line, r#"${1}<date>""#);
+    static PROMPT_DATE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"Current date: \d{4}-\d{2}-\d{2}").expect("prompt text date regex"));
+    let line = PROMPT_DATE.replace_all(&line, "Current date: <date>");
     PREFIX
         .replace_all(&line, r#""requestPrefixHash":"<hash>""#)
         .into_owned()
