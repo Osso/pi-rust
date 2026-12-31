@@ -247,7 +247,9 @@ async fn authsudo_grant(authd: &Path, root: &str) -> Result<(), String> {
     let reply = authsudo::request(authd, root, authsudo::Action::List).await?;
     match (reply["status"].as_str(), reply["granted"].as_bool()) {
         (Some("ok"), Some(true)) => Ok(()),
-        (Some("ok"), _) => Err("the grant is off".into()),
+        (Some("ok"), _) => {
+            Err("the authsudo grant of this session is off; the user can turn it on in the session menu".into())
+        }
         _ => Err("authd is not available".into()),
     }
 }

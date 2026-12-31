@@ -536,7 +536,13 @@ fn foreign_root_fixture(key: &Ed25519KeyPair) -> (Fixture, HubFrames, Arc<std::s
         Box::pin(async move {
             JsValue::object([
                 ("success", JsValue::Bool(true)),
-                ("data", JsValue::object([("enabled", JsValue::Bool(enabled))])),
+                (
+                    "data",
+                    JsValue::object([
+                        ("enabled", JsValue::Bool(enabled)),
+                        ("reason", JsValue::String("the grant is off".into())),
+                    ]),
+                ),
             ])
         })
     });
@@ -588,7 +594,13 @@ async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub()
 
     enabled.store(false, std::sync::atomic::Ordering::SeqCst);
     let mut refused = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
-    assert_eq!(reply_line(&mut refused).await, Some(json!({"status":"error"})));
+    assert_eq!(
+        reply_line(&mut refused).await,
+        Some(json!({
+            "status":"error",
+            "reason":"refused by origin-host, the home host of the session: the grant is off"
+        }))
+    );
     assert!(fixture.wait_listed(0).await.is_empty());
 }
 

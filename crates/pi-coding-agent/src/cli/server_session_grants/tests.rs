@@ -395,7 +395,10 @@ async fn authsudo_grant_check_names_why_it_refuses() {
     });
     let check = || super::authsudo_grant(&authd, "host/root");
     assert_eq!(check().await, Ok(()));
-    assert_eq!(check().await, Err("the grant is off".into()));
+    assert_eq!(
+        check().await,
+        Err("the authsudo grant of this session is off; the user can turn it on in the session menu".into())
+    );
     assert_eq!(check().await, Err("authsudo: denied".into()));
     server.join().unwrap();
     assert_eq!(check().await, Err("authd is not available".into()));

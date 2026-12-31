@@ -366,22 +366,20 @@ async fn attested_session(
         .map_err(|_| json!({"status":"error"}))?;
     if authsudo && attested["status"] == "known" {
         let root = attested["rootRef"].as_str().unwrap_or_default();
-        let reason = if attested["state"] != "active" {
-            Some("attested session is not active")
-        } else if root.starts_with(format!("{local}/").as_str())
-            || origin_authsudo_granted(approver.hub.as_ref(), &local, root).await
-        {
-            None
+        let allowed = if attested["state"] != "active" {
+            Err("this session is not active".into())
+        } else if root.starts_with(format!("{local}/").as_str()) {
+            Ok(())
         } else {
-            Some("home host does not report an authsudo grant for the active main root")
+            origin_authsudo_grant(approver.hub.as_ref(), &local, root).await
         };
-        if let Some(reason) = reason {
+        if let Err(reason) = allowed {
             eprintln!(
                 "pi server: refused authsudo approval for root {root} (session {}, state {}): {reason}",
                 attested["sessionId"].as_str().unwrap_or("-"),
                 attested["state"].as_str().unwrap_or("-")
             );
-            return Err(json!({"status":"error"}));
+            return Err(json!({"status":"error","reason":reason}));
         }
     }
     match (
@@ -395,18 +393,19 @@ async fn attested_session(
     }
 }
 
-/// Whether the root session's home host reports an authsudo grant on for `root_ref`.
-async fn origin_authsudo_granted(
+/// Checks that the root session's home host reports an authsudo grant; the error tells the caller why not.
+async fn origin_authsudo_grant(
     hub: Option<&super::server_hub_requests::HubRequest>,
     local_host: &str,
     root_ref: &str,
-) -> bool {
+) -> Result<(), String> {
     let Some((root_host, root_id)) = root_ref.split_once('/') else {
-        return false;
+        return Err("the session has no home host".into());
     };
     let Some(hub) = hub else {
-        eprintln!("pi server: authsudo grant check for {root_ref}: this server has no hub link");
-        return false;
+        return Err(format!(
+            "this host has no link to {root_host}, the home host of the session"
+        ));
     };
     let frame = JsObject::from([
         ("type".into(), JsValue::String("check_remote_authsudo".into())),
@@ -415,27 +414,31 @@ async fn origin_authsudo_granted(
         ("grantorHostId".into(), JsValue::String(local_host.into())),
     ]);
     let Ok(reply) = tokio::time::timeout(Duration::from_secs(5), hub.request(frame)).await else {
-        eprintln!("pi server: authsudo grant check for {root_ref} timed out");
-        return false;
+        return Err(format!(
+            "{root_host}, the home host of the session, did not answer in time"
+        ));
     };
     if reply.get("success") != Some(&JsValue::Bool(true)) {
         eprintln!(
             "pi server: authsudo grant check for {root_ref} failed: {}",
             pi_js_compat::js_json::stringify_lossless(&reply)
         );
-        return false;
+        return Err(format!(
+            "{root_host}, the home host of the session, could not check the authsudo grant"
+        ));
     }
     let data = reply.get("data");
-    if data.and_then(|data| data.get("enabled")) != Some(&JsValue::Bool(true)) {
-        // A home host with an older version gives no reason.
-        let reason = data
-            .and_then(|data| data.get("reason"))
-            .and_then(JsValue::as_string)
-            .map_or_else(|| "no reason given".into(), JsString::to_utf8_lossy);
-        eprintln!("pi server: authsudo grant check for {root_ref}: refused by its home host: {reason}");
-        return false;
+    if data.and_then(|data| data.get("enabled")) == Some(&JsValue::Bool(true)) {
+        return Ok(());
     }
-    true
+    // A home host with an older version gives no reason.
+    let reason = data
+        .and_then(|data| data.get("reason"))
+        .and_then(JsValue::as_string)
+        .map_or_else(|| "no reason given".into(), JsString::to_utf8_lossy);
+    Err(format!(
+        "refused by {root_host}, the home host of the session: {reason}"
+    ))
 }
 
 fn register(
