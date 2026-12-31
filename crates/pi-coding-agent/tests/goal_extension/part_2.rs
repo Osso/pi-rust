@@ -743,7 +743,7 @@ async fn scheduled_wait_does_not_retry_wait_or_failed_review() {
     .await;
     harness.run_command("set Verify the deployment").await;
     harness.records.lock().unwrap().user_messages.clear();
-    let id = lock_session_manager(&harness.session).get_session_id();
+    let id = lock_session_manager(&harness.session).get_session_id().clone();
     restore_worker_resume_schedule(id.clone());
     for (expected_reviews, status) in [
         (1, "Waiting: Deployment needs the approved window"),
