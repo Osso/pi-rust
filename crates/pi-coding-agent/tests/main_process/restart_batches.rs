@@ -141,6 +141,39 @@ fn rpc_reopen_asks_for_a_pending_secret_again() {
     assert_eq!(tool_result(messages, "t_read")["content"][0]["text"], "note text");
 }
 
+/// A message that arrives while a secret dialog is open waits; the dialog still takes the answer.
+#[test]
+fn rpc_steering_leaves_an_open_secret_dialog_answerable() {
+    let fixture = fixture();
+    let secret = fixture.work.join("private/key");
+    let note = fixture.work.join("note.txt");
+    std::fs::write(&note, "note text").expect("write the note");
+    let (port, _requests) = spawn_scripted_provider(tool_batch_sse(&[
+        ("t_read", "read", json!({"path": note})),
+        (
+            "t_secret",
+            "ask_secret",
+            json!({"path": secret, "label": "Fixture passphrase"}),
+        ),
+    ]));
+    prepare_auto_approved_provider(&fixture, port);
+    let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "Run the batch"}));
+    let dialog = rpc.wait_for_frame("secret dialog", |frame| {
+        frame["type"] == "extension_ui_request" && frame["method"] == "input"
+    });
+
+    rpc.send(json!({"id": "steer", "type": "steer", "message": "A new message"}));
+    assert_eq!(rpc.response("steer")["success"], true);
+    rpc.send(json!({"type": "extension_ui_response", "id": dialog["id"], "value": "fixture-value"}));
+    rpc.wait_for_frame("settled turn", |frame| frame["type"] == "agent_settled");
+
+    assert_eq!(
+        std::fs::read_to_string(&secret).expect("saved secret"),
+        "fixture-value\n"
+    );
+}
+
 /// QA r150: after reopening, the call and the job notice must agree on the command's exit code.
 #[test]
 fn rpc_reopen_keeps_the_exit_code_of_an_interrupted_bash_call_that_failed() {
