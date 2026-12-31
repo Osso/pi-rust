@@ -500,6 +500,16 @@ fn a_process_that_outlives_its_call_stays_below_the_session_process() {
     assert_adopted_until_exit(&rpc, &fixture.work.join("bash-orphan-pid"));
 }
 
+/// Without this, a program that waits for the end of such a process waits forever.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_adopted_process_that_ends_during_the_call_disappears() {
+    let fixture = fixture();
+    let mut rpc = spawn_counting_pyrun_rpc(&fixture, &[]);
+    let pyrun = rpc_pyrun(&mut rpc, "pyrun", serde_json::json!({"code": "dead-orphan"}));
+    assert_eq!(rpc_pyrun_text(&pyrun), "gone=True");
+}
+
 /// The orphan's new parent is a runner below the RPC process, and that runner ends with the orphan.
 #[cfg(target_os = "linux")]
 fn assert_adopted_until_exit(rpc: &RpcProcess, pid_file: &Path) {

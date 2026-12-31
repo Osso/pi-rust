@@ -50,6 +50,10 @@ pub fn run_cli_process(args: &[String]) -> i32 {
     if is_runner && let Err(error) = rustix::process::set_child_subreaper(Some(rustix::process::getpid())) {
         eprintln!("Pi runner: cannot adopt orphaned processes: {error}");
     }
+    #[cfg(target_os = "linux")]
+    if is_runner {
+        runtime.spawn(crate::utils::child_process::adopted::collect_adopted_processes());
+    }
     let code = runtime.block_on(run_cli(args));
     #[cfg(target_os = "linux")]
     if is_runner {

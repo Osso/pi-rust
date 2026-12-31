@@ -354,6 +354,8 @@ impl PyrunRunner {
         }
         let child = process_command.spawn().map_err(|error| spawn_error(&command, &error))?;
         let pid = child.id();
+        #[cfg(target_os = "linux")]
+        crate::utils::child_process::adopted::set_call_process(pid.unwrap_or_default());
         if let Some(pid) = pid.filter(|_| detached) {
             // A shutdown can exit before this evaluation runs again and drops its process.
             track_detached_child_pid(pid);

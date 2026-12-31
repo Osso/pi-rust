@@ -342,6 +342,8 @@ fn spawn_detached_bash_payload(
         stderr_path: &manifest.data.artifacts.output_path,
         stdout_path: &manifest.data.artifacts.output_path,
     })?;
+    #[cfg(target_os = "linux")]
+    crate::utils::child_process::adopted::set_call_process(payload.pid());
     payload.persist_identity()?;
     Ok(payload)
 }

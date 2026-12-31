@@ -225,6 +225,15 @@ for line in sys.stdin:
         orphan = subprocess.Popen(["sleep", "60"], start_new_session=True, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         pathlib.Path(code[7:]).write_text(str(orphan.pid))
+    if code == "dead-orphan":
+        import subprocess
+        started = subprocess.run(["sh", "-c", "setsid sleep 0.2 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True)
+        orphan = pathlib.Path("/proc", started.stdout.strip())
+        deadline = time.monotonic() + 5
+        while orphan.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        print(json.dumps({"type": "completed", "executed": code, "console": [f"gone={not orphan.exists()}"], "value": None}), flush=True)
+        continue
     calls += 1
     print(json.dumps({"type": "completed", "executed": code, "console": [f"calls={calls}"], "value": None}), flush=True)
 "#;

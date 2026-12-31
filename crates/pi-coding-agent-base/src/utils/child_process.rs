@@ -11,6 +11,8 @@ use tokio::sync::mpsc;
 use super::abort::wait_for_abort;
 
 pub use pi_js_compat::node_fs::{node_errno_name, node_error_code};
+#[cfg(target_os = "linux")]
+pub mod adopted;
 mod sync;
 pub use sync::{SpawnSyncOptions, SpawnSyncResult, spawn_sync};
 
