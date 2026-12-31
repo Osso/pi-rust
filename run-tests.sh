@@ -18,6 +18,11 @@ case "${1:-all}" in
 		if [[ -z ${PI_TEST_SANDBOX_DIR:-} ]]; then
 			prune_test_state
 		fi
+		if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+			# Temporary measurement: where the build time of a test machine goes.
+			cargo test --workspace --all-targets --locked --no-run --timings
+			python3 scripts/print-build-timings.py target/cargo-timings/cargo-timing.html
+		fi
 		exec cargo nextest run --workspace --all-targets "${@:2}"
 		;;
 	*)
