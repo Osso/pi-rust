@@ -161,20 +161,25 @@ async fn answer_question_dismisses_the_dialog_in_attached_clients() {
         Some("Answered."),
     )
     .await;
-    let first = daemon_event(&mut client, |event| {
-        event["event"]["type"] == "extension_ui_dismiss" || event["event"]["type"] == "agent_end"
+    // The tool can end before the daemon has published the dismissal.
+    let mut dismissed = Vec::new();
+    let mut tool_end = None;
+    daemon_event(&mut client, |event| {
+        let event = &event["event"];
+        if event["type"] == "extension_ui_dismiss" {
+            dismissed.push(event.clone());
+        } else if event["type"] == "tool_execution_end" && event["toolCallId"] == "remote-answer" {
+            tool_end = Some(event.clone());
+        }
+        event["type"] == "agent_end"
     })
     .await;
     assert_eq!(
-        first["event"],
-        json!({"type":"extension_ui_dismiss","id":dialog["id"]}),
+        dismissed,
+        [json!({"type":"extension_ui_dismiss","id":dialog["id"]})],
         "the controller must receive the dismissal before the turn ends"
     );
-    let event = daemon_event(&mut client, |event| {
-        event["event"]["type"] == "tool_execution_end" && event["event"]["toolCallId"] == "remote-answer"
-    })
-    .await;
-    assert_eq!(event["event"]["result"]["content"][1]["data"], "YWJj");
+    assert_eq!(tool_end.unwrap()["result"]["content"][1]["data"], "YWJj");
     fixture.stop(&mut server).await;
 }
 
