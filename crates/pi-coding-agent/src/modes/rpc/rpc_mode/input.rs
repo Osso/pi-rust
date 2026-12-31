@@ -330,6 +330,7 @@ fn bind_worker_pipe_command(
         crate::core::extensions::types::restore_worker_resume_schedule(session.session_id());
     }
     session.refresh_daemon_worker_tools()?;
+    start_opened_session(&state.runtime);
     let report = super::worker::read_project_runner_report(&session.session_id());
     command_response(command, true, report.map(|data| ("data", data)))
 }

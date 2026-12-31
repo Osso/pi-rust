@@ -143,7 +143,7 @@ impl RpcState {
 pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Result<(), CallbackError> {
     take_over_stdout();
     let state = create_rpc_state(runtime, agents);
-    worker::rebind_restarted_daemon_pipe(&state)?;
+    let await_daemon_bind = worker::bind_startup_daemon_pipe(&state)?;
 
     set_rebind_session(&state);
 
@@ -156,7 +156,9 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 
     LocalSet::new()
         .run_until(async {
-            start_opened_session(&state.runtime);
+            if !await_daemon_bind {
+                start_opened_session(&state.runtime);
+            }
             loop {
                 tokio::select! {
                     line = receiver.recv() => receive_rpc_line(&state, line).await,
@@ -226,7 +228,7 @@ fn start_opened_session(runtime: &AgentSessionRuntime) {
     let session = runtime.session();
     let work = session
         .take_opened_session_work()
-        .filter(|_| !crate::core::extensions::types::last_turn_scheduled_resume(session.messages().iter().rev()));
+        .filter(|_| !startup_waits_for_resume(&session));
     let Some(work) = work else {
         session.wake_runtime_mailbox();
         return;
@@ -244,6 +246,12 @@ fn start_opened_session(runtime: &AgentSessionRuntime) {
         }
         session.drain_runtime_mailbox_on_wake().await;
     });
+}
+
+fn startup_waits_for_resume(session: &AgentSession) -> bool {
+    use crate::core::extensions::types::{last_turn_scheduled_resume, worker_resume_scheduled};
+
+    worker_resume_scheduled(&session.session_id()) || last_turn_scheduled_resume(session.messages().iter().rev())
 }
 
 fn report_continuation_failure(message: &JsString) {

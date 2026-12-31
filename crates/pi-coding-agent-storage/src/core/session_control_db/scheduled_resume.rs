@@ -58,6 +58,16 @@ pub fn list_scheduled_resumes(db: &JsString) -> Result<Vec<ScheduledResume>, Con
     })
 }
 
+/// Change only the kind of a pending deferral; never replace or recreate it.
+pub fn promote_scheduled_resume(db: &JsString, id: &JsString, path: &JsString) -> Result<bool, ControlDbError> {
+    with_control_db(db, |db| {
+        Ok(db.execute(
+            "UPDATE scheduled_resumes SET reminder = 1 WHERE session_id = ? AND session_path = ? AND reminder = 0",
+            params![id, path],
+        )? == 1)
+    })
+}
+
 fn encode_prompt(prompt: &JsString) -> String {
     js_json::stringify_lossless(&JsValue::String(prompt.clone()))
 }

@@ -85,6 +85,7 @@ struct Harness {
     review_gate: Arc<tokio::sync::Mutex<()>>,
     idle: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
+    no_supervisor: Arc<AtomicBool>,
     retry_cancellation: RetryCancellationSlot,
     active_agents: Arc<Mutex<f64>>,
     listed_agents: Arc<Mutex<Vec<Value>>>,
@@ -162,6 +163,7 @@ async fn harness_with_session(
     let review_payloads = Arc::new(Mutex::new(Vec::new()));
     let idle = Arc::new(AtomicBool::new(true));
     let pending = Arc::new(AtomicBool::new(false));
+    let no_supervisor = Arc::new(AtomicBool::new(false));
     let active_agents = Arc::new(Mutex::new(0.0));
     let listed_agents = Arc::new(Mutex::new(Vec::new()));
     let list_agents_error = Arc::new(Mutex::new(None));
@@ -235,6 +237,8 @@ async fn harness_with_session(
     context_actions.is_idle = Arc::new(move || idle_for_context.load(Ordering::SeqCst));
     let pending_for_context = Arc::clone(&pending);
     context_actions.has_pending_messages = Arc::new(move || pending_for_context.load(Ordering::SeqCst));
+    let supervisor_disabled = Arc::clone(&no_supervisor);
+    context_actions.get_no_supervisor = Some(Arc::new(move || supervisor_disabled.load(Ordering::SeqCst)));
     let retry_cancellation = bind_retry_cancellation(&mut context_actions);
     runner.bind_core(actions, context_actions, None).unwrap();
 
@@ -247,6 +251,7 @@ async fn harness_with_session(
         review_gate,
         idle,
         pending,
+        no_supervisor,
         retry_cancellation,
         active_agents,
         listed_agents,

@@ -3,7 +3,8 @@ use super::{ServerState, idle_unload};
 use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_worker::{control_db_path, saved_project};
 use crate::core::session_control_db::{
-    ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes, schedule_resume,
+    ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes,
+    promote_scheduled_resume, schedule_resume,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use std::{collections::HashMap, io};
@@ -19,10 +20,19 @@ struct Schedule {
 
 pub(in crate::cli) fn has_deferral(session_id: &JsString) -> io::Result<bool> {
     let db = control_db_path().map_err(io::Error::other)?;
-    let schedules = list_scheduled_resumes(&db).map_err(io::Error::other)?;
-    Ok(schedules
-        .iter()
-        .any(|row| &row.session_id == session_id && !row.reminder))
+    Ok(read_deferral(&db, session_id)?.is_some())
+}
+
+fn read_deferral(db: &JsString, session_id: &JsString) -> io::Result<Option<ScheduledResume>> {
+    Ok(list_scheduled_resumes(db)
+        .map_err(io::Error::other)?
+        .into_iter()
+        .find(|row| &row.session_id == session_id && !row.reminder))
+}
+
+fn deferral_payload(row: ScheduledResume) -> JsValue {
+    let at = crate::utils::iso_time::format_iso_millis(row.due_ms);
+    pi_js_compat::js_json!({"at": at, "prompt": row.prompt})
 }
 
 pub(super) fn request(
@@ -32,9 +42,22 @@ pub(super) fn request(
     payload: &JsValue,
 ) -> io::Result<JsValue> {
     let db = control_db_path().map_err(io::Error::other)?;
-    if method == "cancel_scheduled_resume" {
-        cancel_scheduled_resume(&db, &session_id).map_err(io::Error::other)?;
-        return Ok(JsValue::Null);
+    match method {
+        "get_scheduled_resume" => {
+            return Ok(read_deferral(&db, &session_id)?
+                .filter(|row| row.session_path == session_path)
+                .map_or(JsValue::Null, deferral_payload));
+        }
+        "promote_scheduled_resume" => {
+            return promote_scheduled_resume(&db, &session_id, &session_path)
+                .map(JsValue::Bool)
+                .map_err(io::Error::other);
+        }
+        "cancel_scheduled_resume" => {
+            cancel_scheduled_resume(&db, &session_id).map_err(io::Error::other)?;
+            return Ok(JsValue::Null);
+        }
+        _ => {}
     }
     let Schedule { at, prompt, reminder } = js_json::from_value(payload).map_err(io::Error::other)?;
     let due_ms = at

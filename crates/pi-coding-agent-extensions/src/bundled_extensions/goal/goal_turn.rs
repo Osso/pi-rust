@@ -5,7 +5,9 @@ use pi_ai::types::{AssistantContent, StopReason};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::core::assistant_narration::get_assistant_content_text;
-use crate::core::extensions::types::AgentEndEvent;
+use crate::core::extensions::types::{AgentEndEvent, ExtensionContext, HandlerError, read_worker_resume_deferral};
+
+use super::goal_types::{GoalReviewInput, GoalReviewKind};
 
 /// `findLastAssistantMessage`.
 pub fn find_last_assistant_message(event: &AgentEndEvent) -> Option<&pi_ai::types::AssistantMessage> {
@@ -48,6 +50,27 @@ fn final_reply(turn: &[AgentMessage]) -> Option<JsString> {
             let text = JsString::join(message.content.iter().filter_map(get_assistant_content_text), "\n");
             (!text.trim().is_empty()).then_some(text)
         })
+}
+
+pub(super) async fn idle_review_input(
+    ctx: ExtensionContext,
+    objective: JsString,
+    turn: &[AgentMessage],
+    wake_evidence: Option<JsValue>,
+) -> Result<GoalReviewInput, HandlerError> {
+    let mut payload = idle_review_payload(objective, turn);
+    if let Some(evidence) = wake_evidence {
+        payload.insert("wakeEvidence".into(), evidence);
+    }
+    let session_id = ctx.session_manager()?.get_session_id();
+    if let Some(wait) = read_worker_resume_deferral(&session_id).await? {
+        payload.insert("scheduledWait".into(), wait);
+    }
+    Ok(GoalReviewInput {
+        kind: GoalReviewKind::GoalIdleReview,
+        payload,
+        ctx,
+    })
 }
 
 /// What an idle review learns from the ended turn itself.

@@ -133,17 +133,34 @@ async fn steering_mail_before_release_keeps_the_schedule() {
 }
 
 #[tokio::test]
-async fn an_early_message_keeps_the_schedule_and_the_goal_pause() {
-    use pi_coding_agent::core::session_control_db::{list_scheduled_resumes, read_session_metadata};
+async fn scheduled_wait_is_reviewed_again_after_early_mail_but_not_after_reopening() {
+    use pi_coding_agent::core::session_control_db::{list_scheduled_resumes, read_session_metadata, schedule_resume};
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
-    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
+    crate::questions::configure_supervisor_fixture(&fixture, "local");
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
     let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap();
     let objective = "Verify the domain transfer";
-    let at = jiff::Timestamp::now() + Duration::from_secs(10);
-    schedule(&fixture, &mut client, &session, &provider, at, Some(objective)).await;
+    let at = jiff::Timestamp::now() + REMINDER_LEAD;
+    let stream = request_schedule(&mut client, &session, &provider, at, Some(objective)).await;
+    reply_with_tool(
+        stream,
+        "end",
+        "end_turn",
+        json!({"reason":"scheduled"}),
+        Some("Waiting for the transfer."),
+    )
+    .await;
+    let first = claim_idle_review(&fixture).await;
+    assert_scheduled_review(&first, id, at, "Waiting for the transfer.");
+    assert_eq!(first.payload.get("objective"), Some(&JsValue::String(objective.into())));
+    wait_on_schedule(&fixture, &first);
+    wait_session_ended(&mut client, id).await;
+    assert_eq!(session_summary(&mut client, id).await.unwrap()["unloaded"], true);
     let schedules = list_scheduled_resumes(&fixture.db()).unwrap();
     assert_eq!(schedules.len(), 1);
+    assert!(!schedules[0].reminder);
     let goal = || {
         let metadata = read_session_metadata(fixture.db(), schedules[0].session_path.clone())
             .unwrap()
@@ -170,9 +187,32 @@ async fn an_early_message_keeps_the_schedule_and_the_goal_pause() {
         Some("Checked early."),
     )
     .await;
-    // The next request is the follow-up, not a goal continuation.
+    let second = claim_idle_review(&fixture).await;
+    assert_ne!(first.id, second.id);
+    assert_scheduled_review(&second, id, at, "Checked early.");
+    wait_on_schedule(&fixture, &second);
+    wait_for_reminder_turn_to_settle(&mut client, id).await;
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap(), schedules);
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, REMINDER_IDLE_MS).await;
+    if session_summary(&mut client, id).await.unwrap()["unloaded"] == true {
+        open_waiting_session(&fixture, &mut client, &session).await;
+    }
+    assert!(
+        tokio::time::timeout(REMINDER_OBSERVATION, provider.request())
+            .await
+            .is_err()
+    );
+    assert_no_idle_review(&fixture);
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap(), schedules);
+
+    // Make the saved deferral due. It wakes with its own prompt, not a continuation.
+    let mut due = schedules[0].clone();
+    due.due_ms = jiff::Timestamp::now().as_millisecond();
+    schedule_resume(&fixture.db(), &due).unwrap();
     let (stream, context) = provider.request().await;
-    assert!(jiff::Timestamp::now() >= at);
     assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
     assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
     drop(stream);
@@ -259,13 +299,15 @@ fn assert_reminder_result(context: &serde_json::Value) {
     );
 }
 
-async fn continue_idle_goal(fixture: &RealDaemonFixture) {
-    use pi_coding_agent::core::session_control_db::{
-        SupervisorRequestKind, claim_next_supervisor_request, complete_supervisor_request,
-    };
-    use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+use pi_coding_agent::core::session_control_db::{SupervisorRequest, SupervisorRequestKind};
+
+const REVIEW_CLAIM: &str = "scheduled-resume-review";
+const CONTINUE_INSTRUCTIONS: &str = "Verify the registrar now.";
+
+async fn claim_idle_review(fixture: &RealDaemonFixture) -> SupervisorRequest {
+    use pi_coding_agent::core::session_control_db::claim_next_supervisor_request;
     let db = fixture.db();
-    let claim = "reminder-review".into();
+    let claim = REVIEW_CLAIM.into();
     let request = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(request) = claim_next_supervisor_request(&db, &claim).unwrap() {
@@ -275,16 +317,65 @@ async fn continue_idle_goal(fixture: &RealDaemonFixture) {
         }
     })
     .await
-    .expect("pending reminder must allow the idle review");
+    .expect("pending idle review");
     assert_eq!(request.kind, SupervisorRequestKind::GoalIdleReview);
-    let decision =
-        json!({"kind":"continue","reason":"independent work","instructions":"Verify the registrar now."}).into();
-    complete_supervisor_request(&db, request.id, &claim, &decision).unwrap();
+    request
+}
+
+fn reply_to_idle_review(fixture: &RealDaemonFixture, request: &SupervisorRequest, decision: serde_json::Value) {
+    use pi_coding_agent::core::session_control_db::complete_supervisor_request;
+    use pi_coding_agent::supervisor::request_evaluation::reply_to_finished_supervisor_request;
+    let db = fixture.db();
+    complete_supervisor_request(&db, request.id, &REVIEW_CLAIM.into(), &decision.into()).unwrap();
     reply_to_finished_supervisor_request(&db, request.id, &"fixture-supervisor".into()).unwrap();
 }
 
+fn assert_no_idle_review(fixture: &RealDaemonFixture) {
+    use pi_coding_agent::core::session_control_db::claim_next_supervisor_request;
+    assert!(
+        claim_next_supervisor_request(&fixture.db(), &REVIEW_CLAIM.into())
+            .unwrap()
+            .is_none()
+    );
+}
+
+fn assert_scheduled_review(request: &SupervisorRequest, id: &str, at: jiff::Timestamp, reply: &str) {
+    assert_eq!(request.sender_session_id, id);
+    assert_eq!(request.payload.get("finalReply"), Some(&JsValue::String(reply.into())));
+    let wait = request.payload.get("scheduledWait").expect("scheduled wait evidence");
+    let due: jiff::Timestamp = wait["at"].as_string().unwrap().to_utf8_lossy().parse().unwrap();
+    assert_eq!(due.as_millisecond(), at.as_millisecond());
+    assert_eq!(wait["prompt"], JsValue::String(FOLLOW_UP.into()));
+}
+
+fn wait_on_schedule(fixture: &RealDaemonFixture, request: &SupervisorRequest) {
+    reply_to_idle_review(
+        fixture,
+        request,
+        json!({"kind":"wait","reason":"Only the transfer remains."}),
+    );
+}
+
+fn continue_goal(fixture: &RealDaemonFixture, request: &SupervisorRequest) {
+    reply_to_idle_review(
+        fixture,
+        request,
+        json!({"kind":"continue","reason":"independent work","instructions":CONTINUE_INSTRUCTIONS}),
+    );
+}
+
 #[tokio::test]
-async fn an_approved_reminder_does_not_defer_an_active_goal() {
+async fn scheduled_wait_continue_preserves_the_follow_up_as_a_reminder() {
+    check_immediate_continuation(false).await;
+}
+
+#[tokio::test]
+async fn scheduled_wait_default_reminder_does_not_defer_an_active_goal() {
+    check_immediate_continuation(true).await;
+}
+
+async fn check_immediate_continuation(reminder: bool) {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     crate::questions::configure_supervisor_fixture(&fixture, "local");
@@ -292,7 +383,15 @@ async fn an_approved_reminder_does_not_defer_an_active_goal() {
     let session = start_controlled_session(&fixture, &mut client).await;
     let id = session["sessionId"].as_str().unwrap();
     let at = jiff::Timestamp::now() + REMINDER_LEAD;
-    let stream = request_reminder(&mut client, &session, &provider, at, Some("Verify the transfer")).await;
+    let objective = Some("Verify the transfer");
+    let stream = if reminder {
+        request_reminder(&mut client, &session, &provider, at, objective).await
+    } else {
+        request_schedule(&mut client, &session, &provider, at, objective).await
+    };
+    let [mut expected]: [_; 1] = list_scheduled_resumes(&fixture.db()).unwrap().try_into().unwrap();
+    assert_eq!(expected.reminder, reminder);
+    expected.reminder = true;
     let detach =
         json!({"id":"detach","type":"detach_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]});
     daemon_data(daemon_request(&mut client, detach).await);
@@ -305,10 +404,17 @@ async fn an_approved_reminder_does_not_defer_an_active_goal() {
     )
     .await;
 
-    continue_idle_goal(&fixture).await;
+    let review = claim_idle_review(&fixture).await;
+    if reminder {
+        assert!(review.payload.get("scheduledWait").is_none());
+    } else {
+        assert_scheduled_review(&review, id, at, "The reminder is scheduled.");
+    }
+    continue_goal(&fixture, &review);
     let (continuing, context) = provider.request().await;
+    assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap(), vec![expected]);
     assert_eq!(
-        count_user_text(&context, "Verify the registrar now."),
+        count_user_text(&context, CONTINUE_INSTRUCTIONS),
         1,
         "{}",
         context["messages"]
@@ -413,15 +519,17 @@ async fn wait_for_reminder_turn_to_settle(client: &mut tokio::io::BufReader<Unix
 }
 
 #[tokio::test]
-async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
+async fn scheduled_wait_without_a_goal_catches_up_once_after_daemon_downtime() {
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
+    crate::questions::configure_supervisor_fixture(&fixture, "local");
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
     let session = start_controlled_session(&fixture, &mut client).await;
     let at = jiff::Timestamp::now() + Duration::from_secs(4);
     schedule(&fixture, &mut client, &session, &provider, at, None).await;
     drop(client);
     fixture.stop(&mut server).await;
+    assert_no_idle_review(&fixture);
     assert!(jiff::Timestamp::now() < at);
     tokio::time::sleep(Duration::from_secs(4)).await;
     let (mut server, client) = start_fixture_with_idle(&fixture, 300_000).await;
@@ -459,7 +567,7 @@ async fn open_waiting_session(
 }
 
 #[tokio::test]
-async fn opening_a_waiting_session_keeps_its_schedule_goal_pause_and_worker() {
+async fn scheduled_wait_without_configured_supervisor_survives_opening() {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;

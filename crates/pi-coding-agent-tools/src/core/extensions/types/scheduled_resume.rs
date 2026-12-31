@@ -32,6 +32,42 @@ pub fn worker_resume_scheduled(session_id: &JsString) -> bool {
         .is_some_and(|pipe| pipe.scheduled_resume.paused_session().as_ref() == Some(session_id))
 }
 
+/// Read the acknowledged deferral for an idle review. The daemon owns its time and prompt.
+pub async fn read_worker_resume_deferral(session_id: &JsString) -> Result<Option<JsValue>, HandlerError> {
+    let Some(pipe) = WORKER_PIPE.get().filter(|_| worker_resume_scheduled(session_id)) else {
+        return Ok(None);
+    };
+    let reply = pipe
+        .rpc
+        .request("get_scheduled_resume", pi_js_compat::js_json!({}))
+        .await
+        .map_err(HandlerError::new)?;
+    Ok((reply != JsValue::Null).then_some(reply))
+}
+
+/// Keep the saved follow-up without deferring the goal. False means the deferral no longer waits.
+pub async fn promote_worker_resume_deferral(session_id: &JsString) -> Result<bool, HandlerError> {
+    let Some(pipe) = WORKER_PIPE.get() else {
+        return Ok(false);
+    };
+    let resume = &pipe.scheduled_resume;
+    let _request = resume.request.lock().await;
+    if resume.paused_session().as_ref() != Some(session_id) {
+        return Ok(false);
+    }
+    let promoted = pipe
+        .rpc
+        .request("promote_scheduled_resume", pi_js_compat::js_json!({}))
+        .await
+        .map_err(HandlerError::new)?
+        .as_bool()
+        .ok_or_else(|| HandlerError::new("Invalid scheduled resume promotion reply"))?;
+    if promoted {
+        *resume.paused_session() = None;
+    }
+    Ok(promoted)
+}
+
 /// The daemon says at the start of a worker that a schedule from an earlier worker still waits.
 pub fn restore_worker_resume_schedule(session_id: JsString) {
     if let Some(pipe) = WORKER_PIPE.get() {
@@ -144,7 +180,7 @@ fn schedule_resume_result(reminder: bool) -> AgentToolResult {
         );
     }
     crate::core::tools::result::text_result(
-        "Scheduled. Only the work that needs this time waits. Do all other work of the request or goal now, in this turn: the goal does not continue by itself while the schedule waits. When no such work remains, tell the user what waits and end the turn. A message that arrives before that time does not change this schedule. If the follow-up becomes unnecessary, call schedule_resume without arguments to cancel.",
+        "Scheduled. Only the work that needs this time waits. Do all other work of the request or goal now, in this turn: an idle goal review can keep the wait or resume other work. When no such work remains, tell the user what waits and end the turn. A message that arrives before that time does not change this schedule. If the follow-up becomes unnecessary, call schedule_resume without arguments to cancel.",
         JsValue::Null,
     )
 }

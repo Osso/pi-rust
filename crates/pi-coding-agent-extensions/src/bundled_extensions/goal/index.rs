@@ -152,12 +152,7 @@ fn goal_waits_for_scheduled_resume(ctx: &ExtensionContext) -> Result<bool, Handl
 }
 
 fn same_running_goal(ctx: &ExtensionContext, goal: &Goal) -> Result<bool, HandlerError> {
-    if goal_waits_for_scheduled_resume(ctx)? {
-        return Ok(false);
-    }
-    let cwd = ctx.cwd()?;
-    let session = ctx.session_manager()?;
-    let active_goal = load_or_migrate_running_goal(&cwd, &session)?;
+    let active_goal = load_running_goal(ctx)?;
     Ok(active_goal.is_some_and(|active| active.created_at == goal.created_at && active.objective == goal.objective))
 }
 
@@ -507,10 +502,7 @@ fn register_goal_agent_end(
         let review_goal = Arc::clone(&review_goal);
         let runtime = runtime.clone();
         Box::pin(async move {
-            if event.session_continuation.is_some()
-                || goal_waits_for_scheduled_resume(&ctx)?
-                || completion_wait_holds_agent_end(&ctx, &runtime)?
-            {
+            if event.session_continuation.is_some() || completion_wait_holds_agent_end(&ctx, &runtime)? {
                 return Ok(None);
             }
             let select_goal = idle_goal_selector(&ctx, &event, &runtime);
@@ -587,6 +579,13 @@ fn idle_goal_selector(
     let error_scheduler = runtime.error_status_scheduler.clone();
     let status = Arc::clone(&runtime.status);
     Arc::new(move || {
+        if goal_waits_for_scheduled_resume(&ctx)? {
+            return if super::supervisor_review::has_scheduled_wait_supervisor(&ctx)? {
+                load_running_goal(&ctx)
+            } else {
+                Ok(None)
+            };
+        }
         let empty_for_retry = empty_response_scheduler.clone();
         let error_for_status = error_scheduler.clone();
         let status_for_report = Arc::clone(&status);

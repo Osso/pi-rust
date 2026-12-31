@@ -167,6 +167,7 @@ Do not prescribe routine decomposition, sequencing, implementation details, or o
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
 Do not use wait while other authorized goal work can proceed without that result; use continue.
 A continuous or open-ended goal always has other work: choosing the next improvement. When its session names only pending items, use continue with instructions to choose and start the next one.
+payload.scheduledWait gives the scheduled time (at) and follow-up prompt. Return wait to keep that deferral only if all remaining work needs that time or the user set the wait. Otherwise return continue and name the work to do now. A continuous goal almost always has other work.
 payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running.
 A claim of waiting on a child agent is evidence only when that child is listed there.
 For cross-session work, require separate evidence that a result is pending; do not use payload.activeAgents to judge that claim.

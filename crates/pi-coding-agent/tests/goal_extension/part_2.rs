@@ -710,6 +710,76 @@ async fn an_idle_review_that_failed_is_tried_again_after_five_minutes() {
     assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
 }
 
+#[tokio::test(start_paused = true)]
+async fn scheduled_wait_does_not_retry_wait_or_failed_review() {
+    use pi_coding_agent::core::extensions::types::{
+        BoxFuture, WorkerTransport, bind_worker_pipe, restore_worker_resume_schedule,
+    };
+
+    struct WaitingDaemon;
+    impl WorkerTransport for WaitingDaemon {
+        fn request<'a>(&'a self, method: &'a str, _payload: Value) -> BoxFuture<'a, Result<Value, JsString>> {
+            assert_eq!(method, "get_scheduled_resume", "waiting must not change the schedule");
+            Box::pin(async { Ok(json!({"at":"2099-04-01T10:00:00.000Z","prompt":"Check the deployment."})) })
+        }
+
+        fn subscribe(&self, channel: JsString) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
+            panic!("unexpected subscription: {channel:?}")
+        }
+
+        fn unregister(&self, channel: &JsString) {
+            panic!("unexpected subscription removal: {channel:?}")
+        }
+    }
+
+    bind_worker_pipe(Arc::new(WaitingDaemon), false, false).unwrap();
+    let harness = harness(
+        "scheduled-wait",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "Deployment needs the approved window".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Verify the deployment").await;
+    harness.records.lock().unwrap().user_messages.clear();
+    let id = lock_session_manager(&harness.session).get_session_id().clone();
+    restore_worker_resume_schedule(id.clone());
+    for (expected_reviews, status) in [
+        (1, "Waiting: Deployment needs the approved window"),
+        (2, "Goal review failed: Supervisor host unreachable"),
+    ] {
+        harness.run_input("Check the deployment status").await;
+        harness
+            .run_agent_end(vec![assistant_message("Waiting for the window.", "stop")])
+            .await;
+        assert_retry_status(&harness, status);
+        advance_retry_seconds(56 * 60).await;
+        let reviews = harness.review_payloads.lock().unwrap();
+        assert_eq!(reviews.len(), expected_reviews);
+        assert_eq!(
+            reviews.last().unwrap().1["scheduledWait"]["prompt"],
+            json!("Check the deployment.")
+        );
+        assert_retry_count(&harness, 0);
+        assert!(pi_coding_agent::core::extensions::types::worker_resume_scheduled(&id));
+        *harness.review_decision.lock().unwrap() = GoalSupervisorResponse::Error {
+            display_id: None,
+            reason: "Supervisor host unreachable".into(),
+        };
+    }
+
+    harness.no_supervisor.store(true, Ordering::SeqCst);
+    harness.run_input("Try again without a Supervisor").await;
+    harness
+        .run_agent_end(vec![assistant_message("The deadline still blocks it.", "stop")])
+        .await;
+    advance_retry_seconds(56 * 60).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), 2);
+    assert_retry_count(&harness, 0);
+    assert!(pi_coding_agent::core::extensions::types::worker_resume_scheduled(&id));
+}
+
 /// The objective is repeated on later turns, so a limit that the agent added itself must not look
 /// like the user's.
 #[tokio::test]
