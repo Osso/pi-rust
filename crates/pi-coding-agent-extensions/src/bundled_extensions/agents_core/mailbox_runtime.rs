@@ -386,32 +386,24 @@ async fn deliver_sent_agent_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
-    let remote_child = remote_agent_id_destination(store, params);
-    if let Some((id, host)) = &remote_child {
-        if let Some(rpc) = ctx.map(ExtensionContext::worker_rpc).transpose()?.flatten() {
-            let data = js_json::to_value(message).map_err(|error| HandlerError::new(error.to_string()))?;
-            return match send_project_child_mail(&rpc, host, id, data).await {
-                Ok(()) => Ok(tool_result(
-                    session_message_sent_text(Some(host)),
-                    json!({"agent": agent, "message": message}),
-                )),
-                Err(reason) => undelivered_message_result(store, agent, message, params, reason),
-            };
-        }
-        if let Some(reason) = check_remote_session(host, id, ctx).await? {
-            return undelivered_message_result(store, agent, message, params, reason);
-        }
+    if let Some((id, host)) = remote_agent_id_destination(store, params) {
+        return match queue_remote_child_message(store, message, &id, &host, ctx).await? {
+            Ok(()) => Ok(tool_result(
+                session_message_sent_text(Some(&host)),
+                json!({"agent": agent, "message": message}),
+            )),
+            Err(reason) => undelivered_message_result(store, agent, message, params, reason),
+        };
     }
-    let (session_id, agent_id, host) = match &remote_child {
-        Some((id, host)) => (Some(id), None, Some(host.clone())),
-        None => (
-            params.to_session_id.as_ref(),
+    let delivered = match params.to_session_id.as_ref() {
+        Some(id) => enqueue_runtime_session_message(
+            store,
+            message,
+            id,
+            ctx,
             runtime_target_agent_id(params),
             params.to_host.clone(),
-        ),
-    };
-    let delivered = match session_id {
-        Some(id) => enqueue_runtime_session_message(store, message, id, ctx, agent_id, host)?,
+        )?,
         None => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
     };
     if !delivered {
@@ -426,15 +418,30 @@ async fn deliver_sent_agent_message(
     if let (Some(to_session_id), Some(callback)) = (params.to_session_id.as_ref(), on_session_message_sent) {
         callback(message, to_session_id)?;
     }
-    let text = match remote_child {
-        Some((_, host)) => session_message_sent_text(Some(&host)),
-        None => {
-            JsString::from("Sent message to ")
-                + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
-                + "."
-        }
-    };
+    let text = JsString::from("Sent message to ")
+        + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
+        + ".";
     Ok(tool_result(text, json!({"agent": agent, "message": message})))
+}
+
+async fn queue_remote_child_message(
+    store: &MultiAgentStore,
+    message: &AgentMailboxMessage,
+    id: &JsString,
+    host: &JsString,
+    ctx: Option<&ExtensionContext>,
+) -> Result<Result<(), JsString>, HandlerError> {
+    if let Some(rpc) = ctx.map(ExtensionContext::worker_rpc).transpose()?.flatten() {
+        let data = js_json::to_value(message).map_err(|error| HandlerError::new(error.to_string()))?;
+        return Ok(send_project_child_mail(&rpc, host, id, data).await);
+    }
+    if let Some(reason) = check_remote_session(host, id, ctx).await? {
+        return Ok(Err(reason));
+    }
+    let queued = enqueue_runtime_session_message(store, message, id, ctx, None, Some(host.clone()))?;
+    Ok(queued
+        .then_some(())
+        .ok_or_else(|| "runtime mailbox transport is unavailable.".into()))
 }
 
 fn remote_agent_id_destination(

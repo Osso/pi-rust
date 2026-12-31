@@ -392,17 +392,27 @@ fn import_local_mailbox(
         return Ok(());
     }
     let project_mail = same_hub && (control::is_relay_main_text(&inbound.data) || project_parent_request);
-    if let Some(server) = sessions {
-        let id = &inbound.recipient.session_id;
-        if (project_mail && server.wake_main(id)) || server.can_wake_main(id)? {
-            return Ok(());
-        }
+    if let Some(server) = sessions
+        && wake_relay_recipient(server, &inbound.recipient.session_id, project_mail)?
+    {
+        return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
     if same_hub {
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())
+}
+
+fn wake_relay_recipient(
+    server: &dyn RelaySessions,
+    recipient: &JsString,
+    project_mail: bool,
+) -> Result<bool, ControlDbError> {
+    if project_mail && server.wake_main(recipient) {
+        return Ok(true);
+    }
+    server.can_wake_main(recipient)
 }
 
 fn is_project_child_relay(data: &JsValue) -> bool {
@@ -418,7 +428,7 @@ fn route_project_child_mail(
     message: &RelayMailbox,
     inbound: &mut InboundRelayMailbox,
 ) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
-    if same_hub && is_owned_remote_child(path, sender_host, inbound)? {
+    if same_hub && check_remote_child_owner(path, sender_host, inbound)? {
         inbound.recipient.agent_id = None;
         inbound.data["recipientAgentId"] = JsValue::Null;
         return Ok(None);
@@ -440,7 +450,7 @@ fn route_project_child_mail(
     Ok(Some(sender_notice(&mail, "not-own-child", reason)))
 }
 
-fn is_owned_remote_child(
+fn check_remote_child_owner(
     path: &JsString,
     sender_host: &JsString,
     inbound: &InboundRelayMailbox,
@@ -451,12 +461,14 @@ fn is_owned_remote_child(
     let Some(child) = control::read_session_metadata(path, identity.session_path.as_str())? else {
         return Ok(false);
     };
+    if child.is_subagent != Some(true) || child.archived_at.is_some() {
+        return Ok(false);
+    }
     let reference = child.parent_session_path.as_ref().map(JsString::to_utf8_lossy);
     let Some(parent) = reference.as_deref().and_then(control::parse_remote_agent_ref) else {
         return Ok(false);
     };
-    Ok(child.is_subagent == Some(true)
-        && sender_host == parent.host
+    Ok(sender_host == parent.host
         && inbound.sender.session_id == parent.session
         && inbound.data["toAgentId"]
             .as_string()

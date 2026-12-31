@@ -7,7 +7,7 @@ use pi_js_compat::js_format;
 pub(super) async fn send(state: &ServerState, sender: JsString, payload: &JsValue) -> io::Result<JsValue> {
     let host = remote_host(&payload["toHost"])?;
     let recipient = text(payload, "recipientSessionId")?;
-    let input = prepare(host.clone(), sender, recipient, &payload["childMessage"])?;
+    let input = prepare_child_outbox_entry(host.clone(), sender, recipient, &payload["childMessage"])?;
     if input.kind != RuntimeMailboxMessageKind::Reply {
         crate::cli::server_relay::check_remote_session(state, &host, &input.recipient.session_id, false).await?;
     }
@@ -16,41 +16,17 @@ pub(super) async fn send(state: &ServerState, sender: JsString, payload: &JsValu
     Ok(JsValue::Null)
 }
 
-fn prepare(
+fn prepare_child_outbox_entry(
     host: JsString,
     sender: JsString,
     recipient: JsString,
     message: &JsValue,
 ) -> io::Result<EnqueueStoredRuntimeMailboxMessageInput> {
-    let kind: RuntimeMailboxMessageKind = js_json::from_value(&message["kind"]).map_err(io::Error::other)?;
-    let from = text(message, "fromAgentId")?;
-    let to = text(message, "toAgentId")?;
-    let body = text(message, "body")?;
-    let id = text(message, "id")?;
-    let message_id = match kind {
-        RuntimeMailboxMessageKind::Reply => {
-            validate_answer(&to, &id, &body)?;
-            id
-        }
-        RuntimeMailboxMessageKind::Message | RuntimeMailboxMessageKind::Steer => js_format!("project-child:{}", id),
-        _ => return Err(io::Error::other("Unsupported remote child mailbox kind")),
-    };
+    let (kind, message_id, data) = validate_child_message(message)?;
     let store_ref = RuntimeMailboxStoreRef {
-        session_path: js_format!("project-child:{}:{}", sender, recipient),
+        session_path: js_format!("project-child:{}/{}", sender, recipient),
         message_id,
     };
-    if !message["fileRefs"].is_null() && !message["fileRefs"].as_array().is_some_and(Vec::is_empty) {
-        return Err(io::Error::other("Project mailbox messages cannot include files."));
-    }
-    // Do not copy routing fields or protocol metadata supplied by the project.
-    let mut data = pi_js_compat::js_json!({
-        "id":store_ref.message_id,"kind":kind,"status":"pending","fromAgentId":from,"toAgentId":to,"body":body,
-    });
-    for field in ["threadId", "targetCheckpoint"] {
-        if let Some(value) = message[field].as_string() {
-            data[field] = JsValue::String(value.clone());
-        }
-    }
     Ok(EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some(host),
         recipient: RuntimeMailboxAddress {
@@ -66,6 +42,35 @@ fn prepare(
         message: data,
         updated_at: None,
     })
+}
+
+fn validate_child_message(message: &JsValue) -> io::Result<(RuntimeMailboxMessageKind, JsString, JsValue)> {
+    let kind: RuntimeMailboxMessageKind = js_json::from_value(&message["kind"]).map_err(io::Error::other)?;
+    let from = text(message, "fromAgentId")?;
+    let to = text(message, "toAgentId")?;
+    let body = text(message, "body")?;
+    let id = text(message, "id")?;
+    let message_id = match kind {
+        RuntimeMailboxMessageKind::Reply => {
+            validate_answer(&to, &id, &body)?;
+            id
+        }
+        RuntimeMailboxMessageKind::Message | RuntimeMailboxMessageKind::Steer => js_format!("project-child:{}", id),
+        _ => return Err(io::Error::other("Unsupported remote child mailbox kind")),
+    };
+    if !message["fileRefs"].is_null() && !message["fileRefs"].as_array().is_some_and(Vec::is_empty) {
+        return Err(io::Error::other("Project mailbox messages cannot include files."));
+    }
+    // Do not copy routing fields or protocol metadata supplied by the project.
+    let mut data = pi_js_compat::js_json!({
+        "id":message_id,"kind":kind,"status":"pending","fromAgentId":from,"toAgentId":to,"body":body,
+    });
+    for field in ["threadId", "targetCheckpoint"] {
+        if let Some(value) = message[field].as_string() {
+            data[field] = JsValue::String(value.clone());
+        }
+    }
+    Ok((kind, message_id, data))
 }
 
 fn validate_answer(agent: &JsString, id: &JsString, body: &JsString) -> io::Result<()> {
@@ -117,7 +122,7 @@ mod tests {
         seed_child(&target);
         let data = js_json!({"id":"steer-1","kind":"steer","fromAgentId":"supervisor","toAgentId":"agent_1",
             "body":"unrelated steering","senderSessionId":"owner","senderHost":"origin"});
-        let input = prepare("target".into(), "other-project".into(), "child".into(), &data).unwrap();
+        let input = prepare_child_outbox_entry("target".into(), "other-project".into(), "child".into(), &data).unwrap();
         enqueue_stored_runtime_mailbox_message(&origin, &input).unwrap();
         let relay = next_relay_mailbox(&origin, &"target".into(), None).unwrap().unwrap();
         import_relay_mailbox(&target, &"origin".into(), &relay, &"target".into()).unwrap();
@@ -132,21 +137,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let origin: JsString = dir.path().join("origin.sqlite").to_str().unwrap().into();
         let target: JsString = dir.path().join("target.sqlite").to_str().unwrap().into();
-        let host: JsString = "target".into();
+        let hub: JsString = dir.path().join("hub.sqlite").to_str().unwrap().into();
+        let (origin_id, hub_id, target_id) = ("origin".into(), "hub".into(), JsString::from("target"));
         seed_child(&target);
         let answer = js_json!({"type":"ask_questions_answer","requestId":"q1","answers":{"Q":"A"}});
         let id = remote_question_answer_id(&"ask_questions:agent_1:q1".into(), true);
         let data = js_json!({"id":id,"kind":"reply","fromAgentId":"agent_2","toAgentId":"agent_1",
             "body":js_json::stringify_lossless(&answer)});
-        let input = prepare(host.clone(), "owner".into(), "child".into(), &data).unwrap();
+        let input = prepare_child_outbox_entry(target_id.clone(), "owner".into(), "child".into(), &data).unwrap();
         let row = enqueue_stored_runtime_mailbox_message(&origin, &input).unwrap();
-        let relay = next_relay_mailbox(&origin, &host, None).unwrap().unwrap();
+        let relay = next_relay_mailbox(&origin, &hub_id, Some(&origin_id)).unwrap().unwrap();
         assert_eq!(enqueue_stored_runtime_mailbox_message(&origin, &input).unwrap(), row);
-        import_relay_mailbox(&target, &"origin".into(), &relay, &host).unwrap();
+        import_relay_mailbox(&hub, &origin_id, &relay, &hub_id).unwrap();
         ack_relay_mailbox(&origin, &relay).unwrap();
+        let forwarded = next_relay_mailbox(&hub, &target_id, None).unwrap().unwrap();
+        import_relay_mailbox(&target, &hub_id, &forwarded, &target_id).unwrap();
         // The private question can still be open if the project died before the pipe response.
         assert_eq!(enqueue_stored_runtime_mailbox_message(&origin, &input).unwrap(), row);
-        assert!(next_relay_mailbox(&origin, &host, None).unwrap().is_none());
+        assert!(
+            next_relay_mailbox(&origin, &hub_id, Some(&origin_id))
+                .unwrap()
+                .is_none()
+        );
         let received = list_runtime_mailbox_messages(target).unwrap();
         assert_eq!(received.len(), 1);
         assert_eq!(received[0].recipient.agent_id, None);

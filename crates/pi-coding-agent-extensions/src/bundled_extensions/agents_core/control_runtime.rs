@@ -128,6 +128,8 @@ struct SteeringAuthority {
     target_session_id: JsString,
 }
 
+type SteeringTarget = Result<(AgentSnapshot, SteeringAuthority), Box<AgentSteeringRequestResult>>;
+
 struct DetachedCancellationAuthority {
     coordinator: Arc<crate::core::lifecycle_coordinator::LifecycleCoordinator>,
     output_label: JsString,
@@ -364,7 +366,7 @@ fn read_steering_target(
     store: &Arc<MultiAgentStore>,
     params: &AgentSteeringRequest,
     binding: &AgentSteeringRuntimeBinding,
-) -> Result<Result<(AgentSnapshot, SteeringAuthority), Box<AgentSteeringRequestResult>>, HandlerError> {
+) -> Result<SteeringTarget, HandlerError> {
     let Some(current) = store.get_agent(&params.agent_id) else {
         return Ok(Err(Box::new(steering_not_found(params))));
     };

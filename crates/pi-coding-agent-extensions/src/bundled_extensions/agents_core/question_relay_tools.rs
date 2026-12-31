@@ -504,28 +504,17 @@ async fn enqueue_answer(
     caller_id: JsString,
     ctx: &ExtensionContext,
 ) -> Result<bool, HandlerError> {
+    if let Some(host) = &mailbox.host
+        && let Some(rpc) = ctx.worker_rpc()?
+    {
+        return enqueue_project_answer(params, question_id, mailbox, caller_id, host, &rpc).await;
+    }
     let sender = RuntimeMailboxAddress {
         agent_id: ctx.multi_agent_agent_id()?,
         session_id: ctx.session_manager()?.get_session_id(),
     };
     let db = &mailbox.persistence.control_db_path;
     let parent_path = &mailbox.persistence.session_path;
-    if let Some(host) = &mailbox.host
-        && let Some(rpc) = ctx.worker_rpc()?
-    {
-        use crate::core::session_control_db::{delete_open_question, list_open_questions};
-        let open = list_open_questions(db, parent_path, &params.agent_id).map_err(handler)?;
-        let Some(question) = open.iter().find(|question| question.question_id == *question_id) else {
-            return Ok(false);
-        };
-        let message = answer_reply_message(params, &mailbox.answer_ref(question).message_id, caller_id);
-        super::mailbox_runtime::send_project_child_mail(&rpc, host, &mailbox.recipient.session_id, message)
-            .await
-            .map_err(HandlerError::new)?;
-        // The acknowledged host enqueue is durable even if the project exits before this delete.
-        delete_open_question(db, parent_path, question_id).map_err(handler)?;
-        return Ok(true);
-    }
     enqueue_open_question_answer(db, parent_path, question_id, |question| {
         let store_ref = mailbox.answer_ref(question);
         EnqueueStoredRuntimeMailboxMessageInput {
@@ -539,6 +528,30 @@ async fn enqueue_answer(
         }
     })
     .map_err(handler)
+}
+
+async fn enqueue_project_answer(
+    params: &AnswerQuestionParams,
+    question_id: &JsString,
+    mailbox: &AnswerMailbox,
+    caller_id: JsString,
+    host: &JsString,
+    rpc: &crate::core::extensions::types::WorkerRpc,
+) -> Result<bool, HandlerError> {
+    use crate::core::session_control_db::{delete_open_question, list_open_questions};
+    let db = &mailbox.persistence.control_db_path;
+    let parent_path = &mailbox.persistence.session_path;
+    let open = list_open_questions(db, parent_path, &params.agent_id).map_err(handler)?;
+    let Some(question) = open.iter().find(|question| question.question_id == *question_id) else {
+        return Ok(false);
+    };
+    let message = answer_reply_message(params, &mailbox.answer_ref(question).message_id, caller_id);
+    super::mailbox_runtime::send_project_child_mail(rpc, host, &mailbox.recipient.session_id, message)
+        .await
+        .map_err(HandlerError::new)?;
+    // The acknowledged host enqueue is durable even if the project exits before this delete.
+    delete_open_question(db, parent_path, question_id).map_err(handler)?;
+    Ok(true)
 }
 
 fn answer_reply_message(params: &AnswerQuestionParams, message_id: &JsString, caller_id: JsString) -> Value {
