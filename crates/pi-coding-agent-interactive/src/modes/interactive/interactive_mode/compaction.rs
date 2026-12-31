@@ -86,6 +86,12 @@ impl InteractiveMode {
         }
     }
 
+    /// Before Pi exits: the session saves these messages and delivers them when it opens again.
+    pub(super) async fn save_compaction_queue(&self) {
+        let queued = std::mem::take(&mut *self.compaction_queued_messages.borrow_mut());
+        self.deliver_compaction_queue_on_retry(&queued).await;
+    }
+
     pub(super) fn show_compaction_queue_delivery_error(&self, error: &crate::core::agent_session::AgentSessionError) {
         self.show_error(&js_format!("Failed to send queued message: {}", error.message()));
     }

@@ -237,6 +237,27 @@ async fn restoring_queued_messages_keeps_collapsed_paste_content() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn text_typed_during_a_compaction_is_saved_in_the_session_before_exit() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            mode.queue_compaction_message(&"keep this text".into(), "followUp")
+                .unwrap();
+
+            mode.save_compaction_queue().await;
+
+            assert!(mode.compaction_queued_messages.borrow().is_empty());
+            let session = mode.session();
+            let entries = session.session_manager().get_entries();
+            let saved = pi_js_compat::js_json::to_value(&entries).unwrap();
+            let saved = pi_js_compat::js_json::stringify_lossless(&saved);
+            assert!(saved.contains("queued_user_message"), "{saved}");
+            assert!(saved.contains("keep this text"), "{saved}");
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn queued_message_refresh_keeps_pending_bash_output_visible() {
     tokio::task::LocalSet::new()
         .run_until(async {

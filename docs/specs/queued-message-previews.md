@@ -7,6 +7,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - [x] Keep exact text, input source and custom type in display queues; text getters and clearQueue retain their existing text outputs.
 - [x] Return independent, non-consuming preview snapshots; enqueue/remove/clear keep previews synchronized with source behavior.
 - [x] Identify shared-channel previews and extension mailbox envelopes exactly, including optional host/session and joined user text blocks.
+- [x] Text typed in the terminal during a compaction is handed to the session before Pi exits or restarts, so it is saved like other waiting messages (`text_typed_during_a_compaction_is_saved_in_the_session_before_exit`). A crash still loses it.
 - [x] Hide only coordination session previews when configured, not user input or compaction queues; delivery remains untouched.
 - [x] Retain unmatched UTF-16 units in text, envelope classification and snapshots.
 - [x] Pending follow-up rows name a sender (`Follow-up from <sender>: ...`) only for extension-delivered follow-ups. Follow-ups typed in the editor show `Follow-up: <text>`, like `Steering: <text>`, and never take a sender from their text (Supervisor answer to an ask_questions request, 2026-12-07).
