@@ -723,6 +723,45 @@ fn grep_abort_running_process(bin: &std::path::Path, temp: &tempfile::TempDir) {
     });
 }
 
+/// An abort that arrives before rg starts was lost, and the search ran to its end.
+#[tokio::test]
+async fn grep_reports_an_abort_that_arrives_while_it_checks_the_path() {
+    use pi_ai::request::BoxFuture;
+    use pi_coding_agent::core::tools::grep::{GrepOperations, GrepText, GrepToolOptions};
+    use pi_js_compat::abort::AbortController;
+    struct AbortDuringPathCheck(AbortController);
+    impl GrepOperations for AbortDuringPathCheck {
+        fn is_directory<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
+            self.0.abort(None);
+            Box::pin(async { Ok(true) })
+        }
+        fn read_file<'a>(&'a self, _: &'a JsString) -> BoxFuture<'a, std::io::Result<GrepText>> {
+            Box::pin(async { Ok(GrepText::Text("hit\n".into())) })
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join("a.txt"), "hit\n").unwrap();
+    let controller = AbortController::new();
+    let signal = controller.signal();
+    let tool = GrepTool::with_options(
+        temp.path().to_str().unwrap(),
+        GrepToolOptions {
+            operations: Some(Arc::new(AbortDuringPathCheck(controller))),
+        },
+    );
+    let error = tool
+        .execute(
+            "abort".into(),
+            json!({"pattern":"hit"}),
+            Some(signal),
+            Arc::new(|_| Ok(())),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.message, "Operation aborted");
+}
+
 #[test]
 fn grep_invalid_pattern_errors_and_renderer_shows_only_errors() {
     use pi_ai::types::{TextContent, TextOrImageContent};

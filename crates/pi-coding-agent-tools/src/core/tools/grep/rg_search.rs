@@ -209,21 +209,8 @@ pub(super) async fn collect_matches(
     }
     let args = rg_arguments(search);
     let mut child = spawn_rg(rg_path, &args)?;
-    let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let subscription = signal.and_then(|signal| {
-        let aborted = aborted.clone();
-        // Err(reason) means already aborted: listeners do not replay that event.
-        signal
-            .subscribe(move |_| aborted.store(true, std::sync::atomic::Ordering::Release))
-            .ok()
-    });
-    let signal = signal.filter(|_| subscription.is_some());
-    let result = drain_rg_child(&mut child, search, signal).await;
-    drop(subscription);
-    let (mut matches, status, stderr) = result?;
-    if aborted.load(std::sync::atomic::Ordering::Acquire) {
-        return Err(ToolError::new("Operation aborted"));
-    }
+    let (mut matches, status, stderr) = drain_rg_child(&mut child, search, signal).await?;
+    check_aborted(signal)?;
     matches.search_errors = check_rg_exit(status, &stderr, matches.killed_due_to_limit, matches.match_count)?;
     Ok(matches)
 }
