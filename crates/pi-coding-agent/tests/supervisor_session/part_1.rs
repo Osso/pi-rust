@@ -1,7 +1,7 @@
 use super::*;
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxProviderHandle, FauxResponseStep, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_tool_call,
+    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, FauxResponseStep,
+    RegisterFauxProviderOptions, faux_assistant_message, faux_provider, faux_tool_call,
 };
 use pi_ai::types::{Context, Message, TextOrImageContent, UserContent, UserMessage};
 use pi_coding_agent::core::agent_session::AgentSession;
@@ -9,15 +9,35 @@ use pi_coding_agent::core::extensions::types::LoadExtensionsResult;
 use pi_coding_agent::core::resource_loader::StaticResourceLoader;
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
 use pi_coding_agent::core::session_manager::SessionManager;
+use pi_coding_agent::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent::supervisor::service::SUPERVISOR_REQUEST_POLICY;
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{encode_node_utf8, parse_lossless};
 
-async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> AgentSession {
+async fn start_supervisor_turn_session(
+    cwd: &str,
+    faux: &FauxProviderHandle,
+    supervisor_model_id: Option<&str>,
+) -> AgentSession {
     let path = JsString::from(cwd);
     let manager = SessionManager::create(&path, Some(&path), None).unwrap();
     let mut settings = supervisor_settings(manager.get_session_id().clone(), None, None);
-    settings.insert("approvalPolicy".into(), JsValue::String("auto-approve".into()));
+    let default_model = faux.get_model(None).unwrap();
+    settings.insert("defaultProvider".into(), js_json!(default_model.provider));
+    settings.insert("defaultModel".into(), js_json!(default_model.id));
+    settings.insert("approvalPolicy".into(), js_json!("auto-approve"));
+    if let Some(id) = supervisor_model_id {
+        settings.insert(
+            "supervisorModel".into(),
+            js_json!(format!("{}/{id}", default_model.provider)),
+        );
+    }
+    std::fs::write(
+        Path::new(cwd).join("settings.json"),
+        serde_json::to_vec(&settings).unwrap(),
+    )
+    .unwrap();
+    let settings = SettingsManager::create(&path, Some(&path), Default::default()).unwrap();
     let model_registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
         serde_json::Map::new(),
     ))
@@ -32,13 +52,9 @@ async fn start_supervisor_turn_session(cwd: &str, faux: &FauxProviderHandle) -> 
         cwd: Some(path.clone()),
         agent_dir: Some(path),
         model_registry: Some(model_registry),
-        model: faux.get_model(None),
         control_db_path: Some(get_control_db_path(cwd)),
         session_manager: Some(manager),
-        settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
-            settings,
-            Default::default(),
-        )))),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
         resource_loader: Some(Arc::new(StaticResourceLoader {
             extensions: Some(LoadExtensionsResult {
                 extensions: vec![extension],
@@ -141,7 +157,7 @@ fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error
 async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     let directory = tempfile::tempdir().unwrap();
     let faux = faux_provider(RegisterFauxProviderOptions::default());
-    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
+    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux, None).await;
     let db = session.control_db_path().unwrap();
     let escalate = js_json!({"kind":"escalate", "reason":"The user must choose."});
     let complete = js_json!({"kind":"complete", "reason":"The build passed."});
@@ -226,6 +242,107 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
     )
     .await;
     session.dispose();
+}
+
+#[tokio::test]
+async fn goal_reviews_reply_with_specific_or_generic_instructions_in_one_provider_call() {
+    let Some(agent_dir) =
+        isolate_agent_dir("part_1::goal_reviews_reply_with_specific_or_generic_instructions_in_one_provider_call")
+    else {
+        return;
+    };
+    let faux = faux_provider(RegisterFauxProviderOptions {
+        models: Some(
+            ["default", "supervisor"]
+                .map(|id| FauxModelDefinition {
+                    id: id.into(),
+                    ..Default::default()
+                })
+                .into(),
+        ),
+        ..Default::default()
+    });
+    let session = start_supervisor_turn_session(agent_dir.to_str().unwrap(), &faux, Some("supervisor")).await;
+    let db = session.control_db_path().unwrap();
+    let specific = "  Run the release build.\nAttach its log to the report.  ";
+    let reason = "The release build has no result.";
+    let cases = [
+        (
+            js_json!({"kind":"continue", "reason":reason, "instructions":specific}),
+            specific,
+        ),
+        (
+            js_json!({"kind":"continue", "reason":reason}),
+            GENERIC_GOAL_CONTINUATION,
+        ),
+    ];
+    let mut call_count = 0;
+    for kind in [
+        SupervisorRequestKind::GoalIdleReview,
+        SupervisorRequestKind::GoalCompletionReview,
+    ] {
+        for (raw, instructions) in &cases {
+            call_count += 1;
+            let request_id = format!("goal-review-{call_count}");
+            faux.set_responses(vec![scripted_supervisor_response(&request_id, raw).into()]);
+            let id = post_routed_goal_review(&db, kind, &request_id);
+            let reply = receive_goal_review_reply(&db, &request_id).await;
+            let expected = js_json!({"kind":"continue", "reason":reason, "instructions":instructions});
+            assert_eq!(reply["response"], expected);
+            assert_eq!(wait_for_completed_request(&db, id).await.response, Some(expected));
+            assert_eq!(faux.state().lock().unwrap().call_count, call_count);
+        }
+    }
+    let messages = session.messages();
+    let used_models: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match message {
+            AgentMessage::Assistant(message) => Some(message.model.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(used_models, ["supervisor"; 4]);
+    session.dispose();
+}
+
+fn post_routed_goal_review(db: &JsString, kind: SupervisorRequestKind, request_id: &str) -> i64 {
+    let id = post_supervisor_request(
+        db,
+        &PostSupervisorRequestInput {
+            sender_session_id: "asking-session".into(),
+            project_id: "pi".into(),
+            kind,
+            payload: js_json!({"objective":"Verify the release build"})
+                .into_object()
+                .unwrap(),
+            reply_to: Some(js_json!({"sessionId":"asking-session", "agentId":null, "requestId":request_id})),
+            deadline_at: future_deadline(),
+        },
+    )
+    .unwrap();
+    notify_supervisor_request(db);
+    id
+}
+
+async fn receive_goal_review_reply(db: &JsString, request_id: &str) -> JsValue {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let messages = list_runtime_mailbox_messages(db).unwrap();
+            let mut replies = messages
+                .into_iter()
+                .filter(|message| {
+                    message.kind == RuntimeMailboxMessageKind::Reply && message.recipient.session_id == "asking-session"
+                })
+                .map(|message| parse_lossless(&message.body).unwrap());
+            if let Some(reply) = replies.find(|reply| reply["requestId"].as_string().is_some_and(|id| id == request_id))
+            {
+                return reply;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("Supervisor replies to the asking session")
 }
 
 async fn name_reminder_count(harness: &Harness, prompt: &JsString) -> usize {

@@ -8,8 +8,7 @@ use std::time::Duration;
 use crate::shared_extensions as extension_support;
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{AssistantContent, AssistantMessage, Modality, StopReason, TextContent, ToolCall};
-use pi_ai::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
+use pi_ai::types::{AssistantContent, AssistantMessage, StopReason, ToolCall};
 use pi_coding_agent::bundled_extensions::supervisor_session::due_tasks::{DueTaskOptions, LtOutput, LtRunner};
 use pi_coding_agent::bundled_extensions::supervisor_session::server::{
     SUPERVISOR_SESSION_TOOL_NAMES, before_supervisor_agent_start,
@@ -24,7 +23,7 @@ use pi_coding_agent::core::extensions::types::{
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime};
 use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
-use pi_coding_agent::core::model_registry::{ModelRegistry, ProviderConfigInput, ProviderModelInput};
+use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, PostUserQuestionInput, RuntimeMailboxAddress, RuntimeMailboxMessage,
     RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, SupervisorRequest,
@@ -39,15 +38,14 @@ use pi_coding_agent::supervisor::request_wake::{get_supervisor_request_socket_pa
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tempfile::TempDir;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 #[tokio::test]
-async fn reload_shutdown_closes_socket_without_waiting_for_instruction_review() {
-    let Some(agent_dir) = isolate_agent_dir("reload_shutdown_closes_socket_without_waiting_for_instruction_review")
-    else {
-        return;
-    };
-    let (harness, request_id, reply) = start_deferred_goal_review(&agent_dir).await;
+async fn reload_shutdown_closes_socket_during_a_request_turn() {
+    let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    harness.post_approval_request();
+    harness.receive_message("supervisor_request").await;
     let socket = get_supervisor_request_socket_path(&harness.control_db_path)
         .to_utf8()
         .unwrap();
@@ -58,42 +56,41 @@ async fn reload_shutdown_closes_socket_without_waiting_for_instruction_review() 
         harness.shutdown_with_reason(SessionShutdownReason::Reload),
     )
     .await
-    .expect("reload shutdown must not wait for the instruction reviewer");
+    .expect("reload shutdown must not wait for the request turn");
     assert_eq!(
         std::os::unix::net::UnixStream::connect(&socket).unwrap_err().kind(),
         std::io::ErrorKind::NotFound
     );
-    let pending = read_supervisor_request(&harness.control_db_path, request_id)
-        .unwrap()
-        .unwrap();
-    assert_eq!(pending.status, SupervisorRequestStatus::Claimed);
-    finish_deferred_goal_review(&harness, request_id, reply).await;
 }
 
-#[tokio::test]
-async fn chat_cannot_use_supervisor_response_while_instruction_review_is_pending() {
-    let Some(agent_dir) = isolate_agent_dir("chat_cannot_use_supervisor_response_while_instruction_review_is_pending")
-    else {
-        return;
-    };
-    let (harness, request_id, reply) = start_deferred_goal_review(&agent_dir).await;
-
-    let blocked = harness
-        .runner
-        .emit_tool_gates(&mut tool_call_event("supervisor_response"))
-        .await
-        .unwrap()
-        .expect("a chat tool call must be blocked after the request turn settles");
-    assert_eq!(blocked.block, Some(true));
-    assert_eq!(
-        blocked.reason,
-        Some(
-            "supervisor_response answers [Supervisor request] messages only. Answer the user's message in plain text."
-                .into()
-        )
+#[test]
+fn opens_a_session_with_legacy_hidden_policy_feedback() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("supervisor.jsonl");
+    let transcript = concat!(
+        r#"{"type":"session","version":3,"id":"supervisor","cwd":"/repo","timestamp":"2026-12-01T00:00:00.000Z"}"#,
+        "\n",
+        r#"{"type":"message","id":"user","parentId":null,"message":{"role":"user","content":"Check the build.","timestamp":0},"timestamp":"2026-12-01T00:00:00.000Z"}"#,
+        "\n",
+        r#"{"type":"custom_message","id":"feedback","parentId":"user","customType":"supervisor_policy_feedback","content":"Policy rejection: task_assignment. Automatic goal reviews must not assign a tactical task.","display":false,"details":{"reason":"reject_task_assignment"},"timestamp":"2026-12-01T00:00:01.000Z"}"#,
+        "\n",
     );
-    finish_deferred_goal_review(&harness, request_id, reply).await;
-    harness.shutdown().await;
+    std::fs::write(&file, transcript).unwrap();
+    let manager = pi_coding_agent::core::session_manager::SessionManager::open(
+        &file.to_str().unwrap().into(),
+        Some(&directory.path().to_str().unwrap().into()),
+        None,
+    )
+    .unwrap();
+    let context = manager.build_session_context();
+    let [AgentMessage::User(_), AgentMessage::Custom(feedback)] = context.messages.as_slice() else {
+        panic!("expected the existing user message and custom entry");
+    };
+    assert_eq!(
+        feedback["customType"],
+        JsValue::String("supervisor_policy_feedback".into())
+    );
+    assert_eq!(feedback["display"], JsValue::Bool(false));
 }
 
 #[tokio::test]

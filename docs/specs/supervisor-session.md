@@ -6,9 +6,10 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 - [x] Start request serving only when the current session ID matches `supervisor.sessionId`; leave other sessions unrestricted.
 - [x] Add the Supervisor request policy only to the configured session and restrict its tools to the pinned allow-list.
+- [x] At startup, use a nonempty `supervisorModel` (`provider/modelId`) for the configured Supervisor session in preference to its saved or default model. An explicit startup model still takes precedence.
 - [x] Serve durable requests between chat turns, allow `supervisor_response` only during a request turn, and resume a chat interrupted by a pending approval.
 - [x] Close the wake socket and stop taking requests on shutdown without waiting for the current evaluation to finish.
-- [x] Block chat calls to `supervisor_response` once the request turn settles, even if the separate instruction review is pending.
+- [x] Block chat calls to `supervisor_response` once the request turn settles.
 - [x] While a request is open, refuse `end_turn` and name the required `supervisor_response` shape, so that the Supervisor answers in the same turn (`configured_session_serves_a_request_and_gates_supervisor_response`).
 - [x] When a request turn ends without `supervisor_response`, ask once more in the same request before the request fails (`supervisor_rejects_invalid_goal_decisions_and_accepts_retry`).
 - [x] Map each escalated-question answer to the original requester.
@@ -31,11 +32,12 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 ## How it works
 
 - [Session-bound Supervisor traceability](../porting/traceability/supervisor-session.md)
-- [Supervisor request evaluation](../porting/traceability/supervisor-request-evaluation.md)
+- [Supervisor request evaluation](supervisor-request-evaluation.md)
 - [Supervisor mail and inspection](../porting/traceability/supervisor-mail.md)
 
 ## Implementation inventory
 
+- `crates/pi-coding-agent-core/src/core/sdk.rs`: configured Supervisor session model selection at startup.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/mod.rs`: extension registration and lifecycle hooks.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/ask_command.rs`: `/ask` target selection, question storage, and mailbox enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.

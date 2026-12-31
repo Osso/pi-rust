@@ -1,20 +1,16 @@
 # Supervisor service
 
-Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `4d836f6c5`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. Model selection, veto evaluation, and reply dispatch are mapped separately in [request-evaluation traceability](supervisor-request-evaluation.md). [Contract](../../specs/supervisor-service.md).
+Current pinned module: `packages/coding-agent/src/supervisor/service.ts` at `4d836f6c5`. Rust implementation: `crates/pi-coding-agent-tools/src/supervisor/service.rs`; the coding-agent module re-exports it. Reply dispatch is mapped separately in [request-evaluation traceability](supervisor-request-evaluation.md). [Contract](../../specs/supervisor-service.md).
 
 | Frozen export / branch | Rust / proof |
 | --- | --- |
 | `SupervisorEvaluator`, `RunSupervisorRequestInput` | Native fallible evaluator, shared AbortSignal, durable request input. |
-| Instruction reason/decision types, five reasons | Native enums; serialized values and fixed reason order compared with frozen. |
-| `parseSupervisorInstructionReviewDecision` | Exact six-token table; all tokens plus padded/case/empty/non-string inputs. |
-| `supervisorInstructionRejectionFeedback` | Five exact feedback strings. |
-| `buildSupervisorInstructionReviewContext` | Stateless system prompt, one native user message, supplied fractional timestamp; raw UTF-16 differential. |
 | `SUPERVISOR_REQUEST_POLICY` | Standing request policy for the Supervisor session system prompt, including the rule that active child-agent claims must match `payload.activeAgents` evidence. VERIFIED: exact current-pin differential passes. |
 | `responseShapeForRequest`, `buildSupervisorPrompt` | Request prompt starts with `[Supervisor request]`, names the response shape and policy location, then serializes `deadlineAt`, `kind`, `payload`, `projectId`, and `senderSessionId` in source order. VERIFIED: all six request-kind prompts match. Log: `/tmp/pi-rust-repin2/ext-a2/supervisor-service-prompt-final2.log`. |
 | `parseSupervisorResponse` and object/content/JSON helpers | Existing scalar/native parse differentials; Whole scalar/native parser branch audit; empty first text falls through exactly, nonempty invalid text does not. |
 | `runSupervisorRequest`, `waitForEvaluation` and claim/deadline helpers | Six actual-source real-DB lifecycle differentials; cancelled/deadline/preemption priority, abort cleanup, and propagated rejection. |
 
-Baseline RED reproduced at 26b5de0e5: `/tmp/runtime-services-red-supervisor-prompts.log` (pre-repin text vs cumulative-objective frozen text). New instruction exports RED E0432: `/tmp/runtime-services-red-supervisor-review-exports.log`. Prompt/helper GREEN at 992a263c8: all three service differential tests pass (`/tmp/runtime-services-green-supervisor-prompts.log`). The subsequent lifecycle/parser checkpoints complete the whole-module row.
+Baseline RED reproduced at 26b5de0e5: `/tmp/runtime-services-red-supervisor-prompts.log` (pre-repin text vs cumulative-objective frozen text). Prompt/helper GREEN at 992a263c8: all three service differential tests pass (`/tmp/runtime-services-green-supervisor-prompts.log`). The subsequent lifecycle/parser checkpoints complete the whole-module row.
 
 ## Lossless DB response boundary (2026-10-26)
 

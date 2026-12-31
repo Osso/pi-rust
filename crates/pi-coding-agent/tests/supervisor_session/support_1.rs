@@ -1,8 +1,5 @@
 use super::*;
 
-pub(super) const REVIEW_PROVIDER: &str = "supervisor-review-test";
-pub(super) const REVIEW_MODEL: &str = "policy";
-pub(super) const REVIEW_INSTRUCTIONS: &str = "The saved evidence still lacks a passing build.";
 pub(super) const DUE_TASK_JSON: &str = r#"[{"id":"lt-7ccc","title":"Review pool order","description":"Move open-grove after paid members.","due_at":"2026-11-15T02:00:00Z"}]"#;
 
 pub(super) type SelectCallLog = Arc<Mutex<Vec<(JsString, Vec<JsString>)>>>;

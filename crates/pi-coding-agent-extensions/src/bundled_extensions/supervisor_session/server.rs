@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::{AssistantContent, StopReason};
-use pi_coding_agent_core::config::get_agent_dir;
 use pi_coding_agent_core::core::session_control_db::{
     ControlDbError, SupervisorRequest, SupervisorRequestKind, SupervisorRequestStatus, claim_next_supervisor_request,
     close_repeated_questions, has_pending_supervisor_approval_request, list_question_requests, read_supervisor_request,
@@ -18,8 +17,6 @@ use pi_coding_agent_core::core::tools::ask_questions::{
 };
 use pi_coding_agent_core::supervisor::mail::{deliver_supervisor_mail, ingest_supervisor_request_mail};
 use pi_coding_agent_core::supervisor::request_evaluation::{
-    SupervisorFeedbackSender, SupervisorInstructionReviewer, apply_supervisor_instruction_veto,
-    create_supervisor_instruction_evaluator, create_supervisor_instruction_reviewer,
     evaluate_and_complete_supervisor_request, reply_to_finished_supervisor_request,
 };
 use pi_coding_agent_core::supervisor::request_wake::{SupervisorRequestWakeServer, notify_supervisor_request};
@@ -72,7 +69,6 @@ pub struct SupervisorSessionServer {
     turn_end_waiters: Mutex<Vec<oneshot::Sender<()>>>,
     chat_interrupted: AtomicBool,
     serving_request: Mutex<Option<SupervisorRequestKind>>,
-    review_instructions: Mutex<Option<SupervisorInstructionReviewer>>,
     open_escalations: Mutex<HashMap<i64, AbortController>>,
 }
 
@@ -91,7 +87,6 @@ impl SupervisorSessionServer {
             turn_end_waiters: Mutex::new(Vec::new()),
             chat_interrupted: AtomicBool::new(false),
             serving_request: Mutex::new(None),
-            review_instructions: Mutex::new(None),
             open_escalations: Mutex::new(HashMap::new()),
         }))
     }
@@ -361,19 +356,7 @@ impl SupervisorSessionServer {
             );
             turn = self.run_request_turn(&context, &request, reminder, &signal).await;
         }
-        let response = turn?;
-        let send_feedback: SupervisorFeedbackSender = {
-            let pi = self.pi.clone();
-            Arc::new(move |message| {
-                let pi = pi.clone();
-                Some(Box::pin(async move {
-                    pi.send_message(message, None)
-                        .map_err(|error| JsString::from(error.to_string()))
-                }))
-            })
-        };
-        let reviewer = self.instruction_reviewer(context);
-        apply_supervisor_instruction_veto(&request, response, &send_feedback, &reviewer, signal).await
+        turn
     }
 
     async fn run_request_turn(
@@ -433,34 +416,6 @@ impl SupervisorSessionServer {
             return Err("Supervisor request aborted".into());
         }
         Ok(())
-    }
-
-    fn instruction_reviewer(self: &Arc<Self>, context: ExtensionContext) -> SupervisorInstructionReviewer {
-        let server = Arc::clone(self);
-        Arc::new(move |instructions, signal| {
-            let reviewer = server.cached_instruction_reviewer(&context);
-            match reviewer {
-                Ok(reviewer) => reviewer(instructions, signal),
-                Err(error) => Box::pin(async move { Err(error) }),
-            }
-        })
-    }
-
-    fn cached_instruction_reviewer(
-        &self,
-        context: &ExtensionContext,
-    ) -> Result<SupervisorInstructionReviewer, JsString> {
-        let mut cached = lock(&self.review_instructions);
-        if let Some(reviewer) = cached.as_ref() {
-            return Ok(Arc::clone(reviewer));
-        }
-        let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
-        let model_registry = context.model_registry().map_err(|error| error.message)?;
-        let cwd = context.cwd().map_err(|error| error.message)?;
-        let evaluator = create_supervisor_instruction_evaluator(model_registry, agent_dir, cwd)?;
-        let reviewer = create_supervisor_instruction_reviewer(evaluator);
-        *cached = Some(Arc::clone(&reviewer));
-        Ok(reviewer)
     }
 
     fn register_session_tools(&self) -> Result<(), HandlerError> {
