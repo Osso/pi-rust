@@ -5,7 +5,6 @@ impl InteractiveMode {
         if self.is_shutting_down.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.save_compaction_queue().await;
         self.clear_extension_widgets();
         self.close_response_complete_notification();
         self.theme_controller.borrow_mut().disable_auto_sync();
@@ -66,6 +65,7 @@ impl InteractiveMode {
         kill_tracked_detached_children();
         crate::utils::shell::cancel_tracked_foreground_jobs();
         self.remove_external_editor_draft();
+        self.save_compaction_queue();
         // The terminal is gone. Do not run normal shutdown because TUI and
         // extension cleanup can write restore sequences and re-trigger EIO.
         std::process::exit(129)
@@ -140,7 +140,6 @@ impl InteractiveMode {
         if self.is_shutting_down.swap(true, Ordering::SeqCst) {
             return;
         }
-        self.save_compaction_queue().await;
         self.remove_external_editor_draft();
         self.runtime
             .clone()
@@ -156,7 +155,6 @@ impl InteractiveMode {
 
     #[cfg(unix)]
     pub(super) async fn restart_from_signal(&self) {
-        self.save_compaction_queue().await;
         self.remove_external_editor_draft();
         self.theme_controller.borrow_mut().disable_auto_sync();
         let notice = JsString::from("Pi restarted on SIGHUP. Continue the session.");

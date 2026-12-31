@@ -236,23 +236,29 @@ async fn restoring_queued_messages_keeps_collapsed_paste_content() {
         .await;
 }
 
+/// The save must not wait for the compaction or start a turn, and a session switch ends the
+/// session in the same way as an exit.
 #[tokio::test(flavor = "current_thread")]
-async fn text_typed_during_a_compaction_is_saved_in_the_session_before_exit() {
+async fn text_typed_during_a_compaction_is_saved_when_the_session_ends() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (mode, _terminal, _faux, _temp) = build_mode().await;
-            mode.queue_compaction_message(&"keep this text".into(), "followUp")
+            let (mode, _terminal, faux, _temp) = build_mode().await;
+            let session = mode.session();
+            mode.queue_compaction_message(&"steer text".into(), "steer").unwrap();
+            mode.queue_compaction_message(&"follow-up text".into(), "followUp")
                 .unwrap();
 
-            mode.save_compaction_queue().await;
+            mode.runtime.new_session(Default::default()).await.unwrap();
 
+            let entries = pi_js_compat::js_json::to_value(&session.session_manager().get_entries()).unwrap();
+            let saved = pi_js_compat::js_json::stringify_lossless(&entries);
+            assert_eq!(saved.matches("queued_user_message").count(), 2, "{saved}");
+            assert!(
+                saved.contains("steer text") && saved.contains("follow-up text"),
+                "{saved}"
+            );
             assert!(mode.compaction_queued_messages.borrow().is_empty());
-            let session = mode.session();
-            let entries = session.session_manager().get_entries();
-            let saved = pi_js_compat::js_json::to_value(&entries).unwrap();
-            let saved = pi_js_compat::js_json::stringify_lossless(&saved);
-            assert!(saved.contains("queued_user_message"), "{saved}");
-            assert!(saved.contains("keep this text"), "{saved}");
+            assert_eq!(faux.state().lock().unwrap().call_count, 0, "the save starts no turn");
         })
         .await;
 }

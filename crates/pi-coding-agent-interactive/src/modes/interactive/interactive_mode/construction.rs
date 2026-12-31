@@ -285,6 +285,7 @@ impl InteractiveMode {
             with_mode(id, |mode| {
                 mode.defer_core_footer
                     .set(mode.custom_footer.borrow().is_some() || mode.default_extension_footer.borrow().is_some());
+                mode.save_compaction_queue();
                 mode.reset_extension_ui()
             })
             .ok_or_else(|| CallbackError::new("Agent session runtime is not available"))?

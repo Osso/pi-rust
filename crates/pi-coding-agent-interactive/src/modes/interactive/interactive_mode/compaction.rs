@@ -86,10 +86,21 @@ impl InteractiveMode {
         }
     }
 
-    /// Before Pi exits: the session saves these messages and delivers them when it opens again.
-    pub(super) async fn save_compaction_queue(&self) {
-        let queued = std::mem::take(&mut *self.compaction_queued_messages.borrow_mut());
-        self.deliver_compaction_queue_on_retry(&queued).await;
+    /// Before the session ends: it saves these messages and delivers them when it opens again.
+    pub(super) fn save_compaction_queue(&self) {
+        let session = self.session();
+        for message in std::mem::take(&mut *self.compaction_queued_messages.borrow_mut()) {
+            if self.is_extension_command(&message.text) {
+                continue;
+            }
+            let behavior = match message.mode {
+                "steer" => StreamingBehavior::Steer,
+                _ => StreamingBehavior::FollowUp,
+            };
+            if let Err(error) = session.save_text_for_next_start(&message.text, behavior) {
+                eprintln!("Could not save a queued message: {}", encode_node_utf8(error.message()));
+            }
+        }
     }
 
     pub(super) fn show_compaction_queue_delivery_error(&self, error: &crate::core::agent_session::AgentSessionError) {

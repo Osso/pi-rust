@@ -17,14 +17,37 @@ impl AgentSession {
         message: AgentMessage,
         behavior: StreamingBehavior,
     ) -> Result<(), AgentSessionError> {
-        let message_value = pi_js_compat::js_json::to_value(&message).map_err(|cause| error(cause.to_string()))?;
+        self.save_queued_message(&message, behavior)?;
+        self.enqueue_user_message(message, behavior);
+        Ok(())
+    }
+
+    /// Saves typed text for the next process when this session ends. It waits for nothing and
+    /// starts no turn, so it is safe while a compaction runs.
+    pub fn save_text_for_next_start(
+        &self,
+        text: &JsString,
+        behavior: StreamingBehavior,
+    ) -> Result<(), AgentSessionError> {
+        let text = expand_prompt_template(self.expand_skill_command(text), &self.prompt_templates());
+        self.save_queued_message(
+            &create_user_message(text, &[], Some(InputSource::Interactive)),
+            behavior,
+        )
+    }
+
+    fn save_queued_message(
+        &self,
+        message: &AgentMessage,
+        behavior: StreamingBehavior,
+    ) -> Result<(), AgentSessionError> {
+        let message_value = pi_js_compat::js_json::to_value(message).map_err(|cause| error(cause.to_string()))?;
         let data = JsValue::object([
             ("sessionId", JsValue::String(self.session_id())),
             ("behavior", JsValue::String(behavior_name(behavior).into())),
             ("message", message_value),
         ]);
         lock(&self.inner.session_manager).append_custom_entry(&QUEUED_MESSAGE_ENTRY.into(), Some(data))?;
-        self.enqueue_user_message(message, behavior);
         Ok(())
     }
 
