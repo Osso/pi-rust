@@ -10,9 +10,10 @@ use crate::shared_extensions::model_registry;
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::pyrun::eval_tool::{
-    PyrunEvalExecutorOptions, PyrunEvalParams, STREAMED_CONSOLE_BYTE_LIMIT, append_capped_console_text,
-    cap_console_history, cap_console_text, create_pyrun_eval_executor, format_canonical_pyrun_eval_result,
-    format_progress_text, format_result_value,
+    PyrunEvalExecutorOptions, PyrunEvalParams, PyrunProgressReporter, STREAMED_CONSOLE_BYTE_LIMIT,
+    append_capped_console_text, cap_console_history, cap_console_text, create_pyrun_eval_executor,
+    create_pyrun_progress_reporter, format_canonical_pyrun_eval_result, format_progress_text, format_result_value,
+    format_streamed_pyrun_eval_result,
 };
 use pi_coding_agent::bundled_extensions::pyrun::index::{
     PyrunExtensionOptions, create_pyrun_pi_dispatcher, create_pyrun_tool_definition, install_pyrun_extension,

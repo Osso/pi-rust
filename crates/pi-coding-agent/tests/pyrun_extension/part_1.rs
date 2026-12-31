@@ -378,6 +378,54 @@ for line in sys.stdin:
     );
 }
 
+#[test]
+fn a_result_has_all_console_lines_while_the_live_text_and_details_keep_the_last_ones() {
+    let live = Arc::new(Mutex::new(JsString::default()));
+    let seen = Arc::clone(&live);
+    let reporter = create_pyrun_progress_reporter(Some(Arc::new(move |update: AgentToolResult| {
+        *seen.lock().unwrap() = first_text(&update);
+        Ok(())
+    })));
+    for index in 0..400 {
+        report_console(&reporter, &format!("line {index}\n"));
+    }
+    let result = CanonicalPyrunEvalResult {
+        result_type: "completed".into(),
+        ..Default::default()
+    };
+    let result = format_streamed_pyrun_eval_result(result, &reporter);
+
+    let expected: Vec<String> = (0..400).map(|index| format!("line {index}")).collect();
+    assert_eq!(first_text(&result), expected.join("\n"));
+    assert!(live.lock().unwrap().starts_with("line 100\n"));
+    let details = result.details.unwrap();
+    assert_eq!(details["console"].as_array().unwrap().len(), 300);
+}
+
+#[test]
+fn a_result_says_when_the_start_of_a_very_long_output_was_not_kept() {
+    let reporter = create_pyrun_progress_reporter(None);
+    let line = format!("{}\n", "x".repeat(99_999));
+    for _ in 0..25 {
+        report_console(&reporter, &line);
+    }
+    let text = reporter.console_text();
+    assert!(text.starts_with("[Only about the last 1 MB of the output was kept.]\n"));
+    assert!((STREAMED_CONSOLE_BYTE_LIMIT..STREAMED_CONSOLE_BYTE_LIMIT + 200_000).contains(&text.len()));
+}
+
+fn report_console(reporter: &PyrunProgressReporter, text: &str) {
+    let raw = json!({"type": "console", "stream": "stdout", "text": text});
+    reporter.report(&CanonicalPyrunProgressUpdate { raw }).unwrap();
+}
+
+fn first_text(result: &AgentToolResult) -> JsString {
+    match &result.content[0] {
+        TextOrImageContent::Text(text) => text.text.clone(),
+        TextOrImageContent::Image(_) => panic!("expected text result"),
+    }
+}
+
 #[tokio::test]
 async fn reports_missing_runner_with_node_spawn_text() {
     let runner = PyrunRunner::new(PyrunRunnerOptions {

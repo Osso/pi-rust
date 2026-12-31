@@ -4,6 +4,7 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 
 ## What it must do
 
+- [x] (2026-12-31) The result text has every console line, up to about the last 1 MB; a longer output starts with a line that says so. The general output cap then shortens it with a notice and a saved file. Only the live text and the saved details keep the last 300 lines. Before, a result over 300 lines lost its start without a notice, also in the saved file.
 - [x] Show a Python command builder example with `.run()` to display output and return the exit code. Reserve `.capture().run()` for processing or withholding output.
 
 - [x] Tell agents not to import `json`, `Path`, `os`, `re`, `sys`, `time`, or `collections` because the Pyrun runner preloads them.

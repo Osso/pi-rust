@@ -1,5 +1,6 @@
 //! Port of `packages/coding-agent/extensions/pyrun/src/eval-tool.ts`.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
@@ -18,6 +19,7 @@ use super::runner::{
     PiRequest, PyrunPiRequestHandler, PyrunProgressCallback, PyrunRunner, PyrunRunnerError,
 };
 
+/// For the live display and the saved details; the result text has all lines.
 pub const STREAMED_CONSOLE_LINE_LIMIT: usize = 300;
 pub const STREAMED_CONSOLE_BYTE_LIMIT: usize = 1_048_576;
 
@@ -203,20 +205,23 @@ pub fn bound_console_result(result: CanonicalPyrunEvalResult) -> CanonicalPyrunE
 pub fn format_tool_text(result: &CanonicalPyrunEvalResult) -> JsString {
     let console = result.console.as_deref().unwrap_or_default();
     let mut lines: Vec<JsString> = console.iter().map(format_console_entry).collect();
-    if let Some(error) = &result.error {
-        // Pyrun evaluation errors already carry the prefix; protocol and Pi-side errors do not.
-        lines.push(if error.starts_with("Error:") {
-            error.clone()
-        } else {
-            JsString::from("Error: ") + error
-        });
-    } else if let Some(formatted) = format_result_value(result) {
-        lines.push(formatted);
-    }
+    lines.extend(format_error_or_value(result));
     if lines.is_empty() {
         return "(no output)".into();
     }
     JsString::join(lines, "\n")
+}
+
+fn format_error_or_value(result: &CanonicalPyrunEvalResult) -> Option<JsString> {
+    let Some(error) = &result.error else {
+        return format_result_value(result);
+    };
+    // Pyrun evaluation errors already carry the prefix; protocol and Pi-side errors do not.
+    Some(if error.starts_with("Error:") {
+        error.clone()
+    } else {
+        JsString::from("Error: ") + error
+    })
 }
 
 /// `formatProgressText`.
@@ -334,8 +339,13 @@ pub fn create_canonical_pyrun_eval_params(
 
 /// `formatCanonicalPyrunEvalResult`.
 pub fn format_canonical_pyrun_eval_result(result: CanonicalPyrunEvalResult) -> AgentToolResult {
+    let text = format_tool_text(&result);
+    tool_result_with_text(text, result)
+}
+
+/// The text has the complete console; the details keep its last lines.
+fn tool_result_with_text(text: JsString, result: CanonicalPyrunEvalResult) -> AgentToolResult {
     let bounded_result = bound_console_result(result);
-    let text = format_tool_text(&bounded_result);
     let is_error = bounded_result.error.is_some();
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
@@ -357,10 +367,53 @@ fn bound_progress_update(update: &CanonicalPyrunProgressUpdate) -> CanonicalPyru
     }
 }
 
+const CONSOLE_CHUNK_UNITS: usize = 64 * 1024;
+
+#[derive(Default)]
+struct StreamedConsole {
+    live_tail: JsString,
+    /// The output for the result, in chunks: a long output is not copied again while it grows.
+    chunks: VecDeque<JsString>,
+    chunk_units: usize,
+    dropped_start: bool,
+}
+
+impl StreamedConsole {
+    fn append(&mut self, text: &JsString) {
+        self.live_tail = append_capped_console_text(&self.live_tail, text);
+        self.chunk_units += text.len();
+        match self.chunks.back_mut() {
+            Some(last) if last.len() < CONSOLE_CHUNK_UNITS => last.push_str(text.clone()),
+            _ => self.chunks.push_back(text.clone()),
+        }
+        while let Some(first) = self.chunks.front()
+            && self.chunk_units - first.len() >= STREAMED_CONSOLE_BYTE_LIMIT
+        {
+            self.chunk_units -= first.len();
+            self.chunks.pop_front();
+            self.dropped_start = true;
+        }
+    }
+
+    fn result_text(&self) -> JsString {
+        let notice = if self.dropped_start {
+            "[Only about the last 1 MB of the output was kept.]\n"
+        } else {
+            ""
+        };
+        let mut units = Vec::with_capacity(notice.len() + self.chunk_units);
+        units.extend(notice.encode_utf16());
+        for chunk in &self.chunks {
+            units.extend_from_slice(chunk.units());
+        }
+        JsString::from_utf16(units)
+    }
+}
+
 #[derive(Clone)]
 pub struct PyrunProgressReporter {
     on_update: Option<PyrunProgressUpdateCallback>,
-    streamed_console_text: Arc<std::sync::Mutex<JsString>>,
+    streamed_console: Arc<std::sync::Mutex<StreamedConsole>>,
 }
 
 impl PyrunProgressReporter {
@@ -369,12 +422,11 @@ impl PyrunProgressReporter {
         let formatted_progress_text = format_progress_text(&bounded_update);
         let progress_text = if bounded_update.message_type() == "console" {
             let mut streamed = self
-                .streamed_console_text
+                .streamed_console
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let progress_text = append_capped_console_text(&streamed, &formatted_progress_text);
-            *streamed = progress_text.clone();
-            progress_text
+            streamed.append(&formatted_progress_text);
+            streamed.live_tail.clone()
         } else {
             formatted_progress_text
         };
@@ -404,11 +456,19 @@ impl PyrunProgressReporter {
         })
     }
 
-    pub fn console_text(&self) -> JsString {
-        self.streamed_console_text
+    fn live_tail(&self) -> JsString {
+        self.streamed_console
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .live_tail
             .clone()
+    }
+
+    pub fn console_text(&self) -> JsString {
+        self.streamed_console
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .result_text()
     }
 }
 
@@ -416,7 +476,7 @@ impl PyrunProgressReporter {
 pub fn create_pyrun_progress_reporter(on_update: Option<PyrunProgressUpdateCallback>) -> PyrunProgressReporter {
     PyrunProgressReporter {
         on_update,
-        streamed_console_text: Arc::new(std::sync::Mutex::new(JsString::default())),
+        streamed_console: Arc::default(),
     }
 }
 
@@ -429,28 +489,31 @@ pub fn with_streamed_console(error: HandlerError, reporter: &PyrunProgressReport
 }
 
 pub fn format_streamed_pyrun_eval_result(
-    result: CanonicalPyrunEvalResult,
+    mut result: CanonicalPyrunEvalResult,
     reporter: &PyrunProgressReporter,
 ) -> AgentToolResult {
-    let streamed_console = reporter.console_text();
-    let streamed_console = if streamed_console.ends_with("\n") {
-        streamed_console.slice(0, streamed_console.len() - 1)
-    } else {
-        streamed_console
-    };
-    let result = if streamed_console.is_empty() {
-        result
-    } else {
-        let mut result = result;
-        result.console = Some(
-            streamed_console
-                .split('\n')
-                .map(CanonicalPyrunConsoleEntry::Text)
-                .collect(),
-        );
-        result
-    };
-    format_canonical_pyrun_eval_result(result)
+    let mut text = without_final_newline(reporter.console_text());
+    if text.is_empty() {
+        return format_canonical_pyrun_eval_result(result);
+    }
+    if let Some(ending) = format_error_or_value(&result) {
+        text.push_str("\n");
+        text.push_str(ending);
+    }
+    result.console = Some(
+        without_final_newline(reporter.live_tail())
+            .split('\n')
+            .map(CanonicalPyrunConsoleEntry::Text)
+            .collect(),
+    );
+    tool_result_with_text(text, result)
+}
+
+fn without_final_newline(mut text: JsString) -> JsString {
+    if text.ends_with("\n") {
+        text.replace_range(text.len() - 1..text.len(), "");
+    }
+    text
 }
 
 #[derive(Default)]
