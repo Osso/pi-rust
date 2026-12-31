@@ -149,7 +149,16 @@ async fn socket_interrupts_pre_turn_compaction_without_starting_the_prompt() {
     assert_eq!(after["turn"], before["turn"], "{after}");
     assert_eq!(after["runtimeInstanceId"], session["runtimeInstanceId"], "{after}");
     assert_eq!(after["goalActive"], true, "{after}");
-    assert!(!std::fs::read_to_string(path).unwrap().contains(text));
+    let transcript = std::fs::read_to_string(path).unwrap();
+    let user_messages = transcript
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user");
+    assert_eq!(
+        user_messages.count(),
+        2,
+        "the interrupted prompt did not add a user message"
+    );
     fixture.stop(&mut server).await;
 }
 
