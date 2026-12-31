@@ -96,7 +96,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         event_listeners: Mutex::new(Vec::new()),
         next_listener_id: AtomicU64::new(1),
         agent_subscription: Mutex::new(None),
-        held_agent_events: Mutex::new(None),
+        interrupted_turn: compaction::InterruptedTurnState::default(),
         steering_messages: Mutex::new(Vec::new()),
         follow_up_messages: Mutex::new(Vec::new()),
         last_assistant_turn_fingerprint: Mutex::new(None),

@@ -27,7 +27,10 @@ impl AgentSession {
         } else {
             None
         };
-        let controller_abort = self.start_manual_compaction(interrupts_turn).await;
+        let controller_abort = AbortController::new();
+        *lock(&self.inner.interrupted_turn.abort_controller) =
+            (was_running_agent_turn && interrupts_turn).then(|| controller_abort.clone());
+        self.start_manual_compaction(interrupts_turn, &controller_abort).await;
         let result = self
             .run_manual_compaction(
                 custom_instructions,
@@ -36,10 +39,11 @@ impl AgentSession {
                 &controller_abort,
             )
             .await;
-        let cancelled = result.is_err() && controller_abort.signal().aborted();
         let (result, resumed) = self
             .resume_after_manual_compaction(result, interrupts_turn, guard)
             .await;
+        *lock(&self.inner.interrupted_turn.abort_controller) = None;
+        let cancelled = !resumed && controller_abort.signal().aborted();
         // Shutdown also cancels the compaction, but then the turn continues at the next start.
         if cancelled && was_running_agent_turn && interrupts_turn && !self.inner.disposed.load(Ordering::SeqCst) {
             self.record_stopped_turn()?;
@@ -87,8 +91,10 @@ impl AgentSession {
             let busy = error("Agent is already processing. Wait for completion before continuing.");
             return (Err(busy), false);
         }
-        let resumed = self.continue_after_manual_compaction(guard).await;
-        (resumed.map(|()| compaction_result), true)
+        match self.continue_after_manual_compaction(guard).await {
+            Ok(resumed) => (Ok(compaction_result), resumed),
+            Err(error) => (Err(error), true),
+        }
     }
 
     /// Runs one manual compaction between its `compaction_start` and `compaction_end` events.
@@ -126,8 +132,7 @@ impl AgentSession {
     }
 
     /// A transition can cancel the compaction while the interrupted tool is still stopping.
-    async fn start_manual_compaction(&self, interrupts_turn: bool) -> AbortController {
-        let controller_abort = AbortController::new();
+    async fn start_manual_compaction(&self, interrupts_turn: bool, controller_abort: &AbortController) {
         *lock(&self.inner.compaction_abort_controller) = Some(controller_abort.clone());
         if interrupts_turn {
             self.hold_agent_events();
@@ -141,7 +146,6 @@ impl AgentSession {
             applies_background_result: false,
             source_hint,
         }));
-        controller_abort
     }
 
     fn emit_manual_compaction_success(
@@ -195,16 +199,22 @@ impl AgentSession {
         }
     }
 
+    /// Runs the interrupted turn again. The flag is false when a stop arrived after the summary.
     async fn continue_after_manual_compaction(
         &self,
         guard: tokio::sync::MutexGuard<'_, ()>,
-    ) -> Result<(), AgentSessionError> {
+    ) -> Result<bool, AgentSessionError> {
         self.remove_trailing_interrupted_assistant();
         let start_messages = self.apply_continuation_before_agent_start().await?;
         drop(guard);
+        let turn_abort = lock(&self.inner.interrupted_turn.abort_controller).take();
+        if turn_abort.is_some_and(|controller| controller.signal().aborted()) {
+            self.flush_pending_run_messages();
+            return Ok(false);
+        }
         let result = self.run_agent_continuation(start_messages, false).await;
         self.flush_pending_run_messages();
-        result
+        result.map(|()| true)
     }
 
     /// Runs the preflight before asking the `compaction` hook for a summary.
@@ -402,20 +412,13 @@ impl AgentSession {
     }
 
     /// Makes the session listener hold agent events while compaction interrupts the turn.
-    /// The interrupted turn holds at least its `agent_end`; an idle session holds nothing.
-    pub(super) fn is_compaction_holding_a_turn(&self) -> bool {
-        lock(&self.inner.held_agent_events)
-            .as_ref()
-            .is_some_and(|events| !events.is_empty())
-    }
-
     fn hold_agent_events(&self) {
-        *lock(&self.inner.held_agent_events) = Some(Vec::new());
+        *lock(&self.inner.interrupted_turn.held_events) = Some(Vec::new());
     }
 
     /// Holds `event` when compaction holds agent events; otherwise returns it for normal handling.
     pub(super) fn hold_agent_event(&self, event: AgentEvent) -> Result<Option<AgentEvent>, AgentError> {
-        let mut held = lock(&self.inner.held_agent_events);
+        let mut held = lock(&self.inner.interrupted_turn.held_events);
         let Some(events) = held.as_mut() else {
             return Ok(Some(event));
         };
@@ -430,7 +433,9 @@ impl AgentSession {
     /// Stops holding agent events and replays every held event, so the aborted turn ends and
     /// persists normally. The first replay error is returned after the remaining events are replayed.
     async fn release_agent_events(&self) -> Result<(), AgentSessionError> {
-        let events = lock(&self.inner.held_agent_events).take().unwrap_or_default();
+        let events = lock(&self.inner.interrupted_turn.held_events)
+            .take()
+            .unwrap_or_default();
         let mut first_error = None;
         for HeldAgentEvent { event, message_end } in events {
             let result = match message_end {
@@ -513,11 +518,15 @@ impl AgentSession {
         })
     }
 
-    /// Cancels in-progress compaction (manual or auto).
+    /// Cancels in-progress compaction (manual or auto) and the turn that waits to resume after it.
     pub fn abort_compaction(&self) {
         // Abort listeners run synchronously, so each token is aborted after its lock is released.
         let manual = lock(&self.inner.compaction_abort_controller).clone();
         if let Some(token) = manual {
+            token.abort(None);
+        }
+        let interrupted_turn = lock(&self.inner.interrupted_turn.abort_controller).clone();
+        if let Some(token) = interrupted_turn {
             token.abort(None);
         }
         let background = lock(&self.inner.background_compaction_cache)
@@ -535,6 +544,15 @@ impl AgentSession {
     // =========================================================================
     // Bash execution
     // =========================================================================
+}
+
+/// The turn that a manual compaction interrupted.
+#[derive(Default)]
+pub(super) struct InterruptedTurnState {
+    /// Agent events held until the compaction ends; `None` when not holding.
+    held_events: Mutex<Option<Vec<HeldAgentEvent>>>,
+    /// Cancels the compaction and the resumed turn, until that turn runs again.
+    pub(super) abort_controller: Mutex<Option<AbortController>>,
 }
 
 /// An agent event held while manual compaction interrupts the running turn, plus the

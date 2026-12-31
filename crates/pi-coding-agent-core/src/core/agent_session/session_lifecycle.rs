@@ -192,7 +192,7 @@ impl AgentSession {
         if self.has_active_dispatch() || self.is_streaming() {
             self.abort_compaction();
             self.stop_turn().await?;
-        } else if self.is_compaction_holding_a_turn() {
+        } else if lock(&self.inner.interrupted_turn.abort_controller).is_some() {
             self.abort_compaction();
         } else {
             self.interrupt_foreground_compaction();

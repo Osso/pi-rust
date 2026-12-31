@@ -458,6 +458,58 @@ async fn cancelling_manual_compaction_while_the_tool_stops_prevents_a_resumed_tu
     session.dispose();
 }
 
+/// The summary is complete, but an extension still handles the end of the interrupted turn.
+#[tokio::test]
+async fn a_stop_between_manual_compaction_and_the_resumed_turn_prevents_that_turn() {
+    let probe = HoldToolProbe {
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        signal: Arc::new(Mutex::new(None)),
+    };
+    let ending = Arc::new(tokio::sync::Notify::new());
+    let end_handled = Arc::new(tokio::sync::Notify::new());
+    let compaction = hold_tool_compaction_factory(&probe, false);
+    let (handler_ending, handler_release) = (Arc::clone(&ending), Arc::clone(&end_handled));
+    let factory: ExtensionFactory = Arc::new(move |api| {
+        let (ending, release) = (Arc::clone(&handler_ending), Arc::clone(&handler_release));
+        api.on_agent_end(
+            move |_: pi_coding_agent::core::extensions::AgentEndEvent, _: ExtensionContext| {
+                let (ending, release) = (Arc::clone(&ending), Arc::clone(&release));
+                Box::pin(async move {
+                    ending.notify_one();
+                    release.notified().await;
+                    Ok(None)
+                }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+            },
+        )
+        .unwrap();
+        compaction(api)
+    });
+    let fixture = hold_tool_fixture(factory, true).await;
+    let requests = record_hold_then_resume_requests(&fixture);
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    let deadline = std::time::Duration::from_secs(5);
+    tokio::time::timeout(deadline, probe.started.notified()).await.unwrap();
+    let session = fixture.session.clone();
+    let compact = tokio::spawn(async move { session.compact(None).await.map(|_| ()) });
+    tokio::time::timeout(deadline, ending.notified()).await.unwrap();
+
+    fixture.session.interrupt_turn().await.unwrap();
+    end_handled.notify_one();
+
+    let compacted = tokio::time::timeout(deadline, compact).await.expect("compaction ended");
+    assert!(compacted.unwrap().is_ok(), "the finished summary stays");
+    settle_turn(prompt).await;
+    assert_eq!(requests.lock().unwrap().len(), 1, "must not resume the stopped turn");
+    let entries = serde_json::to_value(fixture.session.session_manager().get_entries()).unwrap();
+    assert_eq!(
+        entries.as_array().unwrap().last().unwrap()["customType"],
+        "turn_stopped"
+    );
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn idle_wait_follows_the_interrupted_turn_into_manual_compaction() {
     let probe = HoldToolProbe {

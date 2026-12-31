@@ -201,8 +201,7 @@ struct Inner {
     event_listeners: Mutex<Vec<(u64, AgentSessionEventListener)>>,
     next_listener_id: AtomicU64,
     agent_subscription: Mutex<Option<u64>>,
-    /// Agent events held while manual compaction interrupts a turn; `None` when not holding.
-    held_agent_events: Mutex<Option<Vec<compaction::HeldAgentEvent>>>,
+    interrupted_turn: compaction::InterruptedTurnState,
     steering_messages: Mutex<Vec<QueuedMessagePreview>>,
     follow_up_messages: Mutex<Vec<QueuedMessagePreview>>,
     last_assistant_turn_fingerprint: Mutex<Option<String>>,
