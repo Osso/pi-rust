@@ -12,7 +12,7 @@ use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::supervisor::request_evaluation::GENERIC_GOAL_CONTINUATION;
 use pi_coding_agent::supervisor::service::SUPERVISOR_REQUEST_POLICY;
 use pi_js_compat::js_json;
-use pi_js_compat::js_json::{encode_node_utf8, parse_lossless};
+use pi_js_compat::js_json::{encode_node_utf8, parse_lossless, stringify_lossless};
 
 async fn start_supervisor_turn_session(
     cwd: &str,
@@ -34,7 +34,7 @@ async fn start_supervisor_turn_session(
     }
     std::fs::write(
         Path::new(cwd).join("settings.json"),
-        serde_json::to_vec(&settings).unwrap(),
+        stringify_lossless(&JsValue::Object(settings)),
     )
     .unwrap();
     let settings = SettingsManager::create(&path, Some(&path), Default::default()).unwrap();
