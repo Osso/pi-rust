@@ -2,8 +2,19 @@
 [profile.default]
 slow-timeout = { period = "120s", terminate-after = 10 }
 
-# Parses several 9.6 MB event lines in a debug build; under full-suite load it timed out
-# twice (2026-12-10). Run it alone.
+# These tests wait for real timeouts of 30 to 90 seconds. Started last, they set the
+# duration of the whole run; started first, they wait while the other tests run.
 [[profile.default.overrides]]
-filter = "test(=repin5_server_attach_retains_line_separators_and_hidden_name_reminder)"
-threads-required = "num-test-threads"
+filter = """
+test(/(^|::)(storage_thread_90second_timeout_cleans_spool\
+|an_open_session_adopts_a_rename_from_another_process_on_its_mailbox_poll\
+|gap_control_store_retained_connection_timer_sweeps_expired_messages\
+|hub_keeps_legacy_spoke_online_until_hello_replies_stop\
+|remote_child_and_tool_session_reattach_after_link_reconnect_without_server_control\
+|an_open_owner_reports_a_job_whose_runner_died_on_its_mailbox_poll\
+|clients_are_answered_while_a_deployment_lease_waits_for_the_control_database\
+|managed_deployments_renew_live_scope_and_release_on_stop\
+|a_silent_hub_link_is_closed_and_relinked\
+|viewer_sends_heartbeat_and_drop_closes_listener)$/)
+"""
+priority = 100
