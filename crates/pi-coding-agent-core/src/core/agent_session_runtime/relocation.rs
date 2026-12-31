@@ -31,12 +31,12 @@ impl AgentSessionRuntime {
     }
 
     async fn activate_relocation(&self, prepared: PreparedCwdRelocation) -> Result<(), CallbackError> {
-        let waiting = self.session().take_waiting_messages();
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
         let prompt_basis = self.session().system_prompt_options();
         let run_prompt = self.session().system_prompt_override();
         let (session_manager, cwd, session_file) = self.relocate_session_transcript(&prepared.target_cwd)?;
+        let waiting = self.session().take_waiting_messages();
         self.repair_process_working_directory(&cwd).await?;
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;

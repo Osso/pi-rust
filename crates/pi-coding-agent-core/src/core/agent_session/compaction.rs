@@ -402,6 +402,13 @@ impl AgentSession {
     }
 
     /// Makes the session listener hold agent events while compaction interrupts the turn.
+    /// The interrupted turn holds at least its `agent_end`; an idle session holds nothing.
+    pub(super) fn is_compaction_holding_a_turn(&self) -> bool {
+        lock(&self.inner.held_agent_events)
+            .as_ref()
+            .is_some_and(|events| !events.is_empty())
+    }
+
     fn hold_agent_events(&self) {
         *lock(&self.inner.held_agent_events) = Some(Vec::new());
     }

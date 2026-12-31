@@ -393,7 +393,7 @@ fn entries_after_running_prompt(compacting: bool, last: serde_json::Value) -> Ve
         s.send(r#"{"id":"compact","type":"compact"}"#);
         s.event("compaction_start");
     }
-    let stops_compaction = compacting && last["type"] == "abort";
+    let stops_compaction = compacting && last["type"] != "get_state";
     let response = s.command(last);
     assert_eq!(response["success"], true, "{response}");
     let compact_ended = |line: &String| decode(line)["id"] == "compact";
@@ -417,6 +417,8 @@ fn only_a_user_stop_marks_the_turn_as_stopped() {
     for (compacting, command, stopped) in [
         (false, json!({"id":"last","type":"abort"}), true),
         (true, json!({"id":"last","type":"abort"}), true),
+        (false, json!({"id":"last","type":"interrupt_turn"}), true),
+        (true, json!({"id":"last","type":"interrupt_turn"}), true),
         (false, json!({"id":"last","type":"new_session"}), false),
         (false, json!({"id":"last","type":"get_state"}), false),
         (true, json!({"id":"last","type":"get_state"}), false),

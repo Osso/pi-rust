@@ -186,11 +186,14 @@ impl AgentSession {
         Ok(())
     }
 
-    /// Interrupts a turn or its pre-turn compaction, leaving an idle session alone.
+    /// Interrupts a turn, its pre-turn compaction or the manual compaction that holds it, leaving an
+    /// idle session alone.
     pub async fn interrupt_turn(&self) -> Result<(), AgentSessionError> {
         if self.has_active_dispatch() || self.is_streaming() {
             self.abort_compaction();
             self.stop_turn().await?;
+        } else if self.is_compaction_holding_a_turn() {
+            self.abort_compaction();
         } else {
             self.interrupt_foreground_compaction();
         }

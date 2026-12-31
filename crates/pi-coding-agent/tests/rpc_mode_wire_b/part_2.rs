@@ -615,6 +615,24 @@ fn rpc_abort_cancels_a_running_manual_compaction() {
     assert_eq!(code, 0, "{error}");
 }
 
+#[test]
+fn rpc_interrupt_turn_leaves_a_manual_compaction_of_an_idle_session_alone() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    let path = write_long_session_fixture(&s);
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+    s.send(r#"{"id":"compact","type":"compact"}"#);
+    s.event("compaction_start");
+
+    let interrupt = s.command(json!({"id":"interrupt","type":"interrupt_turn"}));
+
+    assert_eq!(interrupt["success"], true, "{interrupt}");
+    let state = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(state["data"]["isCompacting"], true, "{state}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
 /// QA r139 F2 and r148 EEJ F1: a session transition during a running prompt turn ends that
 /// dispatch first, so the client gets one `agent_end` for each `agent_start` and the prompt's one
 /// `agent_settled` before the transition response.

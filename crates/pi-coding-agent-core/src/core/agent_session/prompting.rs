@@ -201,17 +201,8 @@ impl AgentSession {
             return Ok(true);
         }
         match options.streaming_behavior {
-            Some(StreamingBehavior::FollowUp) => {
-                self.accept_queued_message(
-                    create_user_message(text, images, options.source),
-                    StreamingBehavior::FollowUp,
-                )?;
-            }
-            Some(StreamingBehavior::Steer) => {
-                self.accept_queued_message(
-                    create_user_message(text, images, options.source),
-                    StreamingBehavior::Steer,
-                )?;
+            Some(behavior) => {
+                self.accept_queued_message(create_user_message(text, images, options.source), behavior)?;
             }
             None => {
                 return Err(error(
