@@ -1,5 +1,4 @@
 pub mod assistant_narration;
-pub mod codex_quota_fallback;
 pub mod desktop_notification;
 pub mod diagnostics;
 pub mod event_bus;
