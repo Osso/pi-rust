@@ -333,7 +333,7 @@ fn reply_to_idle_review(fixture: &RealDaemonFixture, request: &SupervisorRequest
 fn assert_no_idle_review(fixture: &RealDaemonFixture) {
     use pi_coding_agent::core::session_control_db::claim_next_supervisor_request;
     assert!(
-        claim_next_supervisor_request(&fixture.db(), &REVIEW_CLAIM.into())
+        claim_next_supervisor_request(fixture.db(), &REVIEW_CLAIM.into())
             .unwrap()
             .is_none()
     );

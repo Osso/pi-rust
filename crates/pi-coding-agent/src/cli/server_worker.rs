@@ -196,9 +196,7 @@ fn mark_session_stop_reasons(db: &JsString, summaries: &mut [JsObject]) -> Resul
 }
 
 fn is_ended_without_worker(summary: &JsObject) -> bool {
-    summary["status"].as_string().is_some_and(|status| status == "ended")
-        && !summary.contains_key("runtimeInstanceId")
-        && !summary.contains_key("loading")
+    summary["status"].as_string().is_some_and(|status| status == "ended") && !summary.contains_key("runtimeInstanceId")
 }
 
 fn summarize_entries(
