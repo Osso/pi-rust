@@ -449,6 +449,43 @@ async fn a_running_remote_pyrun_call_moves_to_the_background_when_its_client_dis
     fixture.stop(&mut server).await;
 }
 
+/// Starts a slow remote Pyrun call, stops the daemon while it runs and returns the caller's notice.
+async fn notice_after_daemon_stop(drop_client_first: bool) -> String {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let started = fixture.path("work/started");
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":slow_pyrun_code(&started)}});
+    let frame = worker_frame(&tool, "call", call);
+    client
+        .get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+    wait_for_start(&started).await;
+    let client = (!drop_client_first).then_some(client);
+    fixture.stop(&mut server).await;
+    drop(client);
+    let (mut server, _client) = fixture.start().await;
+    let body = caller_notice(&fixture).await;
+    fixture.stop(&mut server).await;
+    body
+}
+
+/// The host that runs a remote call restarts its daemon: the call's job still mails its result.
+#[tokio::test]
+async fn a_running_remote_pyrun_call_mails_its_result_after_its_daemon_restarts() {
+    let body = notice_after_daemon_stop(false).await;
+    assert!(body.contains("finished (completed)"), "{body}");
+}
+
+/// Both hosts restart, as in a deploy: the caller's link ends just before the daemon stops.
+#[tokio::test]
+async fn a_remote_pyrun_call_mails_its_result_when_its_daemon_restarts_after_the_link_ends() {
+    let body = notice_after_daemon_stop(true).await;
+    assert!(body.contains("finished (completed)"), "{body}");
+}
+
 /// A live tool worker is not an abandoned empty session: the startup sweep of the next worker keeps its row.
 #[tokio::test]
 async fn a_running_tool_session_stays_live_and_keeps_its_row_when_another_worker_starts() {
