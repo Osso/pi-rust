@@ -96,6 +96,59 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn a_blocking_question_keeps_waiting_for_its_answer_after_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"Ask one question."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"blocking":true,"questions":[{"question":QUESTION}]});
+    reply_with_tool(request, "blocking-question", "ask_questions", arguments, None).await;
+    wait_for_listed_question(&mut client, "blocking-question").await;
+
+    let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &session).await;
+    let question = wait_for_listed_question(&mut client, "blocking-question").await;
+    assert_eq!(question["state"], "pending");
+    let answer =
+        json!({"id":"answer","type":"answer_question","questionId":question["questionId"],"answers":{QUESTION:"Yes"}});
+    assert_eq!(
+        daemon_data(daemon_request(&mut client, answer).await)["delivery"],
+        "accepted"
+    );
+    let (request, context) = provider.request().await;
+    let messages = context["messages"].as_array().expect("model messages");
+    let results = messages
+        .iter()
+        .map(ToString::to_string)
+        .filter(|message| message.contains("blocking-question") && message.contains("Yes"))
+        .count();
+    assert_eq!(results, 1, "the model gets the answer once: {context}");
+    assert!(
+        !context.to_string().contains("Interrupted by a Pi restart"),
+        "{context}"
+    );
+    reply_with_tool(
+        request,
+        "answered",
+        "end_turn",
+        json!({"reason":"answered"}),
+        Some("Answered."),
+    )
+    .await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"], json!([]));
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// Polls `list_questions` until the only listed question is the session's own escalated dialog for `toolCallId`.
 async fn wait_for_only_escalated_dialog(client: &mut tokio::io::BufReader<UnixStream>, tool_call_id: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
