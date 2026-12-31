@@ -1,7 +1,8 @@
 //! Mailbox retention and control DB creation-age predicates.
-use super::ControlDbError;
+use super::{ControlDbError, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message_in_transaction};
+use crate::core::host_relay_store::expired_mail_notice;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use rusqlite::{Connection, OptionalExtension, params};
 pub const MAILBOX_MESSAGE_RETENTION_MS: i64 = 86_400_000;
 pub const QUESTION_RETENTION_MS: i64 = 3 * 24 * 60 * 60 * 1_000;
@@ -46,12 +47,52 @@ pub(super) fn cleanup_expired_messages_at(db: &Connection, now_ms: i64) -> Resul
 }
 
 fn cleanup_expired_mailbox_messages(db: &Connection, cutoff: i64) -> Result<(), ControlDbError> {
-    delete_expired_rows_if_present(
-        db,
-        &format!("SELECT 1 FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ? LIMIT 1"),
-        &format!("DELETE FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ?"),
-        cutoff,
-    )
+    let due = db
+        .query_row(
+            &format!("SELECT 1 FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ? LIMIT 1"),
+            [cutoff],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !due {
+        return Ok(());
+    }
+    // A savepoint also works inside the transaction of the database setup.
+    db.execute_batch("SAVEPOINT expired_mailbox")?;
+    let replaced = replace_expired_mailbox_messages(db, cutoff);
+    db.execute_batch(match replaced {
+        Ok(()) => "RELEASE expired_mailbox",
+        Err(_) => "ROLLBACK TO expired_mailbox; RELEASE expired_mailbox",
+    })?;
+    replaced
+}
+
+/// Deletes first: the write lock then keeps other processes from a second notice for the same row.
+fn replace_expired_mailbox_messages(db: &Connection, cutoff: i64) -> Result<(), ControlDbError> {
+    let expired = db
+        .prepare(&format!(
+            "DELETE FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ?
+             RETURNING session_path, message_id, data"
+        ))?
+        .query_map([cutoff], |row| {
+            let store_ref = RuntimeMailboxStoreRef {
+                session_path: row.get(0)?,
+                message_id: row.get(1)?,
+            };
+            Ok((store_ref, row.get::<_, JsString>(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (store_ref, raw) in expired {
+        // Retention also removes rows that no reader can parse.
+        let Ok(data) = js_json::parse_lossless(&raw) else {
+            continue;
+        };
+        if let Some(notice) = expired_mail_notice(&store_ref, &data) {
+            enqueue_stored_runtime_mailbox_message_in_transaction(db, &notice)?;
+        }
+    }
+    Ok(())
 }
 
 fn cleanup_expired_channel_messages(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {

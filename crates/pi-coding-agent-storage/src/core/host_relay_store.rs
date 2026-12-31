@@ -866,6 +866,38 @@ fn sender_notice(
     }
 }
 
+/// Tells the sender that its message to another host left the queue without a delivery receipt.
+/// `None` for all other mail and for a row without valid addresses, which nobody can answer.
+pub(super) fn expired_mail_notice(
+    store_ref: &control::RuntimeMailboxStoreRef,
+    data: &JsValue,
+) -> Option<control::EnqueueStoredRuntimeMailboxMessageInput> {
+    let waited = data["kind"].as_string().is_some_and(|kind| kind == "message")
+        && data["status"].as_string().is_some_and(|status| status == "pending")
+        && data["relayAcknowledged"].is_null();
+    let destination = data["recipientHost"].as_string().filter(|_| waited)?;
+    let recipient = relay_recipient(data).ok()?;
+    let sender = relay_sender(data).ok()?;
+    let origin_host = data["senderHost"].as_string();
+    let mail = RelayedMail {
+        sender_host: origin_host.unwrap_or(destination),
+        store_ref,
+        recipient: &recipient,
+        sender: &sender,
+    };
+    let body = js_format!(
+        "Not delivered (expired): host {} confirmed no delivery of your message to session {} within 24 hours, so it was removed from the queue. Send it again if it still matters.",
+        destination,
+        recipient.session_id
+    );
+    let mut notice = sender_notice(&mail, "expired", body);
+    if origin_host.is_none() {
+        notice.recipient_host = None;
+        notice.message["senderHost"] = JsValue::String(destination.clone());
+    }
+    Some(notice)
+}
+
 /// Tells a remote child that its parent request was not delivered, and why.
 pub fn queue_parent_request_refusal(
     path: &JsString,

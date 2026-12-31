@@ -424,6 +424,7 @@ pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
                 || id.ends_with("-unknown-session")
                 || id.ends_with("-not-running")
                 || id.ends_with("-not-own-child")
+                || id.ends_with("-expired")
         });
     (system_notice || data["kind"].as_string().is_some_and(|kind| kind == "message"))
         && data["senderHost"]
