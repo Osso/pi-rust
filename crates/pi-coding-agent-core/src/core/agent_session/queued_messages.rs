@@ -1,0 +1,92 @@
+//! Saves accepted user messages until the model receives them, so that a restart does not lose them.
+use super::*;
+use crate::core::session_history::{QUEUED_MESSAGE_ENTRY, QUEUED_MESSAGES_CLEARED_ENTRY, read_undelivered_messages};
+
+impl AgentSession {
+    /// Saves and queues a user message. An error means that the message was not accepted.
+    pub(super) fn accept_queued_message(
+        &self,
+        message: AgentMessage,
+        behavior: StreamingBehavior,
+    ) -> Result<(), AgentSessionError> {
+        let message_value = pi_js_compat::js_json::to_value(&message).map_err(|cause| error(cause.to_string()))?;
+        let data = JsValue::object([
+            ("sessionId", JsValue::String(self.session_id())),
+            ("behavior", JsValue::String(behavior_name(behavior).into())),
+            ("message", message_value),
+        ]);
+        lock(&self.inner.session_manager).append_custom_entry(&QUEUED_MESSAGE_ENTRY.into(), Some(data))?;
+        self.enqueue_user_message(message, behavior);
+        Ok(())
+    }
+
+    /// Records that the waiting messages must not return after a restart.
+    pub(super) fn record_cleared_queue(&self) -> Result<(), AgentSessionError> {
+        if self.pending_message_count() == 0 {
+            return Ok(());
+        }
+        let data = JsValue::object([("sessionId", JsValue::String(self.session_id()))]);
+        lock(&self.inner.session_manager).append_custom_entry(&QUEUED_MESSAGES_CLEARED_ENTRY.into(), Some(data))?;
+        Ok(())
+    }
+
+    /// Queues the saved messages that an earlier process accepted and did not deliver.
+    pub(super) fn restore_queued_messages(&self) {
+        if self.pending_message_count() > 0 || self.inner.agent.has_queued_messages() {
+            return;
+        }
+        let saved = read_undelivered_messages(&lock(&self.inner.session_manager));
+        let saved = saved.unwrap_or_else(|cause| {
+            eprintln!("Could not read queued messages: {}", encode_node_utf8(cause.message()));
+            Vec::new()
+        });
+        for data in saved {
+            let message = data.get("message").cloned().unwrap_or(JsValue::Null);
+            match pi_js_compat::js_json::from_value::<AgentMessage>(&message) {
+                Ok(message) => self.enqueue_user_message(message, saved_behavior(&data)),
+                Err(cause) => eprintln!("Could not restore a queued message: {cause}"),
+            }
+        }
+    }
+
+    fn enqueue_user_message(&self, message: AgentMessage, behavior: StreamingBehavior) {
+        let AgentMessage::User(user) = &message else {
+            return;
+        };
+        let preview = QueuedMessagePreview {
+            text: user_message_text(&user.content),
+            input_source: user.input_source,
+            custom_type: None,
+        };
+        match behavior {
+            StreamingBehavior::Steer => {
+                lock(&self.inner.steering_messages).push(preview);
+                self.emit_queue_update();
+                self.steer_agent(message);
+                self.emit(&AgentSessionEvent::SteeringMessageQueued(SteeringMessageQueuedEvent {
+                    event_type: "steering_message_queued",
+                }));
+            }
+            StreamingBehavior::FollowUp => {
+                lock(&self.inner.follow_up_messages).push(preview);
+                self.emit_queue_update();
+                self.inner.agent.follow_up(message);
+            }
+        }
+    }
+}
+
+fn behavior_name(behavior: StreamingBehavior) -> &'static str {
+    match behavior {
+        StreamingBehavior::Steer => "steer",
+        StreamingBehavior::FollowUp => "followUp",
+    }
+}
+
+fn saved_behavior(data: &JsValue) -> StreamingBehavior {
+    if data.get("behavior").and_then(JsValue::as_string) == Some(&"followUp".into()) {
+        StreamingBehavior::FollowUp
+    } else {
+        StreamingBehavior::Steer
+    }
+}

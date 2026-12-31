@@ -202,10 +202,16 @@ impl AgentSession {
         }
         match options.streaming_behavior {
             Some(StreamingBehavior::FollowUp) => {
-                self.queue_follow_up(text, images, options.source);
+                self.accept_queued_message(
+                    create_user_message(text, images, options.source),
+                    StreamingBehavior::FollowUp,
+                )?;
             }
             Some(StreamingBehavior::Steer) => {
-                self.queue_steer(text, images, options.source);
+                self.accept_queued_message(
+                    create_user_message(text, images, options.source),
+                    StreamingBehavior::Steer,
+                )?;
             }
             None => {
                 return Err(error(
@@ -417,14 +423,14 @@ impl AgentSession {
         else {
             return Ok(());
         };
-        let images = images.as_slice();
+        let message = create_user_message(expanded, &images, Some(source));
         let guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
-            self.queue_steer(&expanded, images, Some(source));
+            self.accept_queued_message(message, StreamingBehavior::Steer)?;
             return Ok(());
         }
         self.validate_model_authentication()?;
-        self.queue_steer(&expanded, images, Some(source));
+        self.accept_queued_message(message, StreamingBehavior::Steer)?;
         let start_messages = self.apply_continuation_before_agent_start().await?;
         let session = self.clone();
         let mut continuation = Box::pin(async move {
@@ -462,7 +468,8 @@ impl AgentSession {
             .prepare_queued_input(&text.into(), images, StreamingBehavior::FollowUp, source)
             .await?
         {
-            self.queue_follow_up(&expanded, &images, Some(source));
+            let message = create_user_message(expanded, &images, Some(source));
+            self.accept_queued_message(message, StreamingBehavior::FollowUp)?;
         }
         Ok(())
     }
@@ -483,29 +490,6 @@ impl AgentSession {
             ));
         }
         Ok(())
-    }
-
-    pub(super) fn queue_steer(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
-        lock(&self.inner.steering_messages).push(QueuedMessagePreview {
-            text: text.clone(),
-            input_source: source,
-            custom_type: None,
-        });
-        self.emit_queue_update();
-        self.steer_agent(create_user_message(text, images, source));
-        self.emit(&AgentSessionEvent::SteeringMessageQueued(SteeringMessageQueuedEvent {
-            event_type: "steering_message_queued",
-        }));
-    }
-
-    pub(super) fn queue_follow_up(&self, text: &JsString, images: &[ImageContent], source: Option<InputSource>) {
-        lock(&self.inner.follow_up_messages).push(QueuedMessagePreview {
-            text: text.clone(),
-            input_source: source,
-            custom_type: None,
-        });
-        self.emit_queue_update();
-        self.inner.agent.follow_up(create_user_message(text, images, source));
     }
 
     /// Sends a custom message to the session.
@@ -682,6 +666,9 @@ impl AgentSession {
 
     /// Clears all queued messages and returns them.
     pub fn clear_queue(&self) -> (Vec<JsString>, Vec<JsString>) {
+        if let Err(cause) = self.record_cleared_queue() {
+            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, cause.message().clone());
+        }
         let steering = std::mem::take(&mut *lock(&self.inner.steering_messages));
         let follow_up = std::mem::take(&mut *lock(&self.inner.follow_up_messages));
         self.inner.agent.clear_all_queues();

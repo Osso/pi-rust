@@ -284,6 +284,7 @@ pub struct AgentSession {
     inner: Arc<Inner>,
 }
 
+mod queued_messages;
 mod session_lifecycle;
 
 use pi_coding_agent_tools::core::agent_session::serialize_thinking_level;

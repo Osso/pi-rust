@@ -10,6 +10,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - [x] Hide only coordination session previews when configured, not user input or compaction queues; delivery remains untouched.
 - [x] Retain unmatched UTF-16 units in text, envelope classification and snapshots.
 - [x] Pending follow-up rows name a sender (`Follow-up from <sender>: ...`) only for extension-delivered follow-ups. Follow-ups typed in the editor show `Follow-up: <text>`, like `Steering: <text>`, and never take a sender from their text (Supervisor answer to an ask_questions request, 2026-12-07).
+- [x] (2026-12-31) A user message accepted while a turn runs (`prompt` with `streamingBehavior`, `steer`, `follow_up`, `send_session_message`, the editor) survives a restart. It is saved as a `queued_user_message` entry `{sessionId, behavior, message}` before the sender gets success. When the session opens again, each saved message without a delivery returns to its queue, and an idle session starts a turn for it, also when a scheduled resume waits. A delivery is a user message with the same timestamp and content. An abort or a cleared queue saves `queued_messages_cleared`, so those messages do not return. A fork does not take the messages of its parent. Messages older than 24 hours do not return.
 
 ## How it works
 
@@ -18,6 +19,8 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 ## Implementation inventory
 
 - `crates/pi-coding-agent-core/src/core/agent_session.rs`: native queue previews and snapshots.
+- `crates/pi-coding-agent-core/src/core/agent_session/queued_messages.rs`: saves, clears and restores accepted messages.
+- `crates/pi-coding-agent-storage/src/core/session_history/queued.rs`: finds saved messages without a delivery.
 - `crates/pi-coding-agent-core/src/core/coordination_visibility.rs`: source envelope/provenance predicates.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`: visible queue projection and pending rows.
 
@@ -27,6 +30,9 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 - `tests/coordination_visibility.rs`: pinned helper differential and raw-envelope case.
 - `interactive_mode::ui_tests::coordination_and_relocation::hidden_coordination_queue_keeps_user_input_and_delivery_intact`: real UI/session integration.
 - `interactive_mode::ui_tests::coordination_and_relocation::local_follow_up_preview_never_takes_a_sender_from_its_text`: editor follow-up vs extension follow-up rows while streaming.
+
+- `server_daemon::queued_question_restart::accepted_messages_reach_the_model_after_a_daemon_restart`, `an_aborted_queue_stays_empty_after_a_daemon_restart`: real daemon and provider requests.
+- `pi-coding-agent-storage::core::session_history::queued::tests`: delivery matching, clearing, fork, age and compaction.
 
 ## Known gaps (current cycle)
 

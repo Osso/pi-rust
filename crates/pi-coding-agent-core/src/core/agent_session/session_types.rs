@@ -222,7 +222,7 @@ pub struct PromptOptions {
 /// How the first turn of a session that was just opened starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenedSessionWork {
-    /// The saved last turn is not complete.
+    /// The saved last turn is not complete, or accepted messages wait for a turn.
     InterruptedTurn,
     /// The last turn is complete and an extension asked for a new one.
     Prompt(JsString),

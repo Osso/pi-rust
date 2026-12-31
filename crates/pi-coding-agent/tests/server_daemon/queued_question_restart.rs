@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::io::Write;
 
 const QUESTION: &str = "Survives a deploy?";
+const TRIGGER: &str = "Daily trigger.";
 const ESCALATED_REQUEST: &str = "escalated-question";
 
 /// Polls `list_questions` until `toolCallId`'s question is listed as pending.
@@ -92,6 +93,64 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &restored).await;
     let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
     assert_eq!(list["questions"], json!([]), "an answered question is not asked again");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// Starts a turn that waits in a tool, then queues the trigger for the end of the turn.
+async fn queue_trigger_during_tool(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    provider: &MockProvider,
+) {
+    let prompt = json!({"type":"prompt","message":"Ask one question."});
+    daemon_rpc(client, session, prompt).await;
+    let (request, _) = provider.request().await;
+    let arguments = json!({"blocking":true,"questions":[{"question":QUESTION}]});
+    reply_with_tool(request, "open-tool", "ask_questions", arguments, None).await;
+    wait_for_listed_question(client, "open-tool").await;
+    let trigger =
+        json!({"id":"trigger","type":"send_session_message","sessionId":session["sessionId"],"message":TRIGGER});
+    daemon_data(daemon_request(client, trigger).await);
+}
+
+/// Incident 2026-12-30: a daily trigger was accepted while a tool ran, then a deploy restarted
+/// the server and the message was gone.
+#[tokio::test]
+async fn accepted_messages_reach_the_model_after_a_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    queue_trigger_during_tool(&mut client, &session, &provider).await;
+
+    let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &session).await;
+    let question = wait_for_listed_question(&mut client, "open-tool").await;
+    let answer =
+        json!({"id":"answer","type":"answer_question","questionId":question["questionId"],"answers":{QUESTION:"Yes"}});
+    daemon_data(daemon_request(&mut client, answer).await);
+    let (request, context) = provider.request().await;
+    assert_eq!(context.to_string().matches(TRIGGER).count(), 0);
+    let reason = json!({"reason":"done"});
+    reply_with_tool(request, "done", "end_turn", reason, Some("Done.")).await;
+    let (_request, context) = provider.request().await;
+    assert_eq!(context.to_string().matches(TRIGGER).count(), 1);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn an_aborted_queue_stays_empty_after_a_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    queue_trigger_during_tool(&mut client, &session, &provider).await;
+    daemon_rpc(&mut client, &session, json!({"type":"abort"})).await;
+
+    let (mut server, mut client, restored) = restart_daemon(&fixture, &mut server, &session).await;
+    let state = worker_rpc(&mut client, &restored, json!({"type":"get_state"})).await;
+    assert_eq!(state["pendingMessageCount"], 0, "{state}");
     drop(client);
     fixture.stop(&mut server).await;
 }

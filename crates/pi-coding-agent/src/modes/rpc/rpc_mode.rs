@@ -228,7 +228,7 @@ fn start_opened_session(runtime: &AgentSessionRuntime) {
     let session = runtime.session();
     let work = session
         .take_opened_session_work()
-        .filter(|_| !startup_waits_for_resume(&session));
+        .filter(|_| session.has_pending_messages() || !startup_waits_for_resume(&session));
     let Some(work) = work else {
         session.wake_runtime_mailbox();
         return;

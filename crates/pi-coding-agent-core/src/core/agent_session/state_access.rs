@@ -99,7 +99,8 @@ impl AgentSession {
     /// The work of a session that was just opened, if it has any. Consumes the extension request.
     pub fn take_opened_session_work(&self) -> Option<OpenedSessionWork> {
         let prompt = self.lock_opened_session_prompt().take();
-        if should_continue_interrupted_session(&self.messages()) {
+        self.restore_queued_messages();
+        if should_continue_interrupted_session(&self.messages()) || self.pending_message_count() > 0 {
             return Some(OpenedSessionWork::InterruptedTurn);
         }
         prompt.map(OpenedSessionWork::Prompt)

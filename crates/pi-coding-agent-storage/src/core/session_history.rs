@@ -8,8 +8,10 @@ use std::sync::Arc;
 
 #[cfg(all(test, target_os = "linux"))]
 mod memory_tests;
+mod queued;
 mod restore;
 mod search;
+pub use queued::{QUEUED_MESSAGE_ENTRY, QUEUED_MESSAGES_CLEARED_ENTRY, read_undelivered_messages};
 pub use restore::RestoreHistory;
 pub use search::{HistoryPageReader, HistoryPosition, ScannedEntry};
 use std::io::{Read, Seek, SeekFrom};
@@ -170,17 +172,16 @@ struct QuestionRecord {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct QuestionMessage {
+    role: Option<String>,
     tool_name: Option<String>,
 }
 
 impl QuestionRecord {
     /// An entry without a readable timestamp does not end the scan.
     fn is_expired(&self, now: f64) -> bool {
-        let written_at = self
-            .timestamp
+        self.timestamp
             .as_deref()
-            .and_then(pi_js_compat::date::date_parse_millis);
-        written_at.is_some_and(|written_at| now - written_at as f64 >= MAILBOX_MESSAGE_RETENTION_MS as f64)
+            .is_some_and(|timestamp| is_older_than_retention(timestamp, now))
     }
 
     fn may_record_question(self) -> bool {
@@ -192,6 +193,11 @@ impl QuestionRecord {
                 Some("ask_questions" | "manage_questions")
             )
     }
+}
+
+fn is_older_than_retention(timestamp: &str, now: f64) -> bool {
+    pi_js_compat::date::date_parse_millis(timestamp)
+        .is_some_and(|written_at| now - written_at as f64 >= MAILBOX_MESSAGE_RETENTION_MS as f64)
 }
 
 /// Forks copy entry IDs even if the parent later changes branches or compacts.
