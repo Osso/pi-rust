@@ -312,6 +312,35 @@ fn tool_definition_prepares_a_uuidv7_agent_id() {
     assert!(!prepared.agent_id.is_empty());
 }
 
+/// 242 calls in three days ran completely and then failed with "name 'PY' is not defined" (2027-01-01).
+#[tokio::test]
+async fn a_leftover_heredoc_end_line_is_not_evaluated() {
+    let evaluate: pi_coding_agent::bundled_extensions::pyrun::index::PyrunEvaluate = Arc::new(|params, _, _, _, _| {
+        Box::pin(async move {
+            Ok(AgentToolResult {
+                content: Vec::new(),
+                details: Some(Value::String(params.code)),
+                is_error: None,
+                terminate: None,
+            })
+        })
+    });
+    let tool = create_pyrun_tool_definition(evaluate, Default::default());
+    for (code, evaluated) in [
+        ("print(1)\nPY", "print(1)"),
+        ("print(1)\nEOF\n", "print(1)"),
+        ("print(1)\nCOPY\n", "print(1)\nCOPY\n"),
+        ("if x:\n    PY", "if x:\n    PY"),
+        ("print(1)\n\n", "print(1)\n\n"),
+    ] {
+        let context = harness().await.runner.create_context();
+        let result = (tool.execute)("call".into(), json!({"code": code}), None, None, Some(context))
+            .await
+            .unwrap();
+        assert_eq!(result.details, Some(json!(evaluated)), "{code:?}");
+    }
+}
+
 #[tokio::test]
 async fn pi_request_undefined_and_null_results_match_typescript_wire_format() {
     let dir = temp_dir("pi-request-null");

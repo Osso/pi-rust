@@ -358,11 +358,21 @@ fn reject_session_id(params: &Value) -> Result<(), HandlerError> {
 fn parse_pyrun_eval_params(params: &Value) -> PyrunEvalParams {
     let string_param = |name: &str| params.get(name).and_then(Value::as_string).cloned();
     PyrunEvalParams {
-        code: string_param("code").unwrap_or_default(),
+        code: drop_heredoc_end(string_param("code").unwrap_or_default()),
         name: string_param("name"),
         host: string_param("host"),
         cwd: string_param("cwd"),
     }
+}
+
+/// Models write code as in a shell heredoc and leave its end line. Python would run all of the code
+/// and then report this line as an undefined name.
+fn drop_heredoc_end(code: JsString) -> JsString {
+    let trimmed = code.trim_end();
+    ["\nPY", "\nEOF"]
+        .into_iter()
+        .find_map(|end_line| trimmed.strip_suffix(end_line))
+        .unwrap_or(code)
 }
 
 fn default_prompt_guidelines() -> Vec<JsString> {
