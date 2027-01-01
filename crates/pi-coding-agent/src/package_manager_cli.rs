@@ -229,6 +229,15 @@ pub fn handle_config_command(args: &[JsString]) -> Option<CommandOutcome> {
     if args.first().is_none_or(|command| command != "config") {
         return None;
     }
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return Some(CommandOutcome {
+            stdout: vec![config_command_help()],
+            stderr: Vec::new(),
+            exit_code: None,
+            action: None,
+            project_trust_override: None,
+        });
+    }
     let project_trust_override = args.iter().fold(None, |previous, arg| {
         if arg == "--approve" || arg == "-a" {
             Some(true)
@@ -245,6 +254,14 @@ pub fn handle_config_command(args: &[JsString]) -> Option<CommandOutcome> {
         action: Some(PackageAction::Config),
         project_trust_override,
     })
+}
+
+fn config_command_help() -> JsString {
+    format!(
+        "Usage:\n  {} config [--approve|--no-approve]\n\nEnable or disable package resources in the terminal. Needs an interactive terminal.\n\nOptions:\n  -a, --approve       Trust the files of this project for this command\n  -na, --no-approve   Do not trust them",
+        app_name().to_utf8_lossy()
+    )
+    .into()
 }
 
 /// `list` output text for configured packages.

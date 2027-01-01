@@ -33,4 +33,4 @@ No open realistic-input item; whole-module audit and existing tests close this s
 
 Windows-only update behavior follows the repository's platform gap.
 
-`pi config` requires a terminal on both stdin and stdout; otherwise it exits 1 with `pi config requires an interactive terminal`.
+`pi config --help` and `-h` print the usage and exit 0, also without a terminal. `pi config` requires a terminal on both stdin and stdout; otherwise it exits 1 with `pi config requires an interactive terminal`.

@@ -148,7 +148,6 @@ fn valid_commands_return_actions() {
 fn config_ignores_non_trust_arguments_and_keeps_last_trust_override() {
     let outcome = handle_config_command(&args(&[
         "config",
-        "--help",
         "--bogus",
         "extra",
         "-l",

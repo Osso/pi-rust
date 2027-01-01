@@ -339,7 +339,6 @@ async fn gap_interactive_config_ignores_flags_with_last_trust_override_winning()
     for flags in [
         [
             "config",
-            "--help",
             "--unknown",
             "positional",
             "--local",
@@ -348,7 +347,6 @@ async fn gap_interactive_config_ignores_flags_with_last_trust_override_winning()
         ],
         [
             "config",
-            "--help",
             "--unknown",
             "positional",
             "--local",

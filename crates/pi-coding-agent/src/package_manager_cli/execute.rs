@@ -436,7 +436,7 @@ pub async fn execute_config_command(
     let Some(mut outcome) = handle_config_command(args) else {
         return Ok(None);
     };
-    if effects.command_app_mode() != AppMode::Interactive {
+    if outcome.action.is_some() && effects.command_app_mode() != AppMode::Interactive {
         return Err("pi config requires an interactive terminal".into());
     }
     let action = outcome.action.take();

@@ -82,6 +82,12 @@ enum QuestionsEvent {
     },
 }
 
+const QUESTIONS_USAGE: &str = "Usage: pi questions
+
+Opens the stored questions in the terminal: answer, revise and ask. Needs an interactive terminal.
+For scripts and agents: pi control questions --help
+";
+
 /// Runs `pi questions` when `args` start with `questions`, and `pi control questions` before the generic control handler.
 pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, CallbackError> {
     if args.first().map(String::as_str) == Some("control") && args.get(1).map(String::as_str) == Some("questions") {
@@ -91,6 +97,10 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
     }
     if args.first().map(String::as_str) != Some("questions") {
         return Ok(None);
+    }
+    if matches!(args.get(1).map(String::as_str), Some("--help" | "-h")) {
+        crate::main_runner::write_stdout(QUESTIONS_USAGE);
+        return Ok(Some(0));
     }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         crate::main_runner::write_stderr(

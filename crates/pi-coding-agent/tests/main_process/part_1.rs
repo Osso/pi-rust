@@ -14,6 +14,28 @@ async fn terminal_required_config() {
     assert_terminal_required(&["config"], "pi config requires an interactive terminal").await;
 }
 
+#[test]
+fn terminal_commands_print_their_help_without_a_terminal() {
+    for (command, usage) in [
+        ("questions", "Usage: pi questions\n"),
+        ("config", "Usage:\n  pi config [--approve|--no-approve]\n"),
+    ] {
+        for flag in ["--help", "-h"] {
+            let fixture = fixture();
+            let output = Command::new(env!("CARGO_BIN_EXE_pi"))
+                .args([command, flag])
+                .envs(environment(&fixture, &fixture.package_dir))
+                .current_dir(&fixture.work)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(0), "{command} {flag}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(stdout.starts_with(usage), "{command} {flag}: {stdout}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn terminal_required_resume() {
     assert_terminal_required(

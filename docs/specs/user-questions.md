@@ -54,4 +54,4 @@ User questions let a person send durable questions to a running main Pi session 
 
 - Questions to child-agent runtimes; questions target main sessions only.
 
-`pi questions` requires a terminal on both stdin and stdout. Otherwise it exits 1 with `pi questions requires an interactive terminal; use pi control questions list` and does not draw a UI.
+`pi questions --help` and `-h` print the usage and exit 0, also without a terminal. `pi questions` requires a terminal on both stdin and stdout. Otherwise it exits 1 with `pi questions requires an interactive terminal; use pi control questions list` and does not draw a UI.
