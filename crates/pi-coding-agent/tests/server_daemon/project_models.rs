@@ -113,7 +113,7 @@ async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
         .await
         .unwrap();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: pi-project.invalid\r\nContent-Type: application/json\r\nConnection: close\r\nAuthorization: Bearer {WORKER_KEY}\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST {path} HTTP/1.1\r\nHost: pi-project.invalid\r\nContent-Type: application/json\r\nConnection: close\r\nX-Pi-Exclude-Provider: from-project\r\nAuthorization: Bearer {WORKER_KEY}\r\nContent-Length: 2\r\n\r\n{{}}"
     );
     socket.write_all(request.as_bytes()).await.unwrap();
     let mut result = String::new();
@@ -216,4 +216,71 @@ async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
         assert!(response.ends_with("data: ok\n\n") && !response.contains(key));
     }
     fixture.stop(&mut server).await;
+}
+
+/// Answers the next upstream request and returns its headers in lower case.
+async fn upstream_headers(upstream: &tokio::net::TcpListener) -> String {
+    let (stream, _) = upstream.accept().await.unwrap();
+    let mut reader = tokio::io::BufReader::new(stream);
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+    }
+    reader.read_exact(&mut [0; 2]).await.unwrap();
+    let reply = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    reader.get_mut().write_all(reply).await.unwrap();
+    headers.to_lowercase()
+}
+
+#[tokio::test]
+async fn project_models_mark_requests_of_projects_with_an_excluded_provider() {
+    let fixture = RealDaemonFixture::new();
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", upstream.local_addr().unwrap());
+    let config = json!({"providers":{"proxy":{"api":"openai-responses","baseUrl":url,"models":[{"id":"test"}]}}});
+    std::fs::write(fixture.path("agent/models.json"), config.to_string()).unwrap();
+    let auth = json!({"proxy":{"type":"api_key","key":"fixture-host-key"}});
+    std::fs::write(fixture.path("agent/auth.json"), auth.to_string()).unwrap();
+    let settings = |excluded: Value| {
+        let settings = json!({"server":{"fileManagerPilot":true},"projectExcludedProviders":excluded});
+        std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+    };
+    settings(json!({"alpha":"vercel-token-pass","mistyped":"vercel-token-pass"}));
+    let mapping = fixture.path("projects");
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(fixture.path("agent")).unwrap());
+    let own_project = |name: &str| format!("{name} {uid} /{name}\n");
+    std::fs::write(&mapping, own_project("alpha")).unwrap();
+    let mut command = fixture.server_command();
+    let mut server = command.env("PI_PROJECTS_MAPPING", &mapping).spawn().unwrap();
+    let socket = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    let mut client = tokio::io::BufReader::new(socket);
+    daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+
+    for (project, marked) in [("alpha", true), ("beta", false)] {
+        std::fs::write(&mapping, own_project(project)).unwrap();
+        let exchange = async { tokio::join!(post(&fixture, "/v1/responses"), upstream_headers(&upstream)) };
+        let (_, headers) = tokio::time::timeout(Duration::from_secs(10), exchange).await.unwrap();
+        assert_eq!(
+            headers.contains("x-pi-exclude-provider: vercel-token-pass\r\n"),
+            marked,
+            "{headers}"
+        );
+        assert!(!headers.contains("from-project"), "{headers}");
+    }
+
+    let twice = own_project("alpha") + &own_project("beta");
+    for rows in ["", "other 1 /other\n", &twice] {
+        std::fs::write(&mapping, rows).unwrap();
+        let reply = post(&fixture, "/v1/responses").await;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{rows}: {reply}");
+    }
+    std::fs::write(&mapping, own_project("beta")).unwrap();
+    for malformed in [json!(["alpha"]), json!({"beta":""}), json!({"beta":7})] {
+        settings(malformed.clone());
+        let reply = post(&fixture, "/v1/responses").await;
+        assert!(reply.starts_with("HTTP/1.1 403"), "{malformed}: {reply}");
+    }
+    fixture.stop(&mut server).await;
+    let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
+    assert!(log.contains("names an unknown project: mistyped"), "{log}");
 }

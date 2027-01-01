@@ -1,4 +1,5 @@
 //! Project workers share inference through the host login, not the host's auth files.
+use crate::cli::server_worker::{project_of_uid, read_projects_mapping};
 use crate::core::auth_storage::{AuthStorage, GetApiKeyOptions};
 use crate::utils::fs_watch::watch_with_error_handler;
 use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
@@ -10,6 +11,7 @@ use hyper::{
 use hyper_util::rt::TokioIo;
 use notify::RecommendedWatcher;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fs::{self, Permissions};
@@ -21,6 +23,9 @@ use tokio::net::{TcpStream, UnixListener, UnixStream};
 
 const LOCAL: &str = "http://pi-project.invalid";
 const SETTINGS_FILE: &str = "settings.json";
+/// Host setting: project name to the upstream provider that must not get its requests.
+const EXCLUDED_PROVIDERS: &str = "projectExcludedProviders";
+const EXCLUDE_HEADER: &str = "x-pi-exclude-provider";
 const INFERENCE_PATHS: [&str; 4] = [
     "/v1/chat/completions",
     "/v1/responses",
@@ -93,6 +98,7 @@ pub(in crate::cli) fn publish_preferences(server_socket: &Path) -> io::Result<()
     let _guard = PUBLISH_LOCK
         .lock()
         .map_err(|_| io::Error::other("Project preferences publish lock poisoned"))?;
+    log_unknown_excluded_projects();
     let preferences = read_project_preferences(&agent_dir()?.join(SETTINGS_FILE))?;
     publish(
         &server_socket.with_file_name("project-models"),
@@ -124,14 +130,59 @@ pub(in crate::cli) fn bind_relay(
     Ok(Relay { task, socket })
 }
 
+fn read_host_settings(path: &Path) -> io::Result<Value> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(json!({})),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_excluded_providers() -> io::Result<BTreeMap<String, String>> {
+    let settings = read_host_settings(&agent_dir()?.join(SETTINGS_FILE))?;
+    match settings.get(EXCLUDED_PROVIDERS) {
+        Some(excluded) => Ok(serde_json::from_value(excluded.clone())?),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+/// A misspelled project name would exclude nothing without any sign.
+fn log_unknown_excluded_projects() {
+    let check = || -> io::Result<()> {
+        let excluded = read_excluded_providers()?;
+        if excluded.is_empty() {
+            return Ok(());
+        }
+        let mapping = read_projects_mapping()?;
+        let known = |name: &str| mapping.lines().any(|row| row.split_whitespace().next() == Some(name));
+        for name in excluded.keys().filter(|name| !known(name)) {
+            eprintln!("pi project inference: {EXCLUDED_PROVIDERS} names an unknown project: {name}");
+        }
+        Ok(())
+    };
+    if let Err(error) = check() {
+        eprintln!("pi project inference: {EXCLUDED_PROVIDERS}: {error}");
+    }
+}
+
+/// The provider that the project of this socket user must not reach. While any project has an
+/// exclusion, a user without a clear project is an error: the request must not go out unmarked.
+fn excluded_provider(uid: u32) -> io::Result<Option<String>> {
+    let mut excluded = read_excluded_providers()?;
+    if excluded.is_empty() {
+        return Ok(None);
+    }
+    let mapping = read_projects_mapping()?;
+    let project = project_of_uid(&mapping, uid).ok_or_else(|| io::Error::other("no single project for this user"))?;
+    match excluded.remove(project) {
+        Some(provider) if provider.trim().is_empty() => Err(io::Error::other("empty provider name")),
+        provider => Ok(provider),
+    }
+}
+
 fn read_project_preferences(path: &Path) -> io::Result<Value> {
     use crate::core::settings_manager::AgentProfileSettings;
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(json!({})),
-        Err(error) => return Err(error),
-    };
-    let settings: Value = serde_json::from_slice(&bytes)?;
+    let settings = read_host_settings(path)?;
     let mut prefs = json!({});
     copy_preferences(&settings, &mut prefs);
     for key in ["enabledModels", "disabledExtensions"] {
@@ -265,10 +316,17 @@ async fn serve(listener: UnixListener, authority: Arc<str>) {
     }
 }
 async fn connection(socket: UnixStream, authority: Arc<str>) {
+    let uid = match socket.peer_cred() {
+        Ok(peer) => peer.uid(),
+        Err(error) => {
+            eprintln!("pi project inference: peer user: {error}");
+            return;
+        }
+    };
     let service = service_fn(move |request| {
         let authority = authority.clone();
         async move {
-            let response = forward(request, &authority).await.unwrap_or_else(|error| {
+            let response = forward(request, &authority, uid).await.unwrap_or_else(|error| {
                 log_inference_error("forward", error.as_ref());
                 failure(StatusCode::BAD_GATEWAY)
             });
@@ -306,11 +364,18 @@ fn failure(status: StatusCode) -> Reply {
     *response.status_mut() = status;
     response
 }
-async fn forward(request: Request<Incoming>, authority: &str) -> Result<Reply, Box<dyn Error + Send + Sync>> {
+async fn forward(request: Request<Incoming>, authority: &str, uid: u32) -> Result<Reply, Box<dyn Error + Send + Sync>> {
     let path = request.uri().path();
     if request.method() != Method::POST || !INFERENCE_PATHS.contains(&path) {
         return Ok(failure(StatusCode::FORBIDDEN));
     }
+    let excluded = match excluded_provider(uid) {
+        Ok(excluded) => excluded,
+        Err(error) => {
+            eprintln!("pi project inference refused: {EXCLUDED_PROVIDERS}: {error}");
+            return Ok(failure(StatusCode::FORBIDDEN));
+        }
+    };
     let storage = AuthStorage::create(None).map_err(|e| io::Error::other(e.to_string()))?;
     let Some(key) = storage
         .get_api_key("proxy", GetApiKeyOptions::default())
@@ -322,6 +387,9 @@ async fn forward(request: Request<Incoming>, authority: &str) -> Result<Reply, B
     let mut outgoing = Request::post(path)
         .header("host", authority)
         .header("authorization", format!("Bearer {}", key.to_utf8_lossy()));
+    if let Some(provider) = excluded {
+        outgoing = outgoing.header(EXCLUDE_HEADER, provider);
+    }
     for name in [
         "content-type",
         "accept",
