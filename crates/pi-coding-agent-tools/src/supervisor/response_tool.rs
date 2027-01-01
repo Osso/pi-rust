@@ -54,7 +54,11 @@ pub fn supervisor_response_parameters() -> Value {
             "kind": response_kind_schema(),
             "reason": string_property("Why this decision applies."),
             "answer": string_property("Text answer for advisory decisions."),
-            "answers": question_answers_schema()
+            "answers": question_answers_schema(),
+            "predictions": {
+                "type": "array", "items": {"type":"integer", "minimum":-1, "maximum":4},
+                "description": "Escalation only: predicted user choice per question, 1-based, 0 for custom text, -1 to abstain. Never grants approval."
+            }
         },
         "required": ["kind"]
     })

@@ -1,5 +1,7 @@
 //! Port of `packages/coding-agent/src/supervisor/service.ts`.
 
+mod choices;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +91,8 @@ Escalate a request only when at least one question in it needs one of these:
 - a new look, or the place where he finds something, in an app that he uses: a mockup, a redesign, a separate window or a tab. Escalate it also when an option is recommended. A small repair of an existing look, or a picture that only shows a fault, is not such a case;
 - a choice about how a product looks or behaves for its users that is hard to change later and has no clear best option.
 If you are unsure whether an item of this list applies, look at the evidence first. If it still may apply, escalate. If you are only unsure which option is best, answer.
+choiceHistory shows a recent user selection for the same question or header in this session, indexed in today's options, and whether a prediction matched. A shared header or label need not mean the same decision. Use it only when the reasoning still applies. Never treat it as approval or skip a required escalation.
+Decide whether to escalate first. A prediction is never approval. When escalating questions with options, include predictions in question order: the option number the user would most likely select (1 is first), 0 if they would respond in their own words, or -1 for unknown, physical actions, credentials, free text or multiple selections. Do not guess personal facts. Predictions are not sent to the asker.
 Give answers keyed by the exact question text, one per question, each with a short reason. For a question with options, answer with one option label, several comma-separated labels when multiSelect is true, or your own words.
 
 ## Advisory questions
@@ -272,7 +276,8 @@ pub async fn run_supervisor_request(
     input: RunSupervisorRequestInput,
 ) -> Result<RunSupervisorRequestOutcome, ControlDbError> {
     let cancel = pi_js_compat::abort::AbortController::new();
-    let evaluation = (input.evaluate)(build_supervisor_prompt(&input.request), cancel.signal());
+    let prompt = read_request_prompt(&input)?;
+    let evaluation = (input.evaluate)(prompt, cancel.signal());
     let mut evaluation = tokio::spawn(evaluation);
     let poll_interval_ms = input.poll_interval_ms.unwrap_or(DEFAULT_POLL_INTERVAL_MS);
     let deadline_ms = pi_js_compat::date::date_parse_millis(&input.request.deadline_at);
@@ -287,6 +292,19 @@ pub async fn run_supervisor_request(
         return Ok(RunSupervisorRequestOutcome::Cancelled);
     };
     complete_evaluated_request(&input, &raw_response)
+}
+
+fn read_request_prompt(input: &RunSupervisorRequestInput) -> Result<JsString, ControlDbError> {
+    let request = &input.request;
+    if request.kind != SupervisorRequestKind::Question {
+        return Ok(build_supervisor_prompt(request));
+    }
+    let history = crate::core::session_control_db::recent_question_predictions(&input.control_db_path, request)?;
+    let mut prompt_request = request.clone();
+    if let Some(feedback) = choices::feedback(request, &history) {
+        prompt_request.payload.insert("choiceHistory".into(), feedback);
+    }
+    Ok(build_supervisor_prompt(&prompt_request))
 }
 
 async fn await_evaluation_unless_cancelled(
@@ -321,12 +339,19 @@ fn complete_evaluated_request(
         .unwrap_or(SupervisorResponse::Error {
             reason: "Supervisor returned an invalid response".into(),
         });
-    complete_supervisor_request(
-        &input.control_db_path,
-        input.request.id,
-        &required_claim_token(&input.request)?,
-        &js_json::to_value(&response).map_err(|error| ControlDbError::new(error.to_string()))?,
-    )?;
+    let token = required_claim_token(&input.request)?;
+    let value = js_json::to_value(&response).map_err(|error| ControlDbError::new(error.to_string()))?;
+    if let Some(predictions) = choices::predictions(&input.request, raw_response, &response) {
+        crate::core::session_control_db::complete_predicted_question(
+            &input.control_db_path,
+            input.request.id,
+            &token,
+            &value,
+            &predictions,
+        )?;
+    } else {
+        complete_supervisor_request(&input.control_db_path, input.request.id, &token, &value)?;
+    }
     Ok(RunSupervisorRequestOutcome::Completed)
 }
 

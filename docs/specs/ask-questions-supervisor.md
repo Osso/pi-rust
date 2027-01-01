@@ -4,6 +4,9 @@ Frozen `packages/coding-agent/src/core/tools/ask-questions-supervisor.ts` at `e7
 
 ## What it must do
 
+- For single-choice questions, record the Supervisor's answer as an option number, or its optional prediction on escalation. A prediction is never an answer or approval. Do not send it to the asking session or require another user action. Store only one-based positions, zero for a prediction of custom text, and null for missing or invalid choices, in the winning request transaction. A later user correction must not replace the prediction. Keep the existing question retention period.
+
+- Show the Supervisor the last matching human choice from the same project and session when the question or header repeats and the selected label is still available. Report its current position and whether a stored prediction matched, not the old text or images. This is context, not authority. Existing escalation rules still apply.
 - [x] Submit a durable `question` request only for an eligible main session with a distinct configured Supervisor and a control database. Include the question payload, project ID, reply route, and frozen no-deadline value. Mark TUI requests with `inbox: true`; omit that marker for RPC dialogs.
 - [x] Register the reply watcher before submission so an immediate Supervisor response cannot be lost.
 - [x] Keep the first local or Supervisor answer. Return `answeredBy` in tool details; add the Supervisor's reason to its answer, but do not add that reason to a user answer.

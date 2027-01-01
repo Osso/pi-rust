@@ -72,6 +72,71 @@ impl Fixture {
     }
 }
 
+fn post_choice(database: &JsString, question: &str, labels: [&str; 2]) -> SupervisorRequest {
+    let payload = json!({"questions":[{"header":"Output", "question":question,"options":[{"label":labels[0]},{"label":labels[1]}]}]});
+    post_supervisor_request(
+        database,
+        &PostSupervisorRequestInput {
+            sender_session_id: "main".into(),
+            project_id: "pi".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: payload.as_object().unwrap().clone(),
+            reply_to: None,
+            deadline_at: "2099-01-01T00:00:00.000Z".into(),
+        },
+    )
+    .unwrap();
+    claim_next_supervisor_request(database, &"runtime".into())
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn escalation_keeps_prediction_out_of_reply_and_learns_reordered_user_choice() {
+    use pi_coding_agent::core::session_control_db::{answer_escalated_question, recent_question_predictions};
+    let mut fixture = Fixture::new();
+    fixture
+        .run(Arc::new(|_, _| Box::pin(async { Ok(continuation()) })))
+        .await
+        .unwrap();
+    fixture.request = post_choice(&fixture.database, "First format?", ["XML", "CSV"]);
+    fixture
+        .run(Arc::new(|_, _| {
+            Box::pin(async { Ok(json!({"kind":"escalate","reason":"User preference","predictions":[1]})) })
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.stored().response,
+        Some(json!({"kind":"escalate","reason":"User preference"}))
+    );
+    answer_escalated_question(
+        &fixture.database,
+        fixture.request.id,
+        json!({"First format?":"CSV"}).as_object().unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    fixture.request = post_choice(&fixture.database, "Next format?", ["CSV", "XML"]);
+    let history = recent_question_predictions(&fixture.database, &fixture.request).unwrap();
+    assert_eq!(history[0].1, Some(vec![Some(1)]));
+    fixture
+        .run(Arc::new(|prompt, _| {
+            Box::pin(async move {
+                let text = prompt.to_string();
+                assert!(text.contains("\"previousUserChoiceInCurrentOptions\": 1"));
+                assert!(text.contains("\"previousPredictionMatched\": false"));
+                assert!(!text.contains("First format?"));
+                Ok(json!({"kind":"answer","answers":{"Next format?":{"answer":"CSV","reason":"same format"}}}))
+            })
+        }))
+        .await
+        .unwrap();
+    assert_eq!(fixture.stored().status, SupervisorRequestStatus::Completed);
+}
+
 fn continuation() -> JsValue {
     json!({"kind":"continue","reason":"ok","instructions":"Continue."})
 }
