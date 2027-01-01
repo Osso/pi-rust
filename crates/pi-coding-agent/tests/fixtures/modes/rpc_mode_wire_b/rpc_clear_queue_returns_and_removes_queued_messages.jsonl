@@ -4,11 +4,11 @@
 {"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"start working"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
 {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"start working"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
 {"type":"model_request_start"}
-{"type":"queue_update","steering":[],"followUp":["then summarize"]}
+{"type":"queue_update","steering":[],"followUp":["then summarize"],"steeringSentAtMs":[],"followUpSentAtMs":[0]}
 {"id":"queued-prompt","type":"response","command":"prompt","success":true}
-{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"queue_update","steering":[],"followUp":[],"steeringSentAtMs":[],"followUpSentAtMs":[]}
 {"id":"clear","type":"response","command":"clear_queue","success":true,"data":{"steering":[],"followUp":["then summarize"]}}
-{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"queue_update","steering":[],"followUp":[],"steeringSentAtMs":[],"followUpSentAtMs":[]}
 {"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}}
 {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":""}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"aborted","timestamp":"<timestamp>","errorMessage":"Agent run aborted"}}
 {"type":"model_request_end"}

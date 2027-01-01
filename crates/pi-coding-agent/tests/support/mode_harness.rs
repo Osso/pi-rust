@@ -281,7 +281,23 @@ fn replace_timestamps(line: &str) -> String {
         .into_owned();
     let line = DURATION_FIELD.replace_all(&line, r#""$1":<duration>"#);
     let line = USER_MESSAGE_TIME.replace_all(&line, "$1<time>$2");
+    if line.starts_with(r#"{"type":"queue_update","#) {
+        return normalize_queue_times(&line);
+    }
     normalize_tool_start_times(&line)
+}
+
+fn normalize_queue_times(line: &str) -> String {
+    use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
+    let mut event = parse_lossless(line).expect("queue update");
+    for key in ["steeringSentAtMs", "followUpSentAtMs"] {
+        for value in event[key].as_array_mut().expect("queue times") {
+            if matches!(value, JsValue::Number(_)) {
+                *value = JsValue::Number(0.0);
+            }
+        }
+    }
+    stringify_lossless(&event)
 }
 
 fn normalize_tool_start_times(line: &str) -> String {

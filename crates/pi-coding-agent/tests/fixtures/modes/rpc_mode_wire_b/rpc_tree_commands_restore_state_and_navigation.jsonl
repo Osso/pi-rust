@@ -60,5 +60,5 @@
 {"id":"navigate","type":"response","command":"navigate_tree","success":true,"data":{"cancelled":false,"aborted":false,"editorText":"second question"}}
 {"id":"messages","type":"response","command":"get_messages","success":true,"data":{"messages":[{"role":"user","content":[{"type":"text","text":"first question"}],"inputSource":"rpc","timestamp":"<timestamp>"},{"role":"assistant","content":[{"type":"text","text":"First reply"},{"type":"toolCall","id":"first","name":"end_turn","arguments":{"reason":"done"}}],"api":"faux","provider":"faux","model":"faux-1","usage":{"input":315,"output":10,"cacheRead":0,"cacheWrite":315,"totalTokens":640,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":"<timestamp>","requestPrefixHash":"<hash>"},{"role":"toolResult","toolCallId":"first","toolName":"end_turn","content":[{"type":"text","text":"Turn ended: done"}],"details":{"reason":"done"},"isError":false,"timestamp":"<timestamp>"}],"toolCallStarts":{"first":0}}}
 {"id":"abort-summary","type":"response","command":"abort_branch_summary","success":true}
-{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"queue_update","steering":[],"followUp":[],"steeringSentAtMs":[],"followUpSentAtMs":[]}
 {"id":"clear-queue","type":"response","command":"clear_queue","success":true,"data":{"steering":[],"followUp":[]}}

@@ -1,9 +1,9 @@
-{"type":"queue_update","steering":["hello"],"followUp":[]}
+{"type":"queue_update","steering":["hello"],"followUp":[],"steeringSentAtMs":[0],"followUpSentAtMs":[]}
 {"type":"steering_message_queued"}
 {"type":"agent_start"}
 {"id":"steer-images","type":"response","command":"steer","success":true}
 {"type":"turn_start"}
-{"type":"queue_update","steering":[],"followUp":[]}
+{"type":"queue_update","steering":[],"followUp":[],"steeringSentAtMs":[],"followUpSentAtMs":[]}
 {"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"hello"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
 {"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"hello"}],"inputSource":"rpc","timestamp":"<timestamp>"}}
 {"type":"model_request_start"}
