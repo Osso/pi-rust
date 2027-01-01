@@ -1,3 +1,4 @@
+import fcntl
 import filecmp
 import json
 import os
@@ -95,6 +96,39 @@ class BrokerWaitTest(unittest.TestCase):
             text=True,
             timeout=10,
         )
+
+    def deploy_with_debug_cache(self, gigabytes, build_running=False):
+        """Runs a broker deploy whose build fails, and returns whether the debug cache is left."""
+        repo = self.home / "repo"
+        cache = repo / "target/debug/incremental"
+        cache.mkdir(parents=True)
+        script = repo / "deploy.sh"
+        shutil.copy(ROOT / "deploy.sh", script)
+        for name in ("dirname", "cut", "date", "env", "flock", "rm"):
+            (self.bin / name).symlink_to(shutil.which(name))
+        self.stub("du", f"echo '{gigabytes * 1024 * 1024}\t'\"$2\"")
+        self.stub("cargo", "exit 7")
+        with (repo / "target/debug/.cargo-lock").open("w") as lock:
+            if build_running:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            result = subprocess.run(
+                [script, "--broker"],
+                env=dict(os.environ, HOME=str(self.home), PATH=str(self.bin)),
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        return cache.exists()
+
+    def test_deploy_deletes_a_debug_cache_above_15_gb(self):
+        self.assertFalse(self.deploy_with_debug_cache(16))
+
+    def test_deploy_keeps_a_debug_cache_of_15_gb(self):
+        self.assertTrue(self.deploy_with_debug_cache(15))
+
+    def test_deploy_keeps_the_debug_cache_of_a_running_build(self):
+        self.assertTrue(self.deploy_with_debug_cache(16, build_running=True))
 
     def test_wait_for_delayed_aso_receipt_without_submitting(self):
         broker = self.home / ".deploy-aso"

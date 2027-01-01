@@ -5,7 +5,7 @@
 - Replace old paths instead of adding fallbacks.
 - Pin direct dependencies exactly and document their purpose in `docs/dependencies.md`.
 - Run `cargo fmt --check` before every commit.
-- When you edit and test the same target repeatedly, set `CARGO_INCREMENTAL=1` for those commands (edit to built test: 41-71 s instead of 125-167 s, 2026-12-27). The default stays off (user decision 2026-12-04). Keep `target/debug/incremental` between tasks (first build after a deletion: median 63 s instead of 24 s); delete it only when it is larger than 15 GB.
+- When you edit and test the same target repeatedly, set `CARGO_INCREMENTAL=1` for those commands (edit to built test: 41-71 s instead of 125-167 s, 2026-12-27). The default stays off (user decision 2026-12-04). Keep `target/debug/incremental` between tasks (first build after a deletion: median 63 s instead of 24 s); `deploy.sh` deletes it above 15 GB.
 - Name the test target (`--test <target> <filter>` or `--lib <filter>`); never `--tests` or a package-wide `cargo test` locally: it links every test program (about 11 GB of SSD writes). CI runs the full suite.
 - Start a built test program only through `scripts/cargo-runner.sh <binary> …` (`cargo test` does it). Started directly, it writes its sessions into the live control DB (216 rows on 2026-12-31).
 - A deploy that changes tool names, descriptions or schemas makes every open session write its full prompt cache again. Collect such changes and deploy them together with the next necessary deploy; do not deploy for them alone.

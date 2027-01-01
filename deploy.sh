@@ -12,10 +12,22 @@ usage_error() {
     exit 2
 }
 
+# The cache only grows, and a full project quota stops every session (19 GB on 2027-01-01).
+# A running debug build holds the lock; the cache then stays until the next deploy.
+delete_large_debug_cache() {
+    cache=target/debug/incremental
+    [ -d "$cache" ] || return 0
+    size_kb=$(du -sk "$cache" | cut -f1)
+    if [ "$size_kb" -gt $((15 * 1024 * 1024)) ]; then
+        flock -n target/debug/.cargo-lock rm -rf "$cache" || echo "Kept $cache ($size_kb KB)" >&2
+    fi
+}
+
 submit_broker_deploy() {
     mode=$1
     deploy=$2
     cd "$(dirname "$0")"
+    delete_large_debug_cache
     # Test environments set CARGO_BUILD_JOBS=1; a serial release build takes over 20 minutes.
     load() { cut -d' ' -f1-3 /proc/loadavg; }
     echo "Load before the build: $(load)"
