@@ -5,7 +5,7 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 ## What it must do
 
 - [x] Keep exact text, input source and custom type in display queues; text getters and clearQueue retain their existing text outputs.
-- [x] Return independent, non-consuming preview snapshots; enqueue/remove/clear keep previews synchronized with source behavior.
+- [x] Return independent, non-consuming preview snapshots; enqueue/remove/clear keep previews synchronized with source behavior. A user message removes a queued preview only if both the text and send time match (`agent_session::starting_a_prompt_keeps_the_older_follow_up_with_the_same_text`).
 - [x] Identify shared-channel previews and extension mailbox envelopes exactly, including optional host/session and joined user text blocks.
 - [x] Text typed in the terminal during a compaction is saved when the session ends: exit, SIGTERM, restart, session switch or a closed terminal. The save waits for nothing and starts no turn; the text is delivered when the session opens again (`text_typed_during_a_compaction_is_saved_when_the_session_ends`). Input handlers of extensions do not see it, and an extension command is not saved. After `/cd` during the compaction, the text starts a turn in the new directory (`text_typed_during_a_compaction_is_delivered_after_a_directory_change`); when other accepted messages wait at that time, it arrives at the next open. Without a session file, a self restart loses the text. A crash or an unwritable session file loses the text.
 - [x] Hide only coordination session previews when configured, not user input or compaction queues; delivery remains untouched.
