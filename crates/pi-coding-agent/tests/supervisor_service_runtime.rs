@@ -77,18 +77,28 @@ fn post_choice(database: &JsString, question: &str, labels: [&str; 2]) -> Superv
         "questions":[{"header":"Output", "question":question,"options":[{"label":labels[0]},{"label":labels[1]}]}],
         "choiceHistory":[{"previousUserChoiceInCurrentOptions":2}]
     });
-    post_supervisor_request(
-        database,
-        &PostSupervisorRequestInput {
-            sender_session_id: "main".into(),
-            project_id: "pi".into(),
-            kind: SupervisorRequestKind::Question,
-            payload: payload.as_object().unwrap().clone(),
-            reply_to: None,
-            deadline_at: "2099-01-01T00:00:00.000Z".into(),
-        },
+    use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+    use pi_coding_agent::core::supervisor_mail::queue_remote_supervisor_request;
+    use pi_coding_agent::supervisor::mail::ingest_supervisor_request_mail;
+
+    let directory = tempfile::tempdir().unwrap();
+    let sender = JsString::from(directory.path().join("sender.sqlite").to_str().unwrap());
+    let request_id = format!("{question}-{}", labels[0]);
+    let request = json!({
+        "senderSessionId":"main", "projectId":"pi", "kind":"question", "payload":payload,
+        "deadlineAt":"2099-01-01T00:00:00.000Z",
+        "replyTo":{"sessionId":"main", "agentId":"main", "requestId":request_id}
+    });
+    queue_remote_supervisor_request(
+        &sender,
+        &"supervisor".into(),
+        &"peer-host".into(),
+        request.as_object().unwrap(),
     )
     .unwrap();
+    let mut mail = list_runtime_mailbox_messages(&sender).unwrap().pop().unwrap();
+    mail.sender_host = Some("aso".into());
+    assert!(ingest_supervisor_request_mail(database, &mail).unwrap());
     claim_next_supervisor_request(database, &"runtime".into())
         .unwrap()
         .unwrap()
