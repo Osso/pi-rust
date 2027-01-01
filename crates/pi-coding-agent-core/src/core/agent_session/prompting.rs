@@ -601,9 +601,9 @@ impl AgentSession {
     pub(super) fn append_custom_message(&self, app_message: &AgentMessage) {
         self.inner.agent.append_message(app_message.clone());
         if let AgentMessage::Custom(object) = app_message {
-            let mut manager = lock(&self.inner.session_manager);
-            if let Err(error) = append_custom_agent_message(&mut manager, object) {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+            let appended = self.append_keeping_unsaved(|manager| append_custom_agent_message(manager, object));
+            if let Err(error) = appended {
+                self.report_save_failure("custom_message", error.message());
             }
         }
         self.emit(&AgentSessionEvent::Message(AgentMessageEvent {
@@ -658,7 +658,7 @@ impl AgentSession {
     /// Clears all queued messages and returns them.
     pub fn clear_queue(&self) -> (Vec<JsString>, Vec<JsString>) {
         if let Err(cause) = self.record_cleared_queue() {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, cause.message().clone());
+            self.report_save_failure("clear_queue", cause.message());
         }
         let steering = std::mem::take(&mut *lock(&self.inner.steering_messages));
         let follow_up = std::mem::take(&mut *lock(&self.inner.follow_up_messages));

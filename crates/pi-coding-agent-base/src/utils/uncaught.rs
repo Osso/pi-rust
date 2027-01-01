@@ -67,6 +67,12 @@ pub fn throw_uncaught(label: &'static str, message: impl Into<JsString>) -> ! {
     })
 }
 
+/// Logs a failed step of a background task. A full disk or a busy database must cost this step,
+/// not the process with its running calls.
+pub fn log_background_error(step: &str, message: &JsString) {
+    eprintln!("{step} failed: {}", encode_node_utf8(message));
+}
+
 /// Routes a native throw only after it reaches an uncaught process/callback boundary.
 pub fn throw_native_uncaught(error: pi_js_compat::node_error::NativeNodeError) -> ! {
     std::panic::panic_any(error)

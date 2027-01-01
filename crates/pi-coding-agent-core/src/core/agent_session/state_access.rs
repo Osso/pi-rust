@@ -288,6 +288,9 @@ impl AgentSession {
         if let Some(dispatch) = lock(&self.inner.thinking_timeout_dispatch).as_ref() {
             lock(dispatch).cancelled = true;
         }
+        if let Err(error) = lock(&self.inner.session_manager).save_unsaved_entries() {
+            crate::utils::uncaught::log_background_error("Saving the last session entries", error.message());
+        }
         self.abort_codex_restriction_advice();
         self.cancel_codex_restriction_validation();
         self.abort_retry();

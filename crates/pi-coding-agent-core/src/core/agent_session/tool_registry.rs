@@ -448,13 +448,12 @@ impl AgentSession {
     ) -> Result<(), AgentSessionError> {
         // A replacement has no recoverable suffix. Clear any older text that would survive reopen.
         let addition = run_prompt.strip_prefix(base).unwrap_or_default();
-        let mut manager = lock(&self.inner.session_manager);
-        if addition == retained_system_prompt_addition(&manager) {
+        if addition == retained_system_prompt_addition(&lock(&self.inner.session_manager)) {
             return Ok(());
         }
-        manager
-            .append_custom_entry(&PROMPT_ADDITION_ENTRY.into(), Some(JsValue::String(addition)))
-            .map_err(AgentSessionError::from)?;
+        self.append_keeping_unsaved(|manager| {
+            manager.append_custom_entry(&PROMPT_ADDITION_ENTRY.into(), Some(JsValue::String(addition)))
+        })?;
         Ok(())
     }
 
@@ -495,9 +494,7 @@ impl AgentSession {
         data.as_object_mut()
             .expect("prompt options are an object")
             .insert("requestPrefix".into(), saved);
-        lock(&self.inner.session_manager)
-            .append_custom_entry(&PROMPT_BASIS_ENTRY.into(), Some(data))
-            .map_err(AgentSessionError::from)?;
+        self.append_keeping_unsaved(|manager| manager.append_custom_entry(&PROMPT_BASIS_ENTRY.into(), Some(data)))?;
         Ok(())
     }
 }

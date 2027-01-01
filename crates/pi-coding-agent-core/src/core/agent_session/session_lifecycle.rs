@@ -170,7 +170,7 @@ impl AgentSession {
     }
 
     pub(super) fn record_stopped_turn(&self) -> Result<(), AgentSessionError> {
-        lock(&self.inner.session_manager).append_custom_entry(&STOPPED_TURN_ENTRY.into(), None)?;
+        self.append_keeping_unsaved(|manager| manager.append_custom_entry(&STOPPED_TURN_ENTRY.into(), None))?;
         Ok(())
     }
 

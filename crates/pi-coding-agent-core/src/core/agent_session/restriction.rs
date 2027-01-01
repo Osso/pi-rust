@@ -113,14 +113,12 @@ impl AgentSession {
             cache.context = Some(context.clone());
             cache.session_id = Some(session_id);
         }
-        let mut manager = lock(&self.inner.session_manager);
-        manager.append_custom_entry(
-            &CONTEXT_ENTRY.into(),
-            Some(pi_js_compat::js_json!({
-                "requestId":context.request_id,"userRequest":context.user_request,
-            })),
-        )?;
-        lock(&self.inner.codex_restriction.context).leaf_id = manager.get_leaf_id().cloned();
+        let data = pi_js_compat::js_json!({
+            "requestId":context.request_id,"userRequest":context.user_request,
+        });
+        let entry_id =
+            self.append_keeping_unsaved(|manager| manager.append_custom_entry(&CONTEXT_ENTRY.into(), Some(data)))?;
+        lock(&self.inner.codex_restriction.context).leaf_id = Some(entry_id);
         Ok(())
     }
 

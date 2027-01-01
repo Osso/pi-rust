@@ -102,8 +102,36 @@ impl AgentSession {
             });
         drop(manager);
         if let Err(error) = result {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+            self.report_save_failure("session_model", error.message());
         }
+    }
+
+    /// A full disk must cost one write, not the session process with its running calls.
+    pub(super) fn report_save_failure(&self, event: &str, error: &JsString) {
+        self.extension_runner()
+            .emit_error(crate::core::extensions::types::ExtensionError {
+                extension_path: "session".into(),
+                event: event.into(),
+                error: error.clone(),
+                stack: None,
+            });
+    }
+
+    /// Appends to the session; an entry that cannot be written stays in memory until it can.
+    /// Reports the first entry of each such period.
+    pub(super) fn append_keeping_unsaved<T>(&self, append: impl FnOnce(&mut SessionManager) -> T) -> T {
+        let mut manager = lock(&self.inner.session_manager);
+        let was_saved = !manager.has_unsaved_entries();
+        let result = manager.keeping_unsaved_entries(append);
+        let became_unsaved = was_saved && manager.has_unsaved_entries();
+        drop(manager);
+        if became_unsaved {
+            self.report_save_failure(
+                "session_save",
+                &"The session file cannot be written (is the disk full?). New messages stay in memory and are saved with the next write that works.".into(),
+            );
+        }
+        result
     }
 
     /// Records the reply that `pi control last` prints. A standalone worker (`--no-supervisor`)
@@ -132,53 +160,53 @@ impl AgentSession {
         mailbox_delivery: Option<&crate::core::runtime_mailbox_acceptance::RuntimeMailboxToolDelivery>,
     ) {
         let is_internal = is_duplicate_turn_guard_message(message);
-        let mut manager = lock(&self.inner.session_manager);
-        let result = match message {
-            AgentMessage::Custom(object) => append_custom_agent_message(&mut manager, object),
-            AgentMessage::User(_) | AgentMessage::Assistant(_) | AgentMessage::ToolResult(_) => {
-                if is_internal {
-                    Ok(None)
-                } else if let Some(delivery) = mailbox_delivery {
-                    let accepted = lock(&self.inner.runtime_mailbox.acceptance).accept_messages(
-                        &mut manager,
-                        &delivery.control_db_path,
-                        &delivery.messages,
-                        Some(message),
-                    );
-                    let released = crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
-                        &manager,
-                        &delivery.control_db_path,
-                        &delivery.messages,
-                    );
-                    released
-                        .and(accepted)
-                        .map(|()| None)
-                        .map_err(|error| crate::core::session_manager::SessionManagerError::new(error.message()))
-                } else if lock(&self.inner.runtime_mailbox.acceptance).consume_persisted_message(message) {
-                    Ok(None)
-                } else {
-                    manager.append_message(message.clone()).map(Some)
-                }
-            }
-        };
-        let result = result.and_then(|id| {
-            if let Some(id) = id.as_ref()
-                && manager
-                    .get_entry(id)
-                    .is_some_and(|entry| entry.entry_type() == "message")
-            {
-                let identity = self
-                    .inner
-                    .agent
-                    .current_message_end_identity()
-                    .map_err(|error| crate::core::session_manager::SessionManagerError::new(error.message()))?;
-                manager.bind_message_identity(id, identity)?;
-            }
-            Ok(id)
-        });
-        drop(manager);
+        let result =
+            self.append_keeping_unsaved(|manager| {
+                let appended = match message {
+                    AgentMessage::Custom(object) => append_custom_agent_message(manager, object),
+                    AgentMessage::User(_) | AgentMessage::Assistant(_) | AgentMessage::ToolResult(_) => {
+                        if is_internal {
+                            Ok(None)
+                        } else if let Some(delivery) = mailbox_delivery {
+                            let accepted = lock(&self.inner.runtime_mailbox.acceptance).accept_messages(
+                                manager,
+                                &delivery.control_db_path,
+                                &delivery.messages,
+                                Some(message),
+                            );
+                            let released =
+                                crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
+                                    manager,
+                                    &delivery.control_db_path,
+                                    &delivery.messages,
+                                );
+                            released.and(accepted).map(|()| None).map_err(|error| {
+                                crate::core::session_manager::SessionManagerError::new(error.message())
+                            })
+                        } else if lock(&self.inner.runtime_mailbox.acceptance).consume_persisted_message(message) {
+                            Ok(None)
+                        } else {
+                            manager.append_message(message.clone()).map(Some)
+                        }
+                    }
+                };
+                appended.and_then(|id| {
+                    if let Some(id) = id.as_ref()
+                        && manager
+                            .get_entry(id)
+                            .is_some_and(|entry| entry.entry_type() == "message")
+                    {
+                        let identity =
+                            self.inner.agent.current_message_end_identity().map_err(|error| {
+                                crate::core::session_manager::SessionManagerError::new(error.message())
+                            })?;
+                        manager.bind_message_identity(id, identity)?;
+                    }
+                    Ok(id)
+                })
+            });
         if let Err(error) = result {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+            self.report_save_failure("message_end", error.message());
         }
         if let AgentMessage::Assistant(assistant) = message {
             self.track_completed_assistant_message(assistant);

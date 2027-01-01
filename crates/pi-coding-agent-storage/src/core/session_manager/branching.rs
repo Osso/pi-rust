@@ -235,6 +235,8 @@ impl SessionManager {
             return Ok(None);
         }
         self.session_file = Some(new_session_file.clone());
+        // The new file gets every entry of the branch from memory.
+        self.unsaved_entries.clear();
         if self.has_conversation() {
             self.rewrite_file()?;
             self.flushed = true;
@@ -263,20 +265,24 @@ impl SessionManager {
 
     /// Persist the current session before its first assistant response.
     pub fn persist_for_recovery(&mut self) -> Result<(), SessionManagerError> {
-        if !self.persist || self.session_file.is_none() || self.flushed {
+        if !self.persist {
             return Ok(());
         }
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        Self::write_new_file(&session_file, &self.file_entries)?;
-        self.flushed = true;
-        Ok(())
+        if self.flushed {
+            return self.write_unsaved_entries(&session_file);
+        }
+        self.write_new_session_file(&session_file)
     }
 
     /// Synchronize the recipient transcript before the caller commits mailbox delivery.
     /// This does not claim or acknowledge any mailbox row.
     pub fn fsync(&self) -> Result<(), SessionManagerError> {
+        if self.has_unsaved_entries() {
+            return Err(error("The session has entries that are not written yet"));
+        }
         let path = self
             .session_file
             .as_ref()

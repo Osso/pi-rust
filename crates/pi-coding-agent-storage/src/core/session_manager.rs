@@ -318,6 +318,9 @@ pub struct SessionManager {
     persist: bool,
     flushed: bool,
     unterminated_session_file: Option<JsString>,
+    /// Entries that a failed write left in memory only, oldest first.
+    unsaved_entries: Vec<SessionEntry>,
+    keep_unsaved_entries: bool,
     pub(super) has_active_slice: bool,
     session_info_accumulator: Option<SessionInfoAccumulator>,
     file_entries: Vec<FileEntry>,
@@ -370,6 +373,8 @@ impl SessionManager {
             persist,
             flushed: false,
             unterminated_session_file: None,
+            unsaved_entries: Vec::new(),
+            keep_unsaved_entries: false,
             has_active_slice: false,
             session_info_accumulator: None,
             file_entries: Vec::new(),

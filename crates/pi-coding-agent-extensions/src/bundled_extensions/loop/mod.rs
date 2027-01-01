@@ -228,7 +228,7 @@ impl LoopController {
             loop {
                 timer.tick().await;
                 if let Err(error) = controller.handle_interval(generation, &ctx) {
-                    crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+                    crate::utils::uncaught::log_background_error("Loop prompt", &error.message);
                 }
             }
         })

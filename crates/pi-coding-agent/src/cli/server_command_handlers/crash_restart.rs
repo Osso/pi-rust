@@ -83,9 +83,10 @@ async fn retire_exited_worker(
         return false;
     }
     if clean_exit(status) && (can_restart || project_transcript(worker).is_none()) {
-        owned_sessions_path()
-            .and_then(|path| forget_owned_session(&path, id))
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error));
+        // The session then only reopens at the next server start; the other sessions keep running.
+        if let Err(error) = owned_sessions_path().and_then(|path| forget_owned_session(&path, id)) {
+            crate::utils::uncaught::log_background_error("Updating the owned sessions", &error);
+        }
     } else if !clean_exit(status) && can_restart {
         record_crash(id, worker);
     }

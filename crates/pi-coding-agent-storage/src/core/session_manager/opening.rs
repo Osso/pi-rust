@@ -217,6 +217,7 @@ impl SessionManager {
         self.restore_persisted_metadata()?;
         self.flushed = true;
         self.unterminated_session_file = Some(path.clone());
+        self.unsaved_entries.clear();
         Ok(())
     }
 
@@ -276,6 +277,7 @@ impl SessionManager {
         self.leaf_id = None;
         self.flushed = false;
         self.unterminated_session_file = None;
+        self.unsaved_entries.clear();
         self.has_active_slice = false;
         self.session_info_accumulator = None;
     }

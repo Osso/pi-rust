@@ -57,7 +57,9 @@ impl AgentSession {
             return Ok(());
         }
         let data = JsValue::object([("sessionId", JsValue::String(self.session_id()))]);
-        lock(&self.inner.session_manager).append_custom_entry(&QUEUED_MESSAGES_CLEARED_ENTRY.into(), Some(data))?;
+        self.append_keeping_unsaved(|manager| {
+            manager.append_custom_entry(&QUEUED_MESSAGES_CLEARED_ENTRY.into(), Some(data))
+        })?;
         Ok(())
     }
 

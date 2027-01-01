@@ -378,8 +378,9 @@ async fn has_extension_handlers_reports_registered_event_handlers() {
     assert!(!fixture.session.has_extension_handlers("turn_end"));
 }
 
-#[tokio::test]
-async fn persist_failures_are_uncaught_like_the_typescript_event_handler() {
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_of_a_failed_save_are_written_by_the_next_save_that_works() {
     let fixture = fixture_with_multi_agent(
         Default::default(),
         Vec::new(),
@@ -391,16 +392,39 @@ async fn persist_failures_are_uncaught_like_the_typescript_event_handler() {
         },
     )
     .await;
-    std::fs::remove_dir_all(fixture._temp_dir.path().join("sessions")).expect("remove session dir");
-    let session = fixture.session.clone();
-    let handle = tokio::spawn(async move { session.prompt("persist failure", PromptOptions::default()).await });
-    let join = handle.await.expect_err("persist failure must panic");
-    let payload = join.into_panic();
-    let error = payload
-        .downcast_ref::<pi_coding_agent::utils::uncaught::UncaughtError>()
-        .expect("uncaught payload");
-    assert_eq!(error.label, pi_coding_agent::utils::uncaught::ERROR);
-    assert!(!error.message.is_empty());
+    fixture.session.prompt("saved", PromptOptions::default()).await.unwrap();
+    let path = fixture.session.session_manager().get_session_file().cloned().unwrap();
+    let file = std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&path));
+    let writable = std::fs::metadata(&file).unwrap().permissions();
+    std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+    fixture
+        .session
+        .prompt("not saved yet", PromptOptions::default())
+        .await
+        .unwrap();
+    assert!(fixture.session.session_manager().has_unsaved_entries());
+
+    std::fs::set_permissions(&file, writable).unwrap();
+    fixture
+        .session
+        .prompt("saved later", PromptOptions::default())
+        .await
+        .unwrap();
+
+    let reopened = pi_coding_agent::core::session_manager::SessionManager::open(&path, None, None).unwrap();
+    let saved = reopened.build_session_context().messages;
+    let prompts: Vec<_> = saved
+        .iter()
+        .filter_map(|message| match message {
+            AgentMessage::User(user) => Some(json!(user.content).to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts.len(), 3, "{prompts:?}");
+    for (prompt, text) in prompts.iter().zip(["saved", "not saved yet", "saved later"]) {
+        assert!(prompt.contains(text), "{prompts:?}");
+    }
+    assert_eq!(saved.len(), fixture.session.messages().len());
 }
 
 #[tokio::test(start_paused = true)]

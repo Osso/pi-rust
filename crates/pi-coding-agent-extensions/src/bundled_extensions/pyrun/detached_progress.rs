@@ -136,7 +136,7 @@ impl ArtifactProgressAccumulator {
             let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.timer.take();
             if let Err(error) = state.flush(&report) {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+                crate::utils::uncaught::log_background_error("Job progress", &error.message);
             }
         })
     }

@@ -144,8 +144,11 @@ impl SessionManager {
             .create_new(true)
             .open(encode_node_utf8(file_path))
             .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
-        file.write_all(&serialize_entries(entries)?)
-            .map_err(|cause| filesystem_error(&cause, "write", file_path))
+        file.write_all(&serialize_entries(entries)?).map_err(|cause| {
+            // `create_new` would refuse the next attempt. The file is ours and incomplete.
+            let _ = std::fs::remove_file(encode_node_utf8(file_path));
+            filesystem_error(&cause, "write", file_path)
+        })
     }
 
     pub(super) fn has_conversation(&self) -> bool {
@@ -161,17 +164,22 @@ impl SessionManager {
     pub(super) fn append_to_file(
         &mut self,
         session_file: &JsString,
-        entry: &SessionEntry,
+        entries: &[SessionEntry],
     ) -> Result<(), SessionManagerError> {
         if self.unterminated_session_file.as_ref() == Some(session_file) {
             terminate_trailing_line(session_file)?;
             self.unterminated_session_file = None;
         }
-        let mut line = serialize_session_entry_for_persistence(&FileEntry::Entry(entry.clone()))?;
-        line.push('\n');
+        let mut lines = String::new();
+        for entry in entries {
+            lines.push_str(&serialize_session_entry_for_persistence(&FileEntry::Entry(
+                entry.clone(),
+            ))?);
+            lines.push('\n');
+        }
         let mut file =
             open_append_file(session_file).map_err(|cause| filesystem_error(&cause, "open", session_file))?;
-        let Err((cause, rollback_error)) = write_appended_line(&mut file, line.as_bytes()) else {
+        let Err((cause, rollback_error)) = write_appended_line(&mut file, lines.as_bytes()) else {
             return Ok(());
         };
         let write_error = filesystem_error(&cause, "write", session_file);
@@ -186,6 +194,49 @@ impl SessionManager {
         Err(write_error)
     }
 
+    /// Runs `append` so that an entry whose write fails stays in memory and is written, in order,
+    /// by the next write that works. Without this, a failed write removes the entry again.
+    pub fn keeping_unsaved_entries<T>(&mut self, append: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = std::mem::replace(&mut self.keep_unsaved_entries, true);
+        let result = append(self);
+        self.keep_unsaved_entries = previous;
+        result
+    }
+
+    /// Entries that are in memory only because their write failed.
+    pub fn has_unsaved_entries(&self) -> bool {
+        !self.unsaved_entries.is_empty()
+    }
+
+    /// Writes the entries that earlier writes left in memory.
+    pub fn save_unsaved_entries(&mut self) -> Result<(), SessionManagerError> {
+        match self.session_file.clone() {
+            Some(session_file) if self.has_unsaved_entries() && self.flushed => {
+                self.write_unsaved_entries(&session_file)
+            }
+            Some(session_file) if self.has_unsaved_entries() => self.write_new_session_file(&session_file),
+            _ => Ok(()),
+        }
+    }
+
+    /// Creates the file with every entry of the session.
+    pub(super) fn write_new_session_file(&mut self, session_file: &JsString) -> Result<(), SessionManagerError> {
+        Self::write_new_file(session_file, &self.file_entries)?;
+        self.flushed = true;
+        self.unsaved_entries.clear();
+        Ok(())
+    }
+
+    pub(super) fn write_unsaved_entries(&mut self, session_file: &JsString) -> Result<(), SessionManagerError> {
+        if self.unsaved_entries.is_empty() {
+            return Ok(());
+        }
+        let unsaved = self.unsaved_entries.clone();
+        self.append_to_file(session_file, &unsaved)?;
+        self.unsaved_entries.clear();
+        Ok(())
+    }
+
     pub(super) fn persist_entry(&mut self, entry: &SessionEntry) -> Result<(), SessionManagerError> {
         if !self.persist {
             return Ok(());
@@ -195,13 +246,15 @@ impl SessionManager {
         };
         if self.flushed && links_to_recovered_entry(entry) {
             let mut history = read_history_for_rewrite(&session_file)?;
+            history.extend(self.unsaved_entries.iter().cloned().map(FileEntry::Entry));
             history.push(FileEntry::Entry(entry.clone()));
             self.rewrite_file_with_entries(&history)?;
+            self.unsaved_entries.clear();
         } else if self.flushed {
-            self.append_to_file(&session_file, entry)?;
+            self.write_unsaved_entries(&session_file)?;
+            self.append_to_file(&session_file, std::slice::from_ref(entry))?;
         } else if self.has_conversation() {
-            Self::write_new_file(&session_file, &self.file_entries)?;
-            self.flushed = true;
+            self.write_new_session_file(&session_file)?;
         }
         Ok(())
     }
@@ -221,6 +274,10 @@ impl SessionManager {
         self.by_id.insert(id.clone(), position);
         self.leaf_id = Some(id.clone());
         if let Err(error) = self.persist_entry(entry) {
+            if self.keep_unsaved_entries {
+                self.keep_unsaved_entry(entry, &error);
+                return Ok(id);
+            }
             self.file_entries.pop();
             self.by_id.remove(&id);
             if entry.entry_type() == "message" {
@@ -233,13 +290,32 @@ impl SessionManager {
             if let Some(accumulator) = &mut self.session_info_accumulator {
                 apply_session_info_entry(accumulator, entry);
             }
-            self.write_metadata_snapshot()?;
+            // The entry is saved; the next snapshot repeats all of this metadata.
+            if let Err(error) = self.write_metadata_snapshot() {
+                eprintln!(
+                    "Session metadata was not updated: {}",
+                    encode_node_utf8(error.message())
+                );
+            }
         }
         Ok(id)
     }
 
+    fn keep_unsaved_entry(&mut self, entry: &SessionEntry, error: &SessionManagerError) {
+        eprintln!(
+            "Session entry is kept in memory until the session file can be written: {}",
+            encode_node_utf8(error.message())
+        );
+        self.unsaved_entries.push(entry.clone());
+        if let Some(accumulator) = &mut self.session_info_accumulator
+            && affects_session_info(entry)
+        {
+            apply_session_info_entry(accumulator, entry);
+        }
+    }
+
     pub(super) fn rewrite_updated_compaction_entry(
-        &self,
+        &mut self,
         entry_id: &JsString,
         summary: JsString,
     ) -> Result<(), SessionManagerError> {
@@ -250,6 +326,7 @@ impl SessionManager {
             return self.rewrite_file();
         };
         let mut entries = read_history_for_rewrite(session_file)?;
+        entries.extend(self.unsaved_entries.iter().cloned().map(FileEntry::Entry));
         // Only the full record has resolved links into the omitted prefix.
         let record = entries.iter_mut().find_map(|record| match record {
             FileEntry::Entry(entry) if entry.id() == Some(entry_id) && entry.entry_type() == "compaction" => {
@@ -259,7 +336,9 @@ impl SessionManager {
         });
         let record = record.ok_or_else(|| error(JsString::from("Missing persisted compaction ") + entry_id))?;
         appending::replace_compaction_summary(record.object_mut(), summary);
-        self.rewrite_file_with_entries(&entries)
+        self.rewrite_file_with_entries(&entries)?;
+        self.unsaved_entries.clear();
+        Ok(())
     }
 }
 
@@ -344,5 +423,33 @@ mod tests {
         assert_eq!(reopened.get_entries().len(), 2);
         assert_eq!(reopened.get_leaf_id(), Some(&retry));
         assert_eq!(reopened.get_leaf_entry().unwrap().parent_id(), Some(&original_leaf));
+
+        let saved = fs::read(&path).unwrap();
+        setrlimit(
+            Resource::Fsize,
+            Rlimit {
+                current: Some(saved.len() as u64),
+                maximum: limit.maximum,
+            },
+        )
+        .unwrap();
+        let unsaved = session.keeping_unsaved_entries(|session| {
+            ["first", "second"].map(|name| session.append_custom_entry(&name.into(), None).unwrap())
+        });
+        let synced = session.fsync();
+        let retried = session.save_unsaved_entries();
+        setrlimit(Resource::Fsize, limit).unwrap();
+
+        assert!(synced.is_err() && retried.is_err() && session.has_unsaved_entries());
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        let last = session.append_custom_entry(&"third".into(), None).unwrap();
+        assert!(!session.has_unsaved_entries());
+        let reopened = SessionManager::open(&session_file, None, None).unwrap();
+        let ids: Vec<_> = reopened
+            .get_entries()
+            .iter()
+            .filter_map(|entry| entry.id().cloned())
+            .collect();
+        assert_eq!(ids, [vec![original_leaf, retry], unsaved.to_vec(), vec![last]].concat());
     }
 }

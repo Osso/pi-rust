@@ -67,7 +67,7 @@ impl ErrorStatusScheduler {
         if let Err(error) = (self.options.on_status)(ctx, &message)
             && !is_stale_context_error(&error.to_string())
         {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string());
+            crate::utils::uncaught::log_background_error("Goal status", &error.to_string().into());
         }
     }
 

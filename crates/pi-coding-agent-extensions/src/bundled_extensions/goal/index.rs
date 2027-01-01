@@ -240,8 +240,9 @@ fn goal_identity(goal: &Goal) -> Value {
 }
 
 fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: &HandlerError, ctx: ExtensionContext) {
-    append_goal_scheduling_error(append, &error.message, ctx)
-        .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message));
+    if let Err(error) = append_goal_scheduling_error(append, &error.message, ctx) {
+        crate::utils::uncaught::log_background_error("Goal status", &error.message);
+    }
 }
 
 fn completion_wait_callback(runtime_scheduler: &CompletionWaitScheduler) -> OnCompletionWait {

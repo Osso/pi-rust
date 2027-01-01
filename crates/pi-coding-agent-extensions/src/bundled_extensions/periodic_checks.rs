@@ -240,7 +240,7 @@ impl PeriodicChecks {
             cause
         );
         if let Err(error) = notify(ctx, &message, NotifyType::Error) {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+            crate::utils::uncaught::log_background_error("Audit notice", &error.message);
         }
     }
 
@@ -401,7 +401,7 @@ impl PeriodicChecks {
         let notification_error = self.spawn_notification(&ctx, &audit, manual, outcome);
         self.release_in_flight(audit.generation);
         if let Some(error) = notification_error {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+            crate::utils::uncaught::log_background_error("Audit notice", &error.message);
         }
     }
 

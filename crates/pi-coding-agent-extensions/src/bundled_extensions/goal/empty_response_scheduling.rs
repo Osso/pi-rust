@@ -136,7 +136,10 @@ where
             let same_goal = match (self.options.is_same_running_goal)(ctx.clone(), goal.clone()) {
                 Ok(same_goal) => same_goal,
                 Err(error) if is_stale_context_error(&error.to_string()) => return false,
-                Err(error) => crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string()),
+                Err(error) => {
+                    crate::utils::uncaught::log_background_error("Goal retry", &error.to_string().into());
+                    return false;
+                }
             };
             if !same_goal || ctx.has_pending_messages().unwrap_or(false) {
                 return false;
@@ -152,7 +155,7 @@ where
         if let Err(error) = (self.options.start_goal_work)(ctx)
             && !is_stale_context_error(&error.to_string())
         {
-            crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.to_string());
+            crate::utils::uncaught::log_background_error("Goal retry", &error.to_string().into());
         }
     }
 }

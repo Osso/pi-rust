@@ -40,7 +40,7 @@ impl AgentSession {
             let session = Self { inner };
             *lock(&session.inner.idle_compaction.timer) = None;
             if let Err(error) = session.run_idle_compaction(Some(target.identity)).await {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+                session.report_save_failure("idle_compaction", error.message());
             }
         });
         *lock(&self.inner.idle_compaction.timer) = Some(timer);

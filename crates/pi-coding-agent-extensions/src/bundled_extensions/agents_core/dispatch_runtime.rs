@@ -147,7 +147,7 @@ pub fn start_tool_dispatch(input: &StartToolDispatchInput) -> AgentSnapshot {
         unsubscribe();
         close_waiting_desktop_notification_when_not_waiting(&store, &agent_id, &waiting);
         if let Some(error) = error {
-            crate::utils::uncaught::throw_callback_uncaught(pi_js_compat::callback_error::CallbackError::new(error));
+            crate::utils::uncaught::log_background_error("Agent dispatch", &error);
         }
     });
     input

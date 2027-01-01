@@ -295,7 +295,7 @@ pub fn create_goal_completion_scheduler(
         on_clear_status: Arc::new(move |session_id| status.clear_session(session_id)),
         on_error: Arc::new(move |error, ctx| {
             if let Err(error) = append_goal_scheduling_error(&errors, &error.message, ctx) {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+                crate::utils::uncaught::log_background_error("Goal status", &error.message);
             }
         }),
     })

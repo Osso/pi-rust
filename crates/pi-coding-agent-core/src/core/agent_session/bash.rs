@@ -182,14 +182,14 @@ impl AgentSession {
         for bash_message in messages {
             let message = bash_message_to_agent_message(&bash_message);
             let identity = self.inner.agent.append_message(message.clone());
-            let mut manager = lock(&self.inner.session_manager);
-            if let Err(error) = manager
-                .append_message(message.clone())
-                .and_then(|id| manager.bind_message_identity(&id, identity))
-            {
-                crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
+            let appended = self.append_keeping_unsaved(|manager| {
+                manager
+                    .append_message(message.clone())
+                    .and_then(|id| manager.bind_message_identity(&id, identity))
+            });
+            if let Err(error) = appended {
+                self.report_save_failure("bash_message", error.message());
             }
-            drop(manager);
             committed.push(message);
         }
         self.emit(&AgentSessionEvent::BashMessagesCommitted(BashMessagesCommittedEvent {
