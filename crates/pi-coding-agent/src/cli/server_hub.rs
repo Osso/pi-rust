@@ -49,6 +49,8 @@ struct HubLink {
     load: Option<MachineLoad>,
     write: HubWrite,
     online: bool,
+    /// When the spoke said that it stops cleanly; absent after a crash or a lost link.
+    stopping_at: Option<String>,
     last_seen_at: String,
     next_id: u64,
     generation: u64,
@@ -215,6 +217,7 @@ impl ServerHub {
             load: None,
             write,
             online: true,
+            stopping_at: None,
             last_seen_at: crate::utils::iso_time::now_iso_string(),
             next_id: 0,
             generation,
@@ -226,6 +229,13 @@ impl ServerHub {
         };
         self.links.insert(host_id, link);
         token
+    }
+
+    /// The spoke said that it stops cleanly. Its link closes next.
+    pub fn mark_stopping(&mut self, token: &HubLinkToken) {
+        if let Some(link) = self.current_link_mut(token) {
+            link.stopping_at = Some(crate::utils::iso_time::now_iso_string());
+        }
     }
 
     pub fn disconnect(&mut self, token: &HubLinkToken) {
@@ -583,6 +593,8 @@ impl ServerHub {
             if let Some(load) = link.load {
                 fields.push(("load", load_frame(load)));
             }
+        } else if let Some(stopping_at) = &link.stopping_at {
+            fields.push(("stoppingAt", JsValue::String(stopping_at.clone().into())));
         }
         frame_object(fields)
     }

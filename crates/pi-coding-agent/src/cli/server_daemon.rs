@@ -57,6 +57,7 @@ use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
 use crate::cli::server_question_utils::{QuestionPoll, WorkerQuestionView, any_user_question_answered, poll_questions};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::cli::server_spoke_link::start_spoke_link;
+use crate::cli::server_stop_notice::{STOPPING_TYPE, send_stop_notice};
 use crate::cli::server_worker::{end_worker, session_summaries};
 use crate::core::federation::{FederationSettings, parse_federation_settings};
 use crate::core::host_relay_store::RelayRole;

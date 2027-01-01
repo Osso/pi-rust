@@ -1,5 +1,6 @@
 //! SIGTERM, socket readiness, and mail relay between real hub and spoke daemons.
 
+use super::hub_links::subscribe_hub_dashboard;
 use super::*;
 
 /// SIGTERM sent as soon as the socket appears (before the accept loop runs) must still shut the
@@ -181,6 +182,49 @@ impl RelayServerFixture {
         drop(connect_to_starting_daemon(&mut child, &self.socket()).await);
         child
     }
+}
+
+/// A clean stop is named to the daemon's own clients and, through the hub link, to the hub's clients.
+/// A killed daemon names nothing.
+#[tokio::test]
+async fn a_clean_stop_is_announced_and_a_kill_is_not() {
+    let hub = RelayServerFixture::new();
+    let spoke = RelayServerFixture::new();
+    let mut hub_server = hub.start("notice-hub", "notice-hub", None).await;
+    let mut dashboard = subscribe_hub_dashboard(UnixStream::connect(hub.socket()).await.unwrap()).await;
+    let hub_runtime = hub.path("runtime");
+    let status = |wanted: &'static str| {
+        move |frame: &serde_json::Value| {
+            frame["type"] == "machine_updated"
+                && frame["machine"]["hostId"] == "notice-spoke"
+                && frame["machine"]["status"] == wanted
+        }
+    };
+
+    let mut spoke_server = spoke.start("notice-spoke", "notice-hub", Some(&hub_runtime)).await;
+    let online = daemon_event(&mut dashboard, status("online")).await;
+    assert_eq!(online["machine"].get("stoppingAt"), None);
+    let mut client = tokio::io::BufReader::new(UnixStream::connect(spoke.socket()).await.unwrap());
+    client
+        .get_mut()
+        .write_all(b"{\"id\":\"sessions\",\"type\":\"list_sessions\"}\n")
+        .await
+        .unwrap();
+    daemon_event(&mut client, |frame| frame["id"] == "sessions").await;
+    stop_server(&mut spoke_server, &spoke.socket()).await;
+    let mut rest = String::new();
+    client.read_to_string(&mut rest).await.unwrap();
+    assert_eq!(rest.lines().last(), Some(r#"{"type":"server_stopping"}"#));
+    let stopped = daemon_event(&mut dashboard, status("offline")).await;
+    assert!(stopped["machine"]["stoppingAt"].is_string(), "{stopped}");
+
+    let mut spoke_server = spoke.start("notice-spoke", "notice-hub", Some(&hub_runtime)).await;
+    let online = daemon_event(&mut dashboard, status("online")).await;
+    assert_eq!(online["machine"].get("stoppingAt"), None);
+    spoke_server.kill().await.unwrap();
+    let killed = daemon_event(&mut dashboard, status("offline")).await;
+    assert_eq!(killed["machine"].get("stoppingAt"), None, "{killed}");
+    stop_server(&mut hub_server, &hub.socket()).await;
 }
 
 #[tokio::test]

@@ -46,6 +46,9 @@ pub(super) async fn serve_connection(
     };
     log_connection_exit(&outcome);
     release_connection(link, &client, &state, &clients);
+    if matches!(outcome, ConnectionExit::Shutdown) {
+        send_stop_notice(&output, &mut writer_task).await;
+    }
     // Drain queued output on EOF only while the daemon is still running.
     output.finish();
     finish_connection_writer(writer_task, outcome, wait_for_shutdown(&mut shutdown)).await;
@@ -344,6 +347,11 @@ pub(super) fn dispatch_link_frame(
         }
         Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),
         Some(kind) if kind == PING_TYPE => {}
+        Some(kind) if kind == STOPPING_TYPE => {
+            if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+                hub.mark_stopping(token);
+            }
+        }
         Some(kind) if kind == "link_request" => {
             if let Some(requests) = requests {
                 requests.receive(frame);

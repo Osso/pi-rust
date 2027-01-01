@@ -17,6 +17,7 @@ use crate::cli::server_hub_requests::LinkRequester;
 use crate::cli::server_link_heartbeat::{advertises_heartbeat, read_link, start_pings};
 use crate::cli::server_load::{LOAD_INTERVAL, MachineLoad, MachineLoadSampler, load_frame};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
+use crate::cli::server_stop_notice::{NOTICE_GRACE, send_stop_notice};
 use crate::core::host_relay_store::RelayRole;
 use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, frame_object, set_frame_field,
@@ -114,6 +115,11 @@ async fn run_link_child(
     };
     for task in [link.load_task.take(), link.ping_task.take()].into_iter().flatten() {
         task.abort();
+    }
+    if matches!(outcome, LinkExit::Stopped) {
+        send_stop_notice(&writer, &mut writer_task).await;
+        // The connector ends by itself once it has passed the notice on.
+        let _ = tokio::time::timeout(NOTICE_GRACE, child.wait()).await;
     }
     finish_link_child(&mut child, stop, outcome).await;
     drop(writer);

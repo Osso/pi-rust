@@ -75,6 +75,7 @@ mod server_session_grants;
 mod server_session_identity;
 pub mod server_spoke_link;
 mod server_stall_log;
+pub mod server_stop_notice;
 mod server_subscription_quota;
 #[cfg(target_os = "linux")]
 mod server_user_requests;
