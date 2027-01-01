@@ -24,6 +24,7 @@ pub(crate) struct DetachedJobTerminalNotice<'a> {
     pub(crate) terminal_revision: i64,
     pub(crate) event_kind: &'a str,
     pub(crate) terminal_at: &'a JsString,
+    pub(crate) refusal_notes: Option<&'a JsString>,
     /// The job's agent record in its terminal state: it names the outcome and the output file.
     pub(crate) terminal_agent: &'a Map,
 }

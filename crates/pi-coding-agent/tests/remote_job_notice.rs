@@ -111,10 +111,15 @@ fn register_running_job(db: &JsString, session_path: &JsString, caller: Option<&
 }
 
 fn finish_job(db: &JsString, process_identity: ProcessIdentity) {
-    finish_job_in(db, &SESSION_PATH.into(), process_identity);
+    finish_job_in(db, &SESSION_PATH.into(), process_identity, None);
 }
 
-fn finish_job_in(db: &JsString, session_path: &JsString, process_identity: ProcessIdentity) {
+fn finish_job_in(
+    db: &JsString,
+    session_path: &JsString,
+    process_identity: ProcessIdentity,
+    refusal_notes: Option<JsString>,
+) {
     let terminal = DetachedJobTerminalInput {
         job_id: "bash_1".into(),
         owner: owner(),
@@ -127,7 +132,8 @@ fn finish_job_in(db: &JsString, session_path: &JsString, process_identity: Proce
             exit_code: Some(0),
             summary: Some("ok".into()),
         },
-        last_output: None,
+        last_output: Some("private output".into()),
+        refusal_notes,
         output: DetachedJobTerminalOutput {
             label: "Bash output".into(),
             path: OUTPUT_PATH.into(),
@@ -182,6 +188,17 @@ fn a_finished_job_in_a_tool_session_mails_the_remote_caller() {
     );
     assert_eq!(text_field(data, "body"), Some(expected_body));
     assert_eq!(stored_message_ids(&db), vec![relayed.message_id.to_utf8_lossy()]);
+}
+
+#[test]
+fn remote_firewall_notice_excludes_command_output() {
+    let (_directory, db, process_identity) = tool_session_with_running_job(Some("pi-host://laptop/caller/main"));
+    let notes = "\nWARP access is off for this session: kubectl -> 24.199.66.69:443";
+    finish_job_in(&db, &SESSION_PATH.into(), process_identity, Some(notes.into()));
+    let relayed = next_relay_mailbox(&db, &"laptop".into(), None).unwrap().unwrap();
+    let body = text_field(&relayed.data, "body").unwrap();
+    assert!(body.ends_with(notes), "{body}");
+    assert!(!body.contains("private output"));
 }
 
 #[test]
@@ -246,7 +263,7 @@ fn a_job_that_outlives_its_tool_worker_still_mails_the_remote_caller() {
     remove_abandoned_empty_session(&worker, None).unwrap();
     retire_runtime_mailbox_listener(&db, &worker_runtime, std::process::id()).unwrap();
     sweep_abandoned_empty_sessions(&db).unwrap();
-    finish_job_in(&db, &session_path, process_identity);
+    finish_job_in(&db, &session_path, process_identity, None);
 
     let relayed = next_relay_mailbox(&db, &"laptop".into(), None)
         .unwrap()

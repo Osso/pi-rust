@@ -29,7 +29,7 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 
 ### Pi firewall diagnostics on aso (req-5cdab53c)
 
-- [ ] At settlement, append a Pi firewall diagnostic to the result of a Bash or Pyrun command that ran on aso in a persisted session. This applies to foreground and background commands, including commands that ran in a remote tool session on aso. For a remote call, include the diagnostic in the result delivered to the caller.
+- [ ] At settlement, append a Pi firewall diagnostic to the result of a Bash or Pyrun command that ran on aso in a persisted session. This applies to foreground and background commands, including commands that ran in a remote tool session on aso. For a remote call, include the diagnostic in the result delivered to the caller. A remote background notice carries the diagnostic without the command output.
 - [ ] Read `$XDG_RUNTIME_DIR/appfw/refusals/<root UUID>.jsonl` on aso. The appfw user service writes this file. Use the UUID of the command's session root, not the UUID of the remote tool session. Match only records in the command's run interval that identify its runner PID directly or list it as an ancestor.
 - [ ] Append one diagnostic per matching kind: `WARP access` and `Local network`. Each diagnostic names the corresponding switch in the session's Pi Desktop right-click menu. Attribute the refusal to the Pi firewall, not to login or pi server. An ordinary connection refusal without a matching Pi firewall record adds no diagnostic.
 - [ ] Treat the records as diagnostic hints only. Do not change the command's outcome, enable a switch, or change any grants.

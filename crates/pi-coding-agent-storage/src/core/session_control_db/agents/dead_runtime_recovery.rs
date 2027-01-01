@@ -382,6 +382,7 @@ fn prepare_lost_runtime_transport(
         terminal_revision,
         event_kind: "lost_runtime",
         terminal_at,
+        refusal_notes: None,
         terminal_agent,
     };
     Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))

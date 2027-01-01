@@ -320,6 +320,7 @@ pub fn create_detached_job_terminal_input(
         duration_ms,
         outcome,
         last_output: None,
+        refusal_notes: None,
         output: DetachedJobTerminalOutput {
             label: identity.output_label.clone(),
             path: artifacts.output_path.clone(),

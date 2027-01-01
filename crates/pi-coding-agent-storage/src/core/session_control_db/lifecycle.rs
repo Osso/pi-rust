@@ -124,6 +124,9 @@ pub struct DetachedJobTerminalInput {
     /// The last lines that the job printed, for the message that reports its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_output: Option<JsString>,
+    /// Remote notices omit command output. Forward only the runner's firewall diagnostics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal_notes: Option<JsString>,
     pub output: DetachedJobTerminalOutput,
 }
 
@@ -415,6 +418,7 @@ fn prepare_detached_job_owner_transport(
         terminal_revision,
         event_kind,
         terminal_at: &terminal.terminal_at,
+        refusal_notes: terminal.refusal_notes.as_ref(),
         terminal_agent,
     };
     Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))

@@ -51,8 +51,12 @@ pub(super) fn build_remote_job_notice_input(
 fn remote_job_notice_body(notice: &DetachedJobTerminalNotice<'_>, host: &JsString) -> JsString {
     let status = super::detached_job_status(notice.event_kind);
     let finished = js_format!("Background job {} on {} finished ({}).", notice.agent_id, host, status);
-    match notice.output_path() {
+    let mut body = match notice.output_path() {
         Some(path) => js_format!("{} Output: {} on {}; read it with host={}.", finished, path, host, host),
         None => finished,
+    };
+    if let Some(notes) = notice.refusal_notes {
+        body.push_str(notes);
     }
+    body
 }

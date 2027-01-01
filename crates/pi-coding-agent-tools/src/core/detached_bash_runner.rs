@@ -314,7 +314,7 @@ pub async fn run_detached_bash_runner(
         payload.release()?;
     }
     let controlled = wait_for_detached_bash_exit(payload, &manifest, &cancellation_path).await?;
-    append_refusal_notes(&manifest.data, started);
+    let notes = append_refusal_notes(&manifest.data, started);
     let identity = match controlled.identity.clone() {
         Some(identity) => Some(identity),
         None => publish_foreground_exit_and_wait_for_activation(&manifest, &controlled).await?,
@@ -325,13 +325,13 @@ pub async fn run_detached_bash_runner(
             terminal_revision: 0,
         });
     };
-    finalize_detached_bash_job(&manifest, &controlled, &identity, now).await
+    finalize_detached_bash_job(&manifest, &controlled, &identity, now, notes).await
 }
 
-fn append_refusal_notes(data: &DetachedBashLaunchManifestData, started: std::time::SystemTime) {
+fn append_refusal_notes(data: &DetachedBashLaunchManifestData, started: std::time::SystemTime) -> Option<JsString> {
     let notes = crate::core::detached_job_runner::read_runner_refusal_notes(&data.control_db_path, started);
     if notes.is_empty() {
-        return;
+        return None;
     }
     let result = fs::OpenOptions::new()
         .append(true)
@@ -340,6 +340,7 @@ fn append_refusal_notes(data: &DetachedBashLaunchManifestData, started: std::tim
     if let Err(error) = result {
         eprintln!("Cannot append firewall diagnostics to Bash output: {error}");
     }
+    Some(notes)
 }
 
 fn spawn_detached_bash_payload(
@@ -369,6 +370,7 @@ async fn finalize_detached_bash_job(
     controlled: &ControlledExit,
     identity: &DetachedJobOwnershipIdentity,
     now: Option<&(dyn Fn() -> JsString + Sync)>,
+    refusal_notes: Option<JsString>,
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     mask_job_output(&manifest.data.artifacts.output_path);
     let terminal_at = match now {
@@ -384,6 +386,7 @@ async fn finalize_detached_bash_job(
         manifest.data.tool_call_id.as_ref(),
     )
     .map_err(|error| DetachedBashRunnerError::new(error.message()))?;
+    terminal.refusal_notes = refusal_notes;
     terminal.last_output = read_last_output(&manifest.data.artifacts.output_path);
     let finalized = finalize_detached_job_with_retry(&terminal, |terminal| {
         finalize_detached_job(

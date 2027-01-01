@@ -506,6 +506,7 @@ fn gap_control_store_detached_finalization_suppression_and_replay() {
                     summary: Some("finished".into()),
                 },
                 last_output: None,
+                refusal_notes: None,
                 output: DetachedJobTerminalOutput {
                     label: "Bash output".into(),
                     path: "/fixture/result.log".into(),
@@ -635,6 +636,7 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
                     summary: Some("ok".into()),
                 },
                 last_output: Some("3 passed".into()),
+                refusal_notes: None,
                 output: DetachedJobTerminalOutput {
                     label: "Bash output".into(),
                     path: "/tmp/output.log".into(),

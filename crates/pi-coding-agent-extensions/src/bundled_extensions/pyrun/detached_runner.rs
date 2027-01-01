@@ -230,7 +230,7 @@ async fn run_detached_pyrun_settlement(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .last_output(settlement.result.as_ref(), &refusal_notes);
-    finalize_detached_pyrun_settlement(manifest, settlement, last_output, identity)
+    finalize_detached_pyrun_settlement(manifest, settlement, last_output, identity, refusal_notes)
         .await
         .map(Some)
 }
@@ -647,6 +647,7 @@ async fn finalize_detached_pyrun_settlement(
     settlement: PyrunSettlement,
     last_output: Option<JsString>,
     identity: DetachedJobOwnershipIdentity,
+    refusal_notes: JsString,
 ) -> Result<i64, JsString> {
     let outcome = pyrun_settlement_outcome(&settlement);
     let terminal_at = crate::core::compaction::now_millis();
@@ -661,6 +662,7 @@ async fn finalize_detached_pyrun_settlement(
     )
     .map_err(|error| error.message())?;
     terminal.last_output = last_output;
+    terminal.refusal_notes = (!refusal_notes.is_empty()).then_some(refusal_notes);
     let control_db_path = manifest.data.control_db_path.clone();
     let session_path = manifest.data.session_path.clone();
     let finalized = finalize_detached_job_with_retry(&terminal, move |terminal| {
