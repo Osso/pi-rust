@@ -48,12 +48,12 @@ use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::JsValue as Value;
 
 #[tokio::test]
-async fn background_completion_notification_rejection_escapes_continuation() {
+async fn background_completion_notification_rejection_is_logged() {
     if std::env::var_os("PI_BG_NOTIFY_REJECTION_PROBE").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "agents_core_runtime::background_completion_notification_rejection_escapes_continuation",
+                "agents_core_runtime::background_completion_notification_rejection_is_logged",
                 "--nocapture",
             ])
             .env("PI_BG_NOTIFY_REJECTION_PROBE", "1")
@@ -66,20 +66,11 @@ async fn background_completion_notification_rejection_escapes_continuation() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("Could not report background job status:"), "{stderr}");
+        assert!(!stderr.contains("panicked"), "{stderr}");
         return;
     }
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let sender = Mutex::new(Some(sender));
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        if let Some(error) = info.payload().downcast_ref::<CallbackError>() {
-            if let Some(sender) = sender.lock().unwrap().take() {
-                sender.send(error.thrown_value()).unwrap();
-            }
-        } else {
-            previous(info);
-        }
-    }));
     let test = test_dir();
     let store = store_with_persistence(&test);
     let ui = Arc::new(RejectBackgroundCompletion::default());
@@ -116,14 +107,13 @@ async fn background_completion_notification_rejection_escapes_continuation() {
     command("finish work".into(), runner.create_command_context())
         .await
         .unwrap();
-    let error = tokio::time::timeout(std::time::Duration::from_secs(5), receiver)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        error,
-        pi_js_compat::abort::AbortReason::Value(json!({"rejected":"background completion"}))
-    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while ui.notifications.lock().unwrap().len() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("completion notice");
     let agents = store.list_agents();
     let job = agents.iter().find(|agent| agent.agent_type == "background").unwrap();
     assert_eq!(job.lifecycle, AgentLifecycle::Completed);
