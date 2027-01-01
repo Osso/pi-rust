@@ -2,8 +2,7 @@
 //! protocol.
 
 use pi_coding_agent::bundled_extensions::pyrun::detached_runner::{
-    DETACHED_PYRUN_RUNNER_MODE, DetachedPyrunLaunchManifestData, DetachedPyrunRunnerInvocation,
-    DetachedPyrunRunnerInvocationOptions, get_detached_pyrun_runner_invocation, read_detached_pyrun_activation,
+    DetachedPyrunLaunchManifestData, launch_detached_pyrun_runner, read_detached_pyrun_activation,
     read_detached_pyrun_launch_manifest, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
 use pi_coding_agent::bundled_extensions::pyrun::runner::{CanonicalPyrunEvalParams, PyrunRunnerOptions};
@@ -131,73 +130,12 @@ fn writes_and_reads_the_activation_identity() {
     );
 }
 
-#[test]
-fn uses_the_pi_internal_runner_mode() {
-    let invocation = get_detached_pyrun_runner_invocation(
-        &JsString::from("/tmp/pyrun/launch.json"),
-        &DetachedPyrunRunnerInvocationOptions {
-            compiled: true,
-            executable_path: Some("/tmp/pi".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+#[tokio::test]
+async fn a_runner_that_cannot_start_reports_the_system_error() {
+    let manifest = JsString::from(temp_dir("no-start") + "/missing/launch.json");
+    let error = launch_detached_pyrun_runner(&manifest, &"session".into(), false, Some("")).unwrap_err();
     assert_eq!(
-        invocation,
-        DetachedPyrunRunnerInvocation {
-            args: vec![DETACHED_PYRUN_RUNNER_MODE.into(), "/tmp/pyrun/launch.json".into()],
-            executable: "/tmp/pi".into(),
-        }
+        error,
+        "Could not launch detached Pyrun runner: No such file or directory (os error 2)"
     );
-}
-
-#[test]
-fn keeps_the_source_entry_invocation_for_node() {
-    let script = get_detached_pyrun_runner_invocation(
-        &JsString::from("/tmp/pyrun/launch.json"),
-        &DetachedPyrunRunnerInvocationOptions {
-            compiled: false,
-            entry_path: Some("/repo/detached-runner-entry.mjs".into()),
-            executable_path: Some("/usr/bin/node".into()),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        script,
-        DetachedPyrunRunnerInvocation {
-            args: vec![
-                "/repo/detached-runner-entry.mjs".into(),
-                "/tmp/pyrun/launch.json".into(),
-            ],
-            executable: "/usr/bin/node".into(),
-        }
-    );
-
-    let typescript = get_detached_pyrun_runner_invocation(
-        &JsString::from("/tmp/pyrun/launch.json"),
-        &DetachedPyrunRunnerInvocationOptions {
-            compiled: false,
-            entry_path: Some("/repo/detached-runner-entry.ts".into()),
-            executable_path: Some("/usr/bin/node".into()),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        typescript.args,
-        vec![
-            JsString::from("--experimental-strip-types"),
-            JsString::from("/repo/detached-runner-entry.ts"),
-            JsString::from("/tmp/pyrun/launch.json"),
-        ]
-    );
-}
-
-#[test]
-fn requires_an_entry_path_when_not_compiled() {
-    let error = get_detached_pyrun_runner_invocation(
-        &JsString::from("/tmp/pyrun/launch.json"),
-        &DetachedPyrunRunnerInvocationOptions::default(),
-    )
-    .unwrap_err();
-    assert_eq!(error, "Detached Pyrun runner entry path is required");
 }

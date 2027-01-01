@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use crate::utils::paths::{node_dirname, node_extname, node_join};
+use crate::utils::paths::{node_dirname, node_join};
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject as Map, JsString, JsValue as Value, encode_node_utf8};
@@ -23,6 +23,9 @@ use crate::core::detached_job_control::{
 };
 use crate::core::detached_job_runner::{
     DetachedJobArtifacts, DetachedJobOutcome, create_detached_job_terminal_input, read_runner_refusal_notes,
+};
+use crate::core::detached_runner_scope::{
+    RunnerInvocation, internal_runner_invocation, read_own_cgroup, runner_invocation_outside_service,
 };
 use crate::core::extensions::types::BoxFuture;
 use crate::core::runtime_process::{ProcessIdentity, read_process_identity_liveness};
@@ -49,57 +52,12 @@ pub use manifest::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, read_detached_pyrun_activation,
     read_detached_pyrun_launch_manifest, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
-/// Construct the invocation of [`DETACHED_PYRUN_RUNNER_MODE`] in the pi binary.
-pub type DetachedPyrunRunnerInvocation = crate::core::detached_runner_scope::RunnerInvocation;
-
-/// `getDetachedPyrunRunnerInvocation` options.
-#[derive(Debug, Clone, Default)]
-pub struct DetachedPyrunRunnerInvocationOptions {
-    pub compiled: bool,
-    pub entry_path: Option<JsString>,
-    pub executable_path: Option<JsString>,
-}
-
-/// `getDetachedPyrunRunnerInvocation`.
-pub fn get_detached_pyrun_runner_invocation(
-    manifest_path: &JsString,
-    options: &DetachedPyrunRunnerInvocationOptions,
-) -> Result<DetachedPyrunRunnerInvocation, JsString> {
-    let executable = match &options.executable_path {
-        Some(executable) => executable.clone(),
-        None => JsString::from(
-            crate::core::self_restart::startup_executable_path()
-                .map_err(|error| JsString::from(error.to_string()))?
-                .to_string_lossy()
-                .into_owned(),
-        ),
-    };
-    if options.compiled && options.entry_path.is_none() {
-        return Ok(DetachedPyrunRunnerInvocation {
-            args: vec![DETACHED_PYRUN_RUNNER_MODE.into(), manifest_path.to_owned()],
-            executable,
-        });
-    }
-    let Some(entry_path) = &options.entry_path else {
-        return Err("Detached Pyrun runner entry path is required".into());
-    };
-    let args = if node_extname(entry_path) == ".ts" {
-        vec![
-            "--experimental-strip-types".into(),
-            entry_path.clone(),
-            manifest_path.to_owned(),
-        ]
-    } else {
-        vec![entry_path.clone(), manifest_path.to_owned()]
-    };
-    Ok(DetachedPyrunRunnerInvocation { args, executable })
-}
 
 /// `launchDetachedPyrunRunner`.
 /// The detached runner command: started from the manifest directory, with no stdio,
 /// detached from the parent's process group outside Windows.
 fn detached_runner_command(
-    invocation: &DetachedPyrunRunnerInvocation,
+    invocation: &RunnerInvocation,
     manifest_path: &JsString,
     session_id: &JsString,
     computer_use: bool,
@@ -130,20 +88,14 @@ pub fn launch_detached_pyrun_runner(
     computer_use: bool,
     cgroup: Option<&str>,
 ) -> Result<crate::core::runtime_process::ProcessIdentity, JsString> {
-    use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
     let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
-    let invocation = get_detached_pyrun_runner_invocation(
-        manifest_path,
-        &DetachedPyrunRunnerInvocationOptions {
-            compiled: true,
-            ..Default::default()
-        },
-    )?;
+    let invocation = internal_runner_invocation(DETACHED_PYRUN_RUNNER_MODE, manifest_path)
+        .map_err(|error| JsString::from(format!("Could not find the pi program for the Pyrun runner: {error}")))?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
     let mut command = detached_runner_command(&invocation, manifest_path, session_id, computer_use);
     let mut child = command
         .spawn()
-        .map_err(|_| JsString::from("Could not launch detached Pyrun runner"))?;
+        .map_err(|error| JsString::from(format!("Could not launch detached Pyrun runner: {error}")))?;
     let pid = child
         .id()
         .ok_or_else(|| "Could not launch detached Pyrun runner".to_owned())?;

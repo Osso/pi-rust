@@ -16,6 +16,15 @@ pub fn read_own_cgroup() -> String {
     std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default()
 }
 
+/// Starts this pi program in the internal runner `mode`.
+pub fn internal_runner_invocation(mode: &str, manifest_path: &JsString) -> std::io::Result<RunnerInvocation> {
+    let executable = crate::core::self_restart::startup_executable_path()?;
+    Ok(RunnerInvocation {
+        args: vec![mode.into(), manifest_path.clone()],
+        executable: executable.to_string_lossy().into_owned().into(),
+    })
+}
+
 pub fn runner_invocation_outside_service(invocation: RunnerInvocation, cgroup: &str) -> RunnerInvocation {
     if !is_user_service_cgroup(cgroup) {
         return invocation;

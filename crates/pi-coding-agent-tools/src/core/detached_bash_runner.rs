@@ -23,6 +23,7 @@ use crate::core::detached_job_control::{
     enqueue_detached_job_status_response,
 };
 pub use crate::core::detached_job_runner::DetachedJobArtifacts;
+use crate::core::detached_runner_scope::RunnerInvocation;
 use crate::utils::paths::{node_dirname, node_join};
 use crate::utils::secret_filter::SecretFilter;
 use pi_js_compat::js_format;
@@ -120,18 +121,6 @@ pub struct DetachedBashRunnerResult {
     pub terminal_revision: i64,
 }
 
-/// Runner invocation (`getDetachedBashRunnerInvocation`).
-pub type DetachedBashRunnerInvocation = crate::core::detached_runner_scope::RunnerInvocation;
-
-/// Invocation options; the Rust binary is always compiled, so `entry_path`
-/// selects a wrapper script instead of the internal runner mode.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DetachedBashRunnerInvocationOptions {
-    pub compiled: bool,
-    pub entry_path: Option<JsString>,
-    pub executable_path: Option<JsString>,
-}
-
 #[derive(Debug)]
 pub struct DetachedBashRunnerError(pub JsString);
 impl DetachedBashRunnerError {
@@ -175,33 +164,9 @@ impl From<ControlDbError> for DetachedBashRunnerError {
     }
 }
 
-/// `getDetachedBashRunnerInvocation`.
-pub fn get_detached_bash_runner_invocation(
-    manifest_path: &JsString,
-    options: &DetachedBashRunnerInvocationOptions,
-) -> Result<DetachedBashRunnerInvocation, DetachedBashRunnerError> {
-    let executable = match &options.executable_path {
-        Some(executable) => executable.clone(),
-        None => crate::core::self_restart::startup_executable_path()?
-            .to_string_lossy()
-            .into_owned()
-            .into(),
-    };
-    let args = match &options.entry_path {
-        None if options.compiled => vec![DETACHED_BASH_RUNNER_MODE.into(), manifest_path.clone()],
-        None => {
-            return Err(DetachedBashRunnerError::new(
-                "Detached Bash runner entry path is required".to_owned(),
-            ));
-        }
-        Some(entry_path) => vec![entry_path.clone(), manifest_path.to_owned()],
-    };
-    Ok(DetachedBashRunnerInvocation { args, executable })
-}
-
 /// Detached runner command with a cleared environment; stdin carries the payload environment.
 fn detached_runner_command(
-    invocation: &DetachedBashRunnerInvocation,
+    invocation: &RunnerInvocation,
     directory: &JsString,
     env: std::collections::BTreeMap<String, String>,
     session_id: &JsString,
@@ -235,19 +200,12 @@ pub fn launch_detached_bash_runner(
     cgroup: Option<&str>,
 ) -> Result<ProcessIdentity, DetachedBashRunnerError> {
     use crate::core::detached_runner_scope::{
-        read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
+        internal_runner_invocation, read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
     };
     // Fail before starting a runner whose payload could never start.
     require_gated_payload_support()?;
     let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
-    let invocation = get_detached_bash_runner_invocation(
-        manifest_path,
-        &DetachedBashRunnerInvocationOptions {
-            compiled: true,
-            entry_path: None,
-            executable_path: None,
-        },
-    )?;
+    let invocation = internal_runner_invocation(DETACHED_BASH_RUNNER_MODE, manifest_path)?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
     let source_env: std::collections::BTreeMap<_, _> = pi_js_compat::process_env::vars().into_iter().collect();
     // The runner names this server's host ID in a remote caller's finish notice.
