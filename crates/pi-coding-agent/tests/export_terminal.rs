@@ -49,6 +49,8 @@ fn argument_errors_are_colored_by_the_stdout_terminal() {
         .env("PI_CODING_AGENT_DIR", root.path().join("agent"))
         .env("PI_CODING_AGENT_STATE_DIR", root.path().join("state"))
         .env("PI_OFFLINE", "1")
+        // Without SHELL, `script` runs the login shell of the account, which can be nologin.
+        .env("SHELL", "/bin/sh")
         .env("TERM", "xterm-256color")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
