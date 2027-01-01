@@ -42,6 +42,7 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 | Action | Additional fields |
 |---|---|
 | `app.publish`, `app.stage`, `app.activate`, `app.rollback` | `appId`, `releaseDigest` |
+| `app.upgrade` | `appId`, `releaseDigest`, `backupPath`, `backupDigest` |
 | `app.restart`, `app.stop`, `app.status`, `app.logs` | `appId` |
 | `host.status` | None |
 | `host.activate`, `host.rollback` | `configDigest` |

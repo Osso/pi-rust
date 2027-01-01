@@ -120,6 +120,7 @@ fn check_deploy_operation(op: &Map<String, Value>) -> Result<&'static str, Strin
     require_deploy_field(op, "hostId")?;
     let action_fields: &[&str] = match action {
         "app.publish" | "app.stage" | "app.activate" | "app.rollback" => &["appId", "releaseDigest"],
+        "app.upgrade" => &["appId", "releaseDigest", "backupPath", "backupDigest"],
         "app.restart" | "app.stop" | "app.status" | "app.logs" => &["appId"],
         "host.status" => &[],
         "host.activate" | "host.rollback" => &["configDigest"],
@@ -128,7 +129,7 @@ fn check_deploy_operation(op: &Map<String, Value>) -> Result<&'static str, Strin
     };
     for &key in action_fields {
         let value = require_deploy_field(op, key)?;
-        if matches!(key, "releaseDigest" | "configDigest") {
+        if matches!(key, "releaseDigest" | "backupDigest" | "configDigest") {
             let valid = value.strip_prefix("sha256:").is_some_and(is_lowercase_sha256_hex);
             if !valid {
                 return Err(format!("deploy op {key} must be sha256:<64 lowercase hex digits>"));
@@ -182,6 +183,11 @@ mod tests {
             (
                 &["app.publish", "app.stage", "app.activate", "app.rollback"],
                 json!({"appId": "reader", "releaseDigest": DEPLOY_DIGEST}),
+            ),
+            (
+                &["app.upgrade"],
+                json!({"appId": "reader", "releaseDigest": DEPLOY_DIGEST,
+                    "backupPath": "/srv/backups/reader.tar", "backupDigest": DEPLOY_DIGEST}),
             ),
             (
                 &["app.restart", "app.stop", "app.status", "app.logs"],
@@ -252,6 +258,8 @@ mod tests {
         for digest in malformed {
             for op in [
                 json!({"action": "app.publish", "hostId": "west", "appId": "reader", "releaseDigest": digest}),
+                json!({"action": "app.upgrade", "hostId": "west", "appId": "reader", "releaseDigest": DEPLOY_DIGEST,
+                    "backupPath": "/srv/backups/reader.tar", "backupDigest": digest}),
                 json!({"action": "host.activate", "hostId": "west", "configDigest": digest}),
             ] {
                 assert!(check_operation("deploy", op.as_object().unwrap()).is_err(), "{op}");
