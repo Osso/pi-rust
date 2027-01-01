@@ -687,7 +687,12 @@ fn add_missing_session_metadata_columns(db: &Connection) -> Result<(), ControlDb
 }
 
 fn add_missing_supervisor_request_columns(db: &Connection) -> Result<(), ControlDbError> {
-    apply_column_alterations(db, "supervisor_requests", &[("reply_to_json", "TEXT")], &[])
+    apply_column_alterations(
+        db,
+        "supervisor_requests",
+        &[("reply_to_json", "TEXT"), ("question_prediction_json", "TEXT")],
+        &[],
+    )
 }
 
 fn add_missing_shared_channel_origin_columns(db: &Connection) -> Result<(), ControlDbError> {

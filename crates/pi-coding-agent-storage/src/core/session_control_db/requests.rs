@@ -11,6 +11,9 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 
 mod architect;
 mod supervisor_response;
+
+#[cfg(test)]
+mod prediction_tests;
 use supervisor_response::question_answer_response_json;
 
 pub use architect::{
@@ -438,6 +441,69 @@ pub fn list_question_requests(control_db_path: impl Into<JsString>) -> Result<Ve
     })
 }
 
+/// A prior question and its stored option numbers, if the Supervisor made a prediction.
+pub type RecentQuestionPrediction = (SupervisorRequest, Option<Vec<Option<u8>>>);
+
+/// Reads retained questions from this session and project whose latest user or local answer
+/// predates this request, newest answer first. The returned answers omit images.
+pub fn recent_question_predictions(
+    control_db_path: &JsString,
+    request: &SupervisorRequest,
+) -> Result<Vec<RecentQuestionPrediction>, ControlDbError> {
+    let cutoff = super::question_list_cutoff(pi_js_compat::date::js_now_millis() as i64);
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare(&format!(
+            "SELECT {SUPERVISOR_REQUEST_COLUMNS}, question_prediction_json,
+                    COALESCE(json_extract(response_json, '$.revisedAt'), completed_at) AS answered_at
+             FROM supervisor_requests
+             WHERE kind = 'question' AND sender_session_id = ?1 AND project_id = ?2
+               AND created_at > ?3 AND created_at < ?4
+               AND json_extract(response_json, '$.kind') = 'answer'
+               AND json_extract(response_json, '$.answeredBy') IN ('user', 'local')
+               AND answered_at < ?4
+             ORDER BY answered_at DESC, id DESC"
+        ))?;
+        let scope = params![
+            request.sender_session_id,
+            request.project_id,
+            cutoff,
+            request.created_at
+        ];
+        let rows = statement.query_map(scope, |row| {
+            Ok((query_supervisor_request_row(row)?, row.get("question_prediction_json")?))
+        })?;
+        rows.map(|row| {
+            let (row, prediction_json): (_, Option<String>) = row?;
+            decode_recent_question(row, prediction_json.as_deref())
+        })
+        .collect()
+    })
+}
+
+fn decode_recent_question(
+    row: SupervisorRequestRow,
+    prediction_json: Option<&str>,
+) -> Result<RecentQuestionPrediction, ControlDbError> {
+    let mut request = supervisor_request_from_row(row)?;
+    let prediction = prediction_json.map(serde_json::from_str).transpose().map_err(|error| {
+        ControlDbError::new(format!(
+            "Invalid question prediction for Supervisor request {}: {error}",
+            request.id
+        ))
+    })?;
+    if let Some(answers) = request
+        .response
+        .as_mut()
+        .and_then(|response| response.get_mut("answers"))
+        .and_then(JsValue::as_object_mut)
+    {
+        for answer in answers.values_mut().filter_map(JsValue::as_object_mut) {
+            answer.shift_remove("images");
+        }
+    }
+    Ok((request, prediction))
+}
+
 /// `answerEscalatedQuestion`: the first user answer wins while the request is escalated.
 pub fn answer_escalated_question(
     control_db_path: impl Into<JsString>,
@@ -720,18 +786,56 @@ pub fn complete_supervisor_request(
     claim_token: &JsString,
     response: &JsValue,
 ) -> Result<(), ControlDbError> {
-    let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| {
-        let request_kind: Option<String> = db
-            .query_row(
-                "SELECT kind FROM supervisor_requests WHERE id = ? AND status = 'claimed' AND claim_token = ?",
-                params![request_id, claim_token],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let request_kind = request_kind.ok_or_else(|| supervisor_claim_lost(request_id))?;
-        let request_kind = SupervisorRequestKind::parse(&request_kind);
+    complete_claimed_supervisor_request(&control_db_path.into(), request_id, claim_token, response, None)
+}
+
+/// Completes a claimed question response and stores its predicted option numbers in the same write.
+pub fn complete_predicted_question(
+    control_db_path: &JsString,
+    request_id: i64,
+    claim_token: &JsString,
+    response: &JsValue,
+    prediction: &[Option<u8>],
+) -> Result<(), ControlDbError> {
+    complete_claimed_supervisor_request(control_db_path, request_id, claim_token, response, Some(prediction))
+}
+
+fn read_claimed_supervisor_kind(
+    db: &Connection,
+    request_id: i64,
+    claim_token: &JsString,
+) -> Result<SupervisorRequestKind, ControlDbError> {
+    let kind: String = db
+        .query_row(
+            "SELECT kind FROM supervisor_requests WHERE id = ? AND status = 'claimed' AND claim_token = ?",
+            params![request_id, claim_token],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| supervisor_claim_lost(request_id))?;
+    Ok(SupervisorRequestKind::parse(&kind))
+}
+
+fn complete_claimed_supervisor_request(
+    control_db_path: &JsString,
+    request_id: i64,
+    claim_token: &JsString,
+    response: &JsValue,
+    prediction: Option<&[Option<u8>]>,
+) -> Result<(), ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let request_kind = read_claimed_supervisor_kind(db, request_id, claim_token)?;
+        if prediction.is_some() && request_kind != SupervisorRequestKind::Question {
+            return Err(ControlDbError::new(format!(
+                "Supervisor request {request_id} is not a question"
+            )));
+        }
         let response_kind = validate_supervisor_response_kind(request_kind, response)?;
+        let prediction_json = prediction.map(serde_json::to_string).transpose().map_err(|error| {
+            ControlDbError::new(format!(
+                "Cannot serialize question prediction for Supervisor request {request_id}: {error}"
+            ))
+        })?;
         let is_escalated_question = request_kind == SupervisorRequestKind::Question && response_kind != "answer";
         let status = if is_escalated_question {
             "escalated"
@@ -742,9 +846,16 @@ pub fn complete_supervisor_request(
         let response_json = js_json::stringify_lossless(response);
         let changed = db.execute(
             "UPDATE supervisor_requests
-				 SET status = ?, completed_at = ?, response_json = ?
+				 SET status = ?, completed_at = ?, response_json = ?, question_prediction_json = ?
 				 WHERE id = ? AND status = 'claimed' AND claim_token = ?",
-            params![status, completed_at, response_json, request_id, claim_token],
+            params![
+                status,
+                completed_at,
+                response_json,
+                prediction_json,
+                request_id,
+                claim_token
+            ],
         )?;
         if changed != 1 {
             return Err(supervisor_claim_lost(request_id));
