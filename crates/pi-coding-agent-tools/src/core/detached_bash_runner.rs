@@ -251,7 +251,7 @@ pub fn launch_detached_bash_runner(
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
     let source_env: std::collections::BTreeMap<_, _> = pi_js_compat::process_env::vars().into_iter().collect();
     // The runner names this server's host ID in a remote caller's finish notice.
-    let minimal_env = ["HOME", "PATH", "PI_SERVER_HOST_ID"]
+    let minimal_env = ["HOME", "PATH", "PI_SERVER_HOST_ID", "XDG_RUNTIME_DIR"]
         .into_iter()
         .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
@@ -305,6 +305,7 @@ pub async fn run_detached_bash_runner(
     now: Option<&(dyn Fn() -> JsString + Sync)>,
 ) -> Result<DetachedBashRunnerResult, DetachedBashRunnerError> {
     let manifest = wait_for_detached_bash_launch_manifest(manifest_path).await?;
+    let started = std::time::SystemTime::now();
     let mut payload = spawn_detached_bash_payload(&manifest, payload_env)?;
     // The command text can hold secrets, and only this runner reads the manifest.
     fs::remove_file(encode_node_utf8(manifest_path))?;
@@ -313,6 +314,7 @@ pub async fn run_detached_bash_runner(
         payload.release()?;
     }
     let controlled = wait_for_detached_bash_exit(payload, &manifest, &cancellation_path).await?;
+    append_refusal_notes(&manifest.data, started);
     let identity = match controlled.identity.clone() {
         Some(identity) => Some(identity),
         None => publish_foreground_exit_and_wait_for_activation(&manifest, &controlled).await?,
@@ -324,6 +326,20 @@ pub async fn run_detached_bash_runner(
         });
     };
     finalize_detached_bash_job(&manifest, &controlled, &identity, now).await
+}
+
+fn append_refusal_notes(data: &DetachedBashLaunchManifestData, started: std::time::SystemTime) {
+    let notes = crate::core::detached_job_runner::read_runner_refusal_notes(&data.control_db_path, started);
+    if notes.is_empty() {
+        return;
+    }
+    let result = fs::OpenOptions::new()
+        .append(true)
+        .open(encode_node_utf8(&data.artifacts.output_path))
+        .and_then(|mut output| writeln!(output, "{}", encode_node_utf8(&notes)));
+    if let Err(error) = result {
+        eprintln!("Cannot append firewall diagnostics to Bash output: {error}");
+    }
 }
 
 fn spawn_detached_bash_payload(

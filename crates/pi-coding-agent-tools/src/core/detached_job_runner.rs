@@ -29,6 +29,31 @@ pub use crate::core::session_control_db::{
 };
 use crate::core::tools::truncate::{TruncationOptions, truncate_tail};
 
+/// Each runner owns one call, including while the worker still observes it in the foreground.
+/// Resolve the execution session to its original root for subagents and remote tool sessions.
+pub fn read_runner_refusal_notes(control_db_path: &JsString, started: std::time::SystemTime) -> JsString {
+    use crate::utils::shell::refusals::{read_refusal_notes, refusal_dir};
+
+    if !refusal_dir().is_some_and(|dir| dir.is_dir()) {
+        return JsString::default();
+    }
+    let Ok(session) = std::env::var(crate::utils::shell::TOOL_SESSION_ID_ENV) else {
+        return JsString::default();
+    };
+    let root = match crate::core::session_control_db::read_session_root_ref(control_db_path, &session.into()) {
+        Ok(Some(root)) => root,
+        Ok(None) => return JsString::default(),
+        Err(error) => {
+            eprintln!("Cannot read session root for firewall diagnostics: {error}");
+            return JsString::default();
+        }
+    };
+    let Some((_, id)) = root.split_once('/') else {
+        return JsString::default();
+    };
+    read_refusal_notes(id, std::process::id(), started).into()
+}
+
 const LAST_OUTPUT_BYTES: f64 = 4000.0;
 const LAST_OUTPUT_LINES: f64 = 100.0;
 

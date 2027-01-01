@@ -410,6 +410,39 @@ fn start_persisted_session(rpc: &mut RpcProcess) -> String {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn rpc_bash_reports_only_its_own_firewall_refusal() {
+    let fixture = fixture();
+    let (port, _requests) = spawn_sse_capture_server();
+    write_models_with_api_key(&fixture, port);
+    write_isolated_tool_settings(&fixture);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command.args(["--mode", "rpc", "--offline", "--model", "demo/demo-model"]);
+    command.env("XDG_RUNTIME_DIR", &fixture.work);
+    let mut rpc = spawn_rpc_command(&fixture, command);
+    let session = start_persisted_session(&mut rpc);
+    let records = fixture.work.join("appfw/refusals");
+    std::fs::create_dir_all(&records).unwrap();
+    let script = r#"import datetime, json, os, sys
+record = dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), kind='warp',
+              process='kubectl', destination='24.199.66.69:443', pid=os.getpid(), ancestors=[os.getppid()])
+with open('appfw/refusals/' + sys.argv[1] + '.jsonl', 'w') as out:
+    print(json.dumps(record), file=out)
+sys.exit('connection refused')"#;
+    std::fs::write(fixture.work.join("refused.py"), script).unwrap();
+    let denied = format!("exec python3 refused.py {session}");
+    for (id, command) in [
+        ("denied", denied.as_str()),
+        ("ordinary", "echo connection refused; exit 1"),
+    ] {
+        rpc.send(json!({"id":id,"type":"call_tool","toolName":"bash","params":{"command":command}}));
+        let response = rpc.response(id).to_string();
+        assert!(response.contains("connection refused"), "{response}");
+        assert_eq!(response.contains("WARP access is off"), id == "denied", "{response}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn restarted_rpc_reaps_a_child_that_already_exited_before_exec() {
     let fixture = fixture();
     let (port, _requests) = spawn_sse_capture_server();
