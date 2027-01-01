@@ -254,6 +254,19 @@ async fn supervisor_retries_an_answer_keyed_by_a_previous_question() {
     assert_supervisor_tool_result(&session, "current-key", false);
     assert_eq!(response["answers"], current["answers"]);
     assert_eq!(response["answeredBy"].as_string().unwrap(), "supervisor");
+
+    // Ending the turn after a rejected call must still trigger the missing-response reminder.
+    faux.set_responses(vec![
+        scripted_supervisor_response("rejected", &stale).into(),
+        faux_assistant_message("I answered.", Default::default()).into(),
+        scripted_supervisor_response("after-reminder", &current).into(),
+    ]);
+    let id = post_path_question_request(&db, "wrong-key-reminder");
+    notify_supervisor_request(&db);
+    let response = wait_for_completed_request(&db, id).await.response.unwrap();
+    assert_supervisor_tool_result(&session, "rejected", true);
+    assert_supervisor_tool_result(&session, "after-reminder", false);
+    assert_eq!(response["answers"], current["answers"]);
     session.dispose();
 }
 

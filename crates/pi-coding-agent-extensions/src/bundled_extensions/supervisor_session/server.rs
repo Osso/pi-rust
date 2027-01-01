@@ -565,7 +565,7 @@ pub fn read_supervisor_response_after(
             .ok_or_else(|| JsString::from("Supervisor request boundary is missing from the branch"))?,
         None => 0,
     };
-    let mut response = None;
+    let mut response: Option<(String, JsObject)> = None;
     let mut failed_request = None;
 
     for entry in entries.iter().skip(start) {
@@ -573,6 +573,12 @@ pub fn read_supervisor_response_after(
         let Some(KnownSessionEntry::Message(message)) = known.as_deref() else {
             continue;
         };
+        if let AgentMessage::ToolResult(result) = message.message.as_ref()
+            && result.is_error
+            && response.as_ref().is_some_and(|(id, _)| *id == result.tool_call_id)
+        {
+            response = None;
+        }
         let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
             continue;
         };
@@ -581,13 +587,13 @@ pub fn read_supervisor_response_after(
         } else {
             None
         };
-        for arguments in assistant.content.iter().filter_map(supervisor_response_arguments) {
-            response = Some(JsValue::Object(arguments.clone()));
+        if let Some(call) = assistant.content.iter().rev().find_map(supervisor_response_call) {
+            response = Some((call.id.clone(), call.arguments.clone()));
         }
     }
 
-    if let Some(response) = response {
-        return Ok(response);
+    if let Some((_, arguments)) = response {
+        return Ok(JsValue::Object(arguments));
     }
     if let Some(error) = failed_request.filter(|error| !error.is_empty()) {
         return Err(js_format!("Supervisor model request failed: {}", error));
@@ -595,9 +601,9 @@ pub fn read_supervisor_response_after(
     Err(MISSING_RESPONSE.into())
 }
 
-fn supervisor_response_arguments(content: &AssistantContent) -> Option<&JsObject> {
+fn supervisor_response_call(content: &AssistantContent) -> Option<&pi_ai::types::ToolCall> {
     match content {
-        AssistantContent::ToolCall(call) if call.name == SUPERVISOR_RESPONSE_TOOL_NAME => Some(&call.arguments),
+        AssistantContent::ToolCall(call) if call.name == SUPERVISOR_RESPONSE_TOOL_NAME => Some(call),
         _ => None,
     }
 }
