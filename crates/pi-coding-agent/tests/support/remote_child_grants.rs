@@ -461,22 +461,23 @@ async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
     assert_eq!(start["rootRef"], persisted_root);
 }
 
-/// After a restart the parent can close a remote child that it never attached to again.
-#[tokio::test]
-async fn closing_a_remote_child_without_runtime_revokes_its_grants() {
-    let agent_dir = private_agent_dir();
+/// A parked remote child with grants, as the control database holds it after a parent restart.
+fn seed_unattached_remote_child(
+    name: &'static str,
+    agent_dir: &Path,
+    test: &TestDir,
+) -> (Scenario, Arc<MultiAgentStore>) {
     let case = Scenario {
-        name: "closed-without-runtime",
+        name,
         opt_in: Some(true),
         held: false,
         fail_at: None,
         fail_code: "inert_failure",
         reattach: false,
     };
-    let test = test_dir();
-    case.seed(&agent_dir, "unused-parent");
-    let store = store_with_persistence(&test);
-    let child = seed_parked_child(&store, &test, "remote-child", case.name);
+    case.seed(agent_dir, "unused-parent");
+    let store = store_with_persistence(test);
+    seed_parked_child(&store, test, "remote-child", name);
     let db = pi_coding_agent::core::sqlite::create_sqlite_database(&test.control_db_path).unwrap();
     let changed = db
         .execute(
@@ -486,12 +487,29 @@ async fn closing_a_remote_child_without_runtime_revokes_its_grants() {
         .unwrap();
     assert_eq!(changed, 1);
     drop(db);
+    (case, store)
+}
+
+fn assert_only_pair_revoked(case: Scenario, agent_dir: &Path) {
+    assert_eq!(
+        case.metadata(agent_dir),
+        scalar!({"pair":0, "differentHost":1, "differentSession":1})
+    );
+}
+
+/// After a restart the parent can close a remote child that it never attached to again.
+#[tokio::test]
+async fn closing_a_remote_child_without_runtime_revokes_its_grants() {
+    let agent_dir = private_agent_dir();
+    let test = test_dir();
+    let (case, store) = seed_unattached_remote_child("closed-without-runtime", &agent_dir, &test);
+    let child_id = JsString::from("remote-child");
 
     cancel_agent(
         &store,
         &create_multi_agent_runtime_handles(),
         &CancelAgentParams {
-            agent_id: child.id.clone(),
+            agent_id: child_id.clone(),
             reason: None,
         },
         &test.session_id,
@@ -499,11 +517,28 @@ async fn closing_a_remote_child_without_runtime_revokes_its_grants() {
     .await
     .unwrap();
 
-    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
-    assert_eq!(
-        case.metadata(&agent_dir),
-        scalar!({"pair":0, "differentHost":1, "differentSession":1})
-    );
+    assert_eq!(store.get_agent(&child_id).unwrap().lifecycle, AgentLifecycle::Aborted);
+    assert_only_pair_revoked(case, &agent_dir);
+}
+
+/// pi server archives an ended session without looking at its children.
+#[test]
+fn archiving_a_parent_revokes_the_grants_of_its_active_remote_child() {
+    let agent_dir = private_agent_dir();
+    let test = test_dir();
+    let (case, _store) = seed_unattached_remote_child("archived-parent", &agent_dir, &test);
+    let path = test.session_path.to_utf8().unwrap();
+    if !Path::new(&path).exists() {
+        std::fs::write(&path, "{}\n").unwrap();
+    }
+
+    pi_coding_agent::core::session_archive_storage::archive_persisted_session(
+        &JsString::from(&test.control_db_path),
+        &test.session_path,
+    )
+    .unwrap();
+
+    assert_only_pair_revoked(case, &agent_dir);
 }
 
 #[tokio::test]

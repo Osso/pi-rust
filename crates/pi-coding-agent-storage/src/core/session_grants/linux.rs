@@ -6,9 +6,13 @@ use std::time::Duration;
 
 use pi_coding_agent_base::server_wire::{server_host_id, socket_path};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::encode_node_utf8;
 use serde_json::{Value, json};
 
-use crate::core::session_control_db::{ControlDbError, read_session_metadata, read_session_root_ref};
+use crate::core::server_remote_grants::{Grantee, RemoteGrantStore};
+use crate::core::session_control_db::{
+    ControlDbError, read_active_multi_agent_agents, read_session_metadata, read_session_root_ref,
+};
 
 // Only the server process installs this callback. Calling its own socket from
 // a synchronous archive operation could otherwise block the server executor.
@@ -21,6 +25,12 @@ pub fn install_server_grant_revoker(revoke: fn(&str)) {
 }
 
 pub fn revoke_session_root_before_removal(db: &JsString, path: &JsString) {
+    if let Err(error) = revoke_remote_child_grants(db, path) {
+        eprintln!(
+            "Cannot revoke remote child grants before removing {}: {error}",
+            path.to_utf8_lossy()
+        );
+    }
     let result = revoke_root_for_path(db, path, |id, root| {
         if let Some(revoke) = SERVER_REVOKE.get() {
             revoke(root);
@@ -35,6 +45,31 @@ pub fn revoke_session_root_before_removal(db: &JsString, path: &JsString) {
             error.message().to_utf8_lossy()
         );
     }
+}
+
+/// A child that still runs on another host keeps its grants for a reattach; a removed parent
+/// never attaches again.
+fn revoke_remote_child_grants(db: &JsString, path: &JsString) -> Result<(), Box<dyn std::error::Error>> {
+    let remote_children = read_active_multi_agent_agents(db.clone(), path.clone())
+        .map_err(|error| error.message().to_utf8_lossy().to_string())?
+        .into_iter()
+        .filter_map(|agent| agent.transcript)
+        .filter_map(|transcript| {
+            Some(Grantee {
+                host_id: transcript.host?,
+                session_id: transcript.session_id,
+            })
+        })
+        .collect::<Vec<_>>();
+    if remote_children.is_empty() {
+        return Ok(());
+    }
+    let agent_dir = crate::config::get_agent_dir().map_err(|error| error.message().to_utf8_lossy().to_string())?;
+    let store = RemoteGrantStore::new(encode_node_utf8(&agent_dir));
+    for child in &remote_children {
+        store.revoke_remote_grants(child)?;
+    }
+    Ok(())
 }
 
 fn revoke_root_for_path(
