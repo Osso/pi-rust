@@ -53,7 +53,6 @@ pub use manifest::{
     read_detached_pyrun_launch_manifest, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
 
-/// `launchDetachedPyrunRunner`.
 /// The detached runner command: started from the manifest directory, with no stdio,
 /// detached from the parent's process group outside Windows.
 fn detached_runner_command(
