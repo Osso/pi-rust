@@ -1767,6 +1767,43 @@ async fn managed_listing_tracks_worker_name_changes_and_private_resume_state() {
 }
 
 #[tokio::test]
+async fn project_maintenance_preserves_the_owned_transcript() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let request = json!({"id":"fresh","type":"start_session","cwd":ROOT});
+    let first = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    for (kind, project, expected) in [
+        ("stop_project_workers", "other", 0),
+        ("stop_project_workers", "file-manager", 1),
+        ("stop_project_workers", "file-manager", 0),
+        ("resume_project_workers", "other", 0),
+        ("resume_project_workers", "file-manager", 1),
+        ("resume_project_workers", "file-manager", 0),
+    ] {
+        let frame = json!({"id":"maintenance","type":kind,"projectId":project});
+        let reply = daemon_request(&mut client, frame).await;
+        assert_eq!(daemon_data(reply)["workers"], expected, "{kind} {project}");
+    }
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if let Some(session) = listed(&mut client).await.first()
+                && session["status"] == "running"
+                && session["runtimeInstanceId"].is_string()
+            {
+                assert_ne!(session["runtimeInstanceId"], first["runtimeInstanceId"]);
+                assert_eq!(session["sessionPath"], first["sessionPath"]);
+                assert_eq!(session["sessionId"], first["sessionId"]);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("project worker restored");
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn project_session_restarts_and_resumes_by_existing_id_only() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start(&fixture).await;

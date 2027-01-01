@@ -368,6 +368,8 @@ pub(in crate::cli) fn is_local_admin_command(kind: &str) -> bool {
             | "grant_remote_execution"
             | "list_remote_grants"
             | "revoke_remote_execution"
+            | "stop_project_workers"
+            | "resume_project_workers"
             | "preview_project_move"
             | "project_move"
             | "session_grants"

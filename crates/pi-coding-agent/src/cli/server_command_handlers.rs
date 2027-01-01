@@ -40,6 +40,8 @@ use pi_coding_agent_base::server_wire::server_host_id;
 
 mod attachments;
 mod crash_restart;
+#[cfg(target_os = "linux")]
+mod project_maintenance;
 mod project_move;
 mod project_quotas;
 mod session_branch;
@@ -107,7 +109,9 @@ async fn run_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, sta
         return;
     }
     #[cfg(target_os = "linux")]
-    if crate::cli::server_deployments::dispatch(&context, remote).await {
+    if project_maintenance::dispatch(&context, remote).await
+        || crate::cli::server_deployments::dispatch(&context, remote).await
+    {
         return;
     }
     if dispatch_local_grant_admin(&context).await {

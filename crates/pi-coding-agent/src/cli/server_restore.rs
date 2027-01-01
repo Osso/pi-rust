@@ -203,6 +203,8 @@ fn write_owned_sessions(path: &JsString, sessions: Vec<JsObject>) -> Result<(), 
 pub struct RestoringSessions {
     pending: Mutex<std::collections::HashMap<JsString, Option<tokio::sync::OwnedSemaphorePermit>>>,
     finished: tokio::sync::Notify,
+    #[cfg(target_os = "linux")]
+    pub(super) parked: Mutex<std::collections::HashMap<String, Vec<super::server_command::RestartRequest>>>,
     start_errors: Mutex<std::collections::HashMap<JsString, JsString>>,
 }
 
