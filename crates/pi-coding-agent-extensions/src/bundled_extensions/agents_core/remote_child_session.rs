@@ -410,6 +410,29 @@ async fn stop_child_worker(
     Ok(())
 }
 
+const STOP_UNATTACHED_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Stops the worker of a child that this process never attached to, in one attempt.
+pub(super) async fn stop_unattached_worker(
+    ctx: &ExtensionContext,
+    host: &JsString,
+    session_id: &JsString,
+) -> Result<(), JsString> {
+    let stop = async {
+        let hub = HubConnection::open(ctx).await?;
+        let stopped = async {
+            let runtime_id = attach_session(&hub, host, session_id, false).await?;
+            stop_child_worker(&hub, host, session_id, &runtime_id).await
+        }
+        .await;
+        hub.close();
+        stopped
+    };
+    tokio::time::timeout(STOP_UNATTACHED_TIMEOUT, stop)
+        .await
+        .unwrap_or_else(|_| Err(js_format!("no reply within {} s", STOP_UNATTACHED_TIMEOUT.as_secs())))
+}
+
 impl ChildAgentSession for RemoteChildSession {
     fn abort(&self) {
         // A parent restart aborts local dispatch ownership but must leave the remote worker running.

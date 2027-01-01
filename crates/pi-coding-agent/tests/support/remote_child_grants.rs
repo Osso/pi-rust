@@ -477,7 +477,13 @@ fn seed_unattached_remote_child(
     };
     case.seed(agent_dir, "unused-parent");
     let store = store_with_persistence(test);
-    seed_parked_child(&store, test, "remote-child", name);
+    let mut child = seed_parked_child(&store, test, "remote-child", name);
+    child.transcript = Some(AgentTranscriptMetadata {
+        host: Some(TARGET.into()),
+        session_id: name.into(),
+        path: None,
+    });
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
     let db = pi_coding_agent::core::sqlite::create_sqlite_database(&test.control_db_path).unwrap();
     let changed = db
         .execute(
@@ -541,6 +547,47 @@ fn archiving_a_parent_revokes_the_grants_of_its_active_remote_child() {
     assert_only_pair_revoked(case, &agent_dir);
 }
 
+/// The tool also stops the worker on the other host, and says so when it cannot.
+async fn exercise_close_of_an_unattached_child(
+    listener: &UnixListener,
+    agent_dir: &Path,
+    fail_at: Option<&'static str>,
+) {
+    use pi_coding_agent::bundled_extensions::agents_core::control_runtime::close_agent;
+    let test = test_dir();
+    let name = if fail_at.is_some() {
+        "close-stop-failed"
+    } else {
+        "close-stops-worker"
+    };
+    let (case, store) = seed_unattached_remote_child(name, agent_dir, &test);
+    let manager = SessionManager::in_memory(Some(&test.cwd.as_str().into()), None).unwrap();
+    let (_runner, ctx) = fixture_context(&test, manager);
+    let handles = create_multi_agent_runtime_handles();
+    let params = CancelAgentParams {
+        agent_id: "remote-child".into(),
+        reason: None,
+    };
+    let (result, frames) = tokio::join!(
+        close_agent(&store, &handles, &params, &test.session_id, &ctx),
+        inert_wire(
+            listener,
+            Scenario {
+                fail_at,
+                reattach: true,
+                ..case
+            },
+            agent_dir
+        )
+    );
+    let result = serde_json::to_string(&result.unwrap().content).unwrap();
+    let commands: Vec<_> = frames.iter().map(|frame| frame["type"].as_str().unwrap()).collect();
+    assert_eq!(commands, ["hello", "attach_session", "stop_session"]);
+    assert!(result.contains("Cancelled Idle child."), "{result}");
+    assert_eq!(result.contains("may still run"), fail_at.is_some(), "{result}");
+    assert_only_pair_revoked(case, agent_dir);
+}
+
 #[tokio::test]
 async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
     let agent_dir = private_agent_dir();
@@ -568,6 +615,14 @@ async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
         ..default
     };
     exercise_root_dispatch(&listener, &agent_dir).await;
+    for fail_at in [None, Some("stop_session")] {
+        tokio::time::timeout(
+            TIMEOUT,
+            exercise_close_of_an_unattached_child(&listener, &agent_dir, fail_at),
+        )
+        .await
+        .expect("the close did not reach the other host");
+    }
     let returning = Scenario {
         name: "reattach-host-returns",
         ..attached

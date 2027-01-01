@@ -20,7 +20,7 @@ use crate::core::session_manager::{KnownSessionEntry, SessionEntry};
 use crate::core::system_prompt::MAIN_SESSION_EXPLORE_PREFERENCE;
 
 use super::control_runtime::{
-    CLOSE_ALL_AGENTS_EVENT, CancelAgentParams, CloseAllAgentsRequest, SteerAgentParams, cancel_agent, close_all_agents,
+    CLOSE_ALL_AGENTS_EVENT, CancelAgentParams, CloseAllAgentsRequest, SteerAgentParams, close_agent, close_all_agents,
     steer_agent,
 };
 use super::dispatch_runtime::{
@@ -584,7 +584,7 @@ fn register_cancel_agent_tool(
                 let owner_session_id = ctx.session_manager()?.get_session_id().to_owned();
                 let params: CancelAgentParams =
                     pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
-                cancel_agent(&store, &runtime_handles, &params, &owner_session_id).await
+                close_agent(&store, &runtime_handles, &params, &owner_session_id, &ctx).await
             })
         }),
     ))?;

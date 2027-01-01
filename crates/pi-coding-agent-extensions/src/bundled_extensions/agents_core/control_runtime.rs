@@ -26,7 +26,7 @@ use crate::core::session_control_db::{
 use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};
 use super::lifecycle_runtime::create_lifecycle_coordinator;
 use super::mailbox_runtime::current_message_sender_id;
-use super::remote_child_session::revoke_ended_child_grants;
+use super::remote_child_session::{revoke_ended_child_grants, stop_unattached_worker};
 use super::runtime::MultiAgentRuntimeHandles;
 use super::runtime_utils::{abort_agent_handle_safely, create_failed_mailbox_message};
 use super::shared::{WaitAgentsWakeUp, empty_agent};
@@ -238,6 +238,40 @@ pub async fn cancel_agent(
     )
     .await?;
     Ok(describe_close_result(cancelled, params, already_terminal))
+}
+
+/// `cancel_agent` for the tool: a remote child without a runtime in this process also has a worker
+/// on its host, which only a connection to that host can stop.
+pub async fn close_agent(
+    store: &Arc<MultiAgentStore>,
+    runtime_handles: &MultiAgentRuntimeHandles,
+    params: &CancelAgentParams,
+    owner_session_id: &JsString,
+    ctx: &ExtensionContext,
+) -> Result<AgentToolResult, HandlerError> {
+    let unattached = find_unattached_remote_worker(store, runtime_handles, &params.agent_id);
+    let mut result = cancel_agent(store, runtime_handles, params, owner_session_id).await?;
+    if result.is_error != Some(true)
+        && let Some((host, session_id)) = unattached
+        && let Err(error) = stop_unattached_worker(ctx, &host, &session_id).await
+    {
+        let warning = js_format!("Its session {} on {} may still run: {}", session_id, host, error);
+        result.content.extend(tool_result(warning, JsValue::Null).content);
+    }
+    Ok(result)
+}
+
+fn find_unattached_remote_worker(
+    store: &MultiAgentStore,
+    runtime_handles: &MultiAgentRuntimeHandles,
+    agent_id: &JsString,
+) -> Option<(JsString, JsString)> {
+    let agent = store.get_agent(agent_id)?;
+    if !is_active_lifecycle(agent.lifecycle) || find_reserved_runtime(runtime_handles, agent_id).is_some() {
+        return None;
+    }
+    let transcript = agent.transcript?;
+    Some((transcript.host?, transcript.session_id))
 }
 
 fn describe_close_result(
