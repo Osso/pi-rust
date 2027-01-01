@@ -517,7 +517,7 @@ fn custom_session_ids_round_trip() {
 }
 
 #[test]
-fn control_db_metadata_errors_propagate() {
+fn control_db_errors_fail_metadata_calls_but_not_a_saved_entry() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().display().to_string();
     let sessions = dir.path().join("sessions").display().to_string();
@@ -540,12 +540,11 @@ fn control_db_metadata_errors_propagate() {
             .is_err()
     );
     assert!(session.set_session_thinking_level(&JsString::from("high")).is_err());
-    assert!(
-        session
-            .append_message(user_message("hello", 1_700_000_000_000))
-            .is_err(),
-        "the post-append metadata snapshot write throws"
-    );
+    session
+        .append_message(user_message("hello", 1_700_000_000_000))
+        .expect("the entry is saved even when its metadata snapshot is not");
+    let reopened = SessionManager::open(&session_file, None, None).unwrap();
+    assert_eq!(reopened.build_session_context().messages.len(), 1);
 }
 
 #[test]
