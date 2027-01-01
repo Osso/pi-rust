@@ -1,5 +1,7 @@
 //! Port of `packages/coding-agent/src/utils/shell.ts`.
 
+pub mod refusals;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
