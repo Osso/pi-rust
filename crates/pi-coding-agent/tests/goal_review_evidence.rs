@@ -56,7 +56,6 @@ async fn rejected_steers_and_follow_up_leave_no_goal_evidence_after_disk_recover
         model: faux.get_model(None),
         model_registry: Some(registry),
         session_manager: Some(SessionManager::create(&cwd, Some(&cwd), None).unwrap()),
-        no_supervisor: Some(true),
         extension_factories: vec![
             inline(goal_extension_factory(GoalExtensionOptions::default())),
             inline(Arc::new({
