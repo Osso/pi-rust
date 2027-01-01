@@ -79,7 +79,8 @@ class SupervisorChoices(unittest.TestCase):
     def test_counts_paired_choices_and_corrections_from_live_wal(self):
         group = [question(index) for index in range(4)]
         revised = [question(4)]
-        unmatched = [question(5, ("PRIVATE unmarked", B)), question(6, (A, "PRIVATE second (Recommended)"))]
+        second_marked = "PRIVATE second (Recommended)"
+        unmatched = [question(5, ("PRIVATE unmarked", B)), question(6, (A, second_marked))]
         with closing(sqlite3.connect(self.path)) as db:
             db.execute("PRAGMA journal_mode = WAL")
             create_table(db)
@@ -87,7 +88,7 @@ class SupervisorChoices(unittest.TestCase):
                 insert(db, group, response(group, [B, A, B, "PRIVATE custom"], "local"),
                        [2, 2, 0, 1], status="cancelled")
                 insert(db, revised, response(revised, [f" {B}"], revisedAt="PRIVATE datetime"), [0])
-                insert(db, unmatched, response(unmatched, [B, B]), [2, 2])
+                insert(db, unmatched, response(unmatched, [B, second_marked]), [2, 2])
                 insert(db, group, response(group, [A] * 4, "supervisor"), [1] * 4)
                 insert(db, group, response(group, [A] * 4), [1] * 4, kind="approval_review")
                 insert(db, group, {"kind": "error", "reason": "PRIVATE cancellation"}, None, status="cancelled")
