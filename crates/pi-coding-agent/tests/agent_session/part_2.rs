@@ -442,9 +442,9 @@ async fn starting_a_prompt_keeps_the_older_follow_up_with_the_same_text() {
     fixture.faux.set_responses(vec![
         pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
             *capture.lock().unwrap() = Some(session.queue_update());
-            Box::pin(async { Ok(faux_assistant_message("first", FauxAssistantMessageOptions::default())) })
+            Box::pin(async { Ok(completed_text_message("First reply.")) })
         })),
-        faux_assistant_message("second", FauxAssistantMessageOptions::default()).into(),
+        completed_text_response("Follow-up reply."),
     ]);
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -472,6 +472,10 @@ async fn starting_a_prompt_keeps_the_older_follow_up_with_the_same_text() {
         panic!("expected the fresh prompt and the queued follow-up, got {delivered:?}");
     };
     assert_eq!(*follow_up_timestamp, 100.0);
+    assert_eq!(
+        fixture.session.get_last_assistant_text(),
+        Some("Follow-up reply.".into())
+    );
     fixture.session.dispose();
 }
 
