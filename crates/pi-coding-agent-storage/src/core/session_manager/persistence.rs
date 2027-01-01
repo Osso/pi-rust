@@ -166,6 +166,11 @@ impl SessionManager {
         session_file: &JsString,
         entries: &[SessionEntry],
     ) -> Result<(), SessionManagerError> {
+        if entries.iter().any(links_to_recovered_entry) {
+            let mut history = read_history_for_rewrite(session_file)?;
+            history.extend(entries.iter().cloned().map(FileEntry::Entry));
+            return self.rewrite_file_with_entries(&history);
+        }
         if self.unterminated_session_file.as_ref() == Some(session_file) {
             terminate_trailing_line(session_file)?;
             self.unterminated_session_file = None;
@@ -244,13 +249,7 @@ impl SessionManager {
         let Some(session_file) = self.session_file.clone() else {
             return Ok(());
         };
-        if self.flushed && links_to_recovered_entry(entry) {
-            let mut history = read_history_for_rewrite(&session_file)?;
-            history.extend(self.unsaved_entries.iter().cloned().map(FileEntry::Entry));
-            history.push(FileEntry::Entry(entry.clone()));
-            self.rewrite_file_with_entries(&history)?;
-            self.unsaved_entries.clear();
-        } else if self.flushed {
+        if self.flushed {
             self.write_unsaved_entries(&session_file)?;
             self.append_to_file(&session_file, std::slice::from_ref(entry))?;
         } else if self.has_conversation() {

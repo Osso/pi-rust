@@ -81,6 +81,28 @@ fn legacy_duplicate_ids_reopen_expand_and_append_without_rewriting() {
     assert_eq!(fs::read(encode_node_utf8(&path)).unwrap(), bytes);
 }
 
+#[cfg(unix)]
+#[test]
+fn delayed_legacy_branch_write_persists_its_recovered_parent() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, path) = write_transcript(LEGACY_TRANSCRIPT);
+    let mut session = SessionManager::open(&path, None, None).unwrap();
+    let parent = session.get_entries()[0].id().unwrap().clone();
+    session.branch(&parent).unwrap();
+    let permissions = fs::metadata(dir.path()).unwrap().permissions();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+    let child = session
+        .keeping_unsaved_entries(|session| session.append_thinking_level_change(&"high".into()))
+        .unwrap();
+    fs::set_permissions(dir.path(), permissions).unwrap();
+    assert!(session.has_unsaved_entries());
+    session.save_unsaved_entries().unwrap();
+    let reopened = SessionManager::open(&path, None, None).unwrap();
+    assert_eq!(reopened.get_leaf_id(), Some(&child));
+    assert_eq!(reopened.get_leaf_entry().unwrap().parent_id(), Some(&parent));
+    assert!(reopened.get_entry(&parent).is_some());
+}
+
 #[test]
 fn legacy_duplicate_at_slice_cutoff_does_not_link_forward() {
     let contents = LEGACY_TRANSCRIPT
