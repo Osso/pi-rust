@@ -461,7 +461,17 @@ async fn starting_a_prompt_keeps_the_older_follow_up_with_the_same_text() {
     assert_eq!(queued.follow_up, vec!["repeat"]);
     assert_eq!(queued.follow_up_sent_at_ms, vec![Some(100)]);
     assert!(fixture.session.queue_update().follow_up.is_empty());
-    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    let delivered: Vec<_> = fixture
+        .session
+        .messages()
+        .iter()
+        .filter_map(AgentMessage::as_user)
+        .map(|message| message.timestamp)
+        .collect();
+    let [_, follow_up_timestamp] = delivered.as_slice() else {
+        panic!("expected the fresh prompt and the queued follow-up, got {delivered:?}");
+    };
+    assert_eq!(*follow_up_timestamp, 100.0);
     fixture.session.dispose();
 }
 
