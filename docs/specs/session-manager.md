@@ -58,6 +58,8 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 
 ## Tests asserting this spec
 
+- `delayed_legacy_branch_write_persists_its_recovered_parent` checks the parent link after a delayed write and reopen.
+
 - `crates/pi-coding-agent/tests/print_mode_wire.rs::persisted_branch_resumes_in_real_rpc_without_inference`: reopening a seeded transcript restores its session, leaf, history and goal state without inference.
 - `crates/pi-coding-agent/tests/repin_session_manager.rs::stop_persisting_keeps_the_session_path_and_memory_but_stops_transcript_writes`.
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — cold-root backfill skips indexed transcript bodies.

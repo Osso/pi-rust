@@ -31,7 +31,7 @@ These model tools send messages to local or remote agents and their parent sessi
 
 ### Drain failures
 
-- [x] A failed automatic mail check during a prompt or after a tool result must not fail the prompt or interrupt the turn. If receipt acceptance fails, leave the mail pending for retry and do not queue it for steering.
+- [x] A failed automatic mail check during a prompt or after a tool result must not fail the prompt or interrupt the turn. If acceptance fails before steering, leave the mail pending for retry and do not queue it. If a tool already returned the mail, keep its result and receipt together in memory until the write succeeds. Keep the row claimed to prevent redelivery (`question_tool_result_recovers_receipt_after_full_transcript_disk`).
 - [ ] When an automatic mail check after a tool result, before the next model call in a restricted session, or after a successful prompt returns an error, report it as an `extension_error` with event `runtime_mailbox`. A wake or poll logs a returned drain error instead.
 - [x] An explicit `drain_runtime_coordination()` call must return a drain failure to its caller. A failed delivery before acceptance must leave the mail pending for retry.
 
