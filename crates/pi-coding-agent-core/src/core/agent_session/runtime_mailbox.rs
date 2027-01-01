@@ -296,6 +296,10 @@ impl AgentSession {
             return Ok(false);
         }
         let (mode, guard) = self.lock_mailbox_turn(can_steer_active_turn).await;
+        // Check after the lock: mail that arrived during the summary before a stop waited there.
+        if now_millis() < self.inner.runtime_mailbox.held_until_ms.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
         let Some((session_id, messages)) = self.claim_local_mailbox_messages(control_db_path, mode, options)? else {
             return Ok(false);
         };

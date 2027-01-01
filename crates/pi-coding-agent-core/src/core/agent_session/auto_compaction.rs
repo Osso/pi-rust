@@ -2,6 +2,10 @@ use super::*;
 use pi_js_compat::abort::AbortReason;
 use pi_js_compat::node_error::NativeNodeError;
 
+/// After the summary the server stops the process at once. A session that still runs after this time
+/// was not stopped and takes its mail again.
+const STOP_MAIL_HOLD: std::time::Duration = std::time::Duration::from_secs(5);
+
 #[derive(Default)]
 struct CompactionBoundary {
     timestamp: Option<i64>,
@@ -139,6 +143,21 @@ impl AgentSession {
         if self.is_streaming() {
             return Ok(());
         }
+        let held_until_ms = &self.inner.runtime_mailbox.held_until_ms;
+        held_until_ms.store(i64::MAX, Ordering::SeqCst);
+        let result = self.write_summary_before_stop(wake_at_ms).await;
+        held_until_ms.store(now_millis() + STOP_MAIL_HOLD.as_millis() as i64, Ordering::SeqCst);
+        let weak = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            tokio::time::sleep(STOP_MAIL_HOLD).await;
+            if let Some(inner) = weak.upgrade() {
+                AgentSession { inner }.wake_runtime_mailbox();
+            }
+        });
+        result
+    }
+
+    async fn write_summary_before_stop(&self, wake_at_ms: Option<f64>) -> Result<(), AgentSessionError> {
         let Some(wake_at_ms) = wake_at_ms else {
             // An idle timer may already be writing the summary. Join it at the turn lock.
             return self.run_idle_compaction(None).await;

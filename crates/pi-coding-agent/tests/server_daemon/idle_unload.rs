@@ -8,6 +8,7 @@ mod scheduled_resume;
 
 const CHILD_PROMPT: &str = "Keep investigating the other tables until released";
 const SCHEDULED_WAKE_PROMPT: &str = "Check the tables after the scheduled wake";
+const MAIL_DURING_STOP: &str = "Mail during the stop";
 const WARM_SUMMARY: &str = "warm summary";
 
 #[derive(Clone, Copy)]
@@ -837,6 +838,69 @@ async fn repeated_manual_unload_joins_the_attempt_that_is_writing_a_summary() {
     assert_eq!(requests.lock().await.len(), 1, "one summary request");
     fixture.stop(&mut server).await;
     provider_task.abort();
+}
+
+/// Queues mail for `id` as soon as the summary before its stop is being written.
+async fn mail_during_summary(fixture: &RealDaemonFixture, requests: &tokio::sync::Mutex<Vec<(i64, String)>>, id: &str) {
+    use pi_coding_agent::core::session_control_db::*;
+    while requests.lock().await.is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mail: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({
+        "kind":"message","recipient":{"sessionId":id,"agentId":null},
+        "sender":{"sessionId":"sender","agentId":null},
+        "storeRef":{"sessionPath":"/sender.jsonl","messageId":"late"},
+        "message":{"id":"late","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main",
+            "body":MAIL_DURING_STOP,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}
+    }))
+    .unwrap();
+    enqueue_stored_runtime_mailbox_message(fixture.db(), &mail).unwrap();
+    let recipient = RuntimeMailboxAddress {
+        session_id: id.into(),
+        agent_id: None,
+    };
+    notify_runtime_mailbox_recipient(fixture.db(), &recipient).unwrap();
+}
+
+/// A stopped session does not wake for mail, so mail that it accepts while it stops is lost.
+/// The same mail cancels an unload; the session that keeps running must then take it.
+#[tokio::test]
+async fn mail_during_the_summary_before_a_stop_is_not_lost() {
+    for command in ["stop_session", "unload_session"] {
+        let fixture = RealDaemonFixture::new();
+        let provider = MockProvider::start(&fixture).await;
+        let id = "mail-during-stop";
+        let path = seed_warm_session(&fixture, &provider, id, WarmSeed::Fresh).await;
+        let (requests, provider_task) = spawn_warm_provider(provider, true).await;
+        let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
+        let session = resume_saved(&fixture, &mut client, id).await;
+        let request = json!({"id":"end","type":command,"sessionId":id,
+            "runtimeInstanceId":session["runtimeInstanceId"]});
+        let (reply, ()) = tokio::join!(
+            daemon_request(&mut client, request),
+            mail_during_summary(&fixture, &requests, id)
+        );
+        let transcript = || std::fs::read_to_string(&path).unwrap();
+        if command == "stop_session" {
+            assert_eq!(daemon_data(reply)["session"]["status"], "ended");
+            assert!(!transcript().contains(MAIL_DURING_STOP));
+            let pending =
+                pi_coding_agent::core::session_control_db::has_pending_main_mail(&fixture.db(), &id.into()).unwrap();
+            assert!(pending, "the mail stays queued");
+        } else {
+            assert_eq!(reply["error"]["code"], "busy", "{reply}");
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !transcript().contains(MAIL_DURING_STOP) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("the session that keeps running takes the mail");
+        }
+        assert_eq!(saved_summaries(&path).len(), 1, "{command}");
+        fixture.stop(&mut server).await;
+        provider_task.abort();
+    }
 }
 
 async fn watch_goal_updates(fixture: &RealDaemonFixture, id: &str) -> tokio::io::BufReader<UnixStream> {

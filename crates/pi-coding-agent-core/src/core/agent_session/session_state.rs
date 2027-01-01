@@ -61,6 +61,8 @@ pub(super) struct SharedChannelDrainState {
 #[derive(Default)]
 pub(super) struct RuntimeMailboxState {
     pub(super) drain_lock: tokio::sync::Mutex<()>,
+    /// Until this time (Unix ms) new mail stays pending, because the server is stopping the process.
+    pub(super) held_until_ms: std::sync::atomic::AtomicI64,
     pub(super) steering_agent_ids: Mutex<Vec<JsString>>,
     pub(super) acceptance: Mutex<crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptance>,
     pub(super) pending_terminal: Mutex<indexmap::IndexMap<JsString, PendingSteeringTerminal>>,
