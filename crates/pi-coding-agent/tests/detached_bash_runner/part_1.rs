@@ -273,12 +273,16 @@ async fn answers_status_requests_while_the_payload_runs() {
         .to_str()
         .expect("utf-8 test path")
         .to_owned();
+    let release = fixture.directory.path().join("release");
     let data = manifest(
         &fixture,
         &JsString::from(job_id),
         &JsString::from(&activation_path),
         &JsString::from(&foreground_completion_path),
-        vec!["-c".into(), "sleep 0.4; printf done".into()],
+        vec![
+            "-c".into(),
+            format!("{}; printf done", release_gate::wait_for_release(&release, 1500)).into(),
+        ],
     );
     let ownership = register(
         &fixture,
@@ -326,9 +330,10 @@ async fn answers_status_requests_while_the_payload_runs() {
     )
     .expect("status request");
 
+    let responses = wait_for_status_response(&fixture, &requester, &ownership).await;
+    std::fs::write(&release, "").expect("release");
     let result = runner.await.expect("join").expect("run");
     assert_eq!(result.exit_code, Some(0));
-    let responses = wait_for_status_response(&fixture, &requester, &ownership).await;
     let DetachedJobRuntimeCommand::Response(response) = &responses[0] else {
         panic!("expected response");
     };
