@@ -272,15 +272,7 @@ impl RemoteChildSession {
     }
 
     async fn revoke_grants_and_stop_worker(&self) -> Result<(), JsString> {
-        if let Err(error) = revoke_child_grants(&self.host, &self.session_id) {
-            eprintln!(
-                "Failed to revoke grants for remote child {} (session {} on {}): {}",
-                encode_node_utf8(&self.agent_id),
-                encode_node_utf8(&self.session_id),
-                encode_node_utf8(&self.host),
-                encode_node_utf8(&error)
-            );
-        }
+        revoke_ended_child_grants(&self.agent_id, &self.host, &self.session_id);
         stop_child_worker(
             &self.hub(),
             &self.host,
@@ -526,6 +518,19 @@ fn revoke_child_grants(host: &JsString, session_id: &JsString) -> Result<(), JsS
     grant_store_in_agent_dir()?
         .revoke_remote_grants(&child_grantee(host, session_id))
         .map_err(|error| error.to_string().into())
+}
+
+/// The child has ended, so a failed revocation is reported and does not keep it open.
+pub(super) fn revoke_ended_child_grants(agent_id: &JsString, host: &JsString, session_id: &JsString) {
+    if let Err(error) = revoke_child_grants(host, session_id) {
+        eprintln!(
+            "Failed to revoke grants for remote child {} (session {} on {}): {}",
+            encode_node_utf8(agent_id),
+            encode_node_utf8(session_id),
+            encode_node_utf8(host),
+            encode_node_utf8(&error)
+        );
+    }
 }
 
 async fn issue_and_deliver_child_grant(

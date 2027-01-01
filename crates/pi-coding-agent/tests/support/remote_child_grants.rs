@@ -461,6 +461,51 @@ async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
     assert_eq!(start["rootRef"], persisted_root);
 }
 
+/// After a restart the parent can close a remote child that it never attached to again.
+#[tokio::test]
+async fn closing_a_remote_child_without_runtime_revokes_its_grants() {
+    let agent_dir = private_agent_dir();
+    let case = Scenario {
+        name: "closed-without-runtime",
+        opt_in: Some(true),
+        held: false,
+        fail_at: None,
+        fail_code: "inert_failure",
+        reattach: false,
+    };
+    let test = test_dir();
+    case.seed(&agent_dir, "unused-parent");
+    let store = store_with_persistence(&test);
+    let child = seed_parked_child(&store, &test, "remote-child", case.name);
+    let db = pi_coding_agent::core::sqlite::create_sqlite_database(&test.control_db_path).unwrap();
+    let changed = db
+        .execute(
+            "UPDATE multi_agent_agents SET data = json_set(data, '$.transcript.host', ?) WHERE json_extract(data, '$.id') = 'remote-child'",
+            [TARGET],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
+
+    cancel_agent(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &CancelAgentParams {
+            agent_id: child.id.clone(),
+            reason: None,
+        },
+        &test.session_id,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
+    assert_eq!(
+        case.metadata(&agent_dir),
+        scalar!({"pair":0, "differentHost":1, "differentSession":1})
+    );
+}
+
 #[tokio::test]
 async fn remote_child_grants_follow_exact_delivery_and_revocation_lifecycle() {
     let agent_dir = private_agent_dir();

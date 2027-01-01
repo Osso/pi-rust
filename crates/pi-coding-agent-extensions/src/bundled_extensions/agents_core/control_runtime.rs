@@ -26,6 +26,7 @@ use crate::core::session_control_db::{
 use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};
 use super::lifecycle_runtime::create_lifecycle_coordinator;
 use super::mailbox_runtime::current_message_sender_id;
+use super::remote_child_session::revoke_ended_child_grants;
 use super::runtime::MultiAgentRuntimeHandles;
 use super::runtime_utils::{abort_agent_handle_safely, create_failed_mailbox_message};
 use super::shared::{WaitAgentsWakeUp, empty_agent};
@@ -611,6 +612,11 @@ pub fn close_agent_without_runtime(
     store
         .publish_lifecycle_coordinator_snapshot(&aborted)
         .map_err(|error| HandlerError::new(error.message))?;
+    if let Some(transcript) = &aborted.transcript
+        && let Some(host) = &transcript.host
+    {
+        revoke_ended_child_grants(&aborted.id, host, &transcript.session_id);
+    }
     Ok(CancelReservedAgentResult::Ok { agent: *aborted })
 }
 
