@@ -22,7 +22,7 @@ use pi_coding_agent_core::supervisor::request_evaluation::{
 use pi_coding_agent_core::supervisor::request_wake::{SupervisorRequestWakeServer, notify_supervisor_request};
 use pi_coding_agent_core::supervisor::response_tool::{SUPERVISOR_RESPONSE_TOOL_NAME, create_supervisor_response_tool};
 use pi_coding_agent_core::supervisor::service::{
-    SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator, parse_supervisor_response, response_shape_for_request,
+    SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator, parse_supervisor_response_with_payload, response_shape_for_request,
 };
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
@@ -68,7 +68,7 @@ pub struct SupervisorSessionServer {
     state: Mutex<ServerState>,
     turn_end_waiters: Mutex<Vec<oneshot::Sender<()>>>,
     chat_interrupted: AtomicBool,
-    serving_request: Mutex<Option<SupervisorRequestKind>>,
+    serving_request: Mutex<Option<Arc<SupervisorRequest>>>,
     open_escalations: Mutex<HashMap<i64, AbortController>>,
 }
 
@@ -95,8 +95,9 @@ impl SupervisorSessionServer {
         lock(&self.state).abort_controller.is_some()
     }
 
-    pub fn request_kind(&self) -> Option<SupervisorRequestKind> {
-        *lock(&self.serving_request)
+    pub fn gate_tool(&self, event: &ToolCallEvent) -> Option<ToolCallEventResult> {
+        let request = lock(&self.serving_request).clone();
+        supervisor_tool_gate_result(event, request.as_deref())
     }
 
     pub async fn start(self: &Arc<Self>, context: ExtensionContext) -> Result<(), HandlerError> {
@@ -348,6 +349,7 @@ impl SupervisorSessionServer {
         prompt: JsString,
         signal: AbortSignal,
     ) -> Result<JsValue, JsString> {
+        let request = Arc::new(request);
         let mut turn = self.run_request_turn(&context, &request, prompt, &signal).await;
         if turn.as_ref().is_err_and(|error| *error == MISSING_RESPONSE) {
             let reminder = js_format!(
@@ -362,7 +364,7 @@ impl SupervisorSessionServer {
     async fn run_request_turn(
         &self,
         context: &ExtensionContext,
-        request: &SupervisorRequest,
+        request: &Arc<SupervisorRequest>,
         prompt: JsString,
         signal: &AbortSignal,
     ) -> Result<JsValue, JsString> {
@@ -372,7 +374,7 @@ impl SupervisorSessionServer {
         let previous_leaf_id = context.session_manager().map_err(|error| error.message)?.get_leaf_id();
         let (sender, receiver) = oneshot::channel();
         lock(&self.turn_end_waiters).push(sender);
-        *lock(&self.serving_request) = Some(request.kind);
+        *lock(&self.serving_request) = Some(Arc::clone(request));
         let result = async {
             let message = custom_text_message(SUPERVISOR_REQUEST_MESSAGE_TYPE, prompt, Some(request.id));
             let options = SendMessageOptions {
@@ -485,19 +487,30 @@ fn supervisor_settings(context: &ExtensionContext) -> Result<Option<JsObject>, H
     Ok(merged.get("supervisor").and_then(JsValue::as_object).cloned())
 }
 
-pub fn supervisor_tool_gate_result(
+fn supervisor_tool_gate_result(
     event: &ToolCallEvent,
-    request: Option<SupervisorRequestKind>,
+    request: Option<&SupervisorRequest>,
 ) -> Option<ToolCallEventResult> {
     let tool_name = event.tool_name.as_str();
     if tool_name == SUPERVISOR_RESPONSE_TOOL_NAME {
         let reason = match request {
             None => CHAT_RESPONSE_BLOCK.into(),
-            Some(kind @ (SupervisorRequestKind::GoalIdleReview | SupervisorRequestKind::GoalCompletionReview)) => {
-                if parse_supervisor_response(kind, &JsValue::Object(event.input.clone())).is_some() {
+            Some(request)
+                if matches!(
+                    request.kind,
+                    SupervisorRequestKind::Question
+                        | SupervisorRequestKind::GoalIdleReview
+                        | SupervisorRequestKind::GoalCompletionReview
+                ) =>
+            {
+                let input = JsValue::Object(event.input.clone());
+                if parse_supervisor_response_with_payload(request.kind, &input, &request.payload).is_some() {
                     return None;
                 }
-                js_format!("Retry supervisor_response with {}", response_shape_for_request(kind))
+                js_format!(
+                    "Retry supervisor_response with {}",
+                    response_shape_for_request(request.kind)
+                )
             }
             Some(_) => return None,
         };
@@ -507,7 +520,7 @@ pub fn supervisor_tool_gate_result(
             ..Default::default()
         });
     }
-    if let ("end_turn", Some(kind)) = (tool_name, request) {
+    if let ("end_turn", Some(kind)) = (tool_name, request.map(|r| r.kind)) {
         return Some(ToolCallEventResult {
             block: Some(true),
             reason: Some(js_format!(

@@ -230,6 +230,29 @@ async fn supervisor_rejects_invalid_goal_decisions_and_accepts_retry() {
 }
 
 #[tokio::test]
+async fn supervisor_retries_an_answer_keyed_by_a_previous_question() {
+    let directory = tempfile::tempdir().unwrap();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let session = start_supervisor_turn_session(directory.path().to_str().unwrap(), &faux).await;
+    let db = session.control_db_path().unwrap();
+    let choice = js_json!({"answer":"Remote", "reason":"The file is on another host."});
+    let stale = js_json!({"kind":"answer", "answers":{"Which files should I copy?":choice.clone()}});
+    let current = js_json!({"kind":"answer", "answers":{"Which path should I use?":choice}});
+    faux.set_responses(vec![
+        scripted_supervisor_response("stale-key", &stale).into(),
+        scripted_supervisor_response("current-key", &current).into(),
+    ]);
+    let id = post_path_question_request(&db, "wrong-key-retry");
+    notify_supervisor_request(&db);
+    let response = wait_for_completed_request(&db, id).await.response.unwrap();
+    assert_supervisor_tool_result(&session, "stale-key", true);
+    assert_supervisor_tool_result(&session, "current-key", false);
+    assert_eq!(response["answers"], current["answers"]);
+    assert_eq!(response["answeredBy"].as_string().unwrap(), "supervisor");
+    session.dispose();
+}
+
+#[tokio::test]
 async fn goal_reviews_never_pass_supervisor_text_to_the_session() {
     let directory = tempfile::tempdir().unwrap();
     let faux = faux_provider(RegisterFauxProviderOptions::default());

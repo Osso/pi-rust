@@ -40,11 +40,8 @@ pub fn supervisor_session_extension(
 fn register_tool_gate(pi: &ExtensionApi, server: Arc<server::SupervisorSessionServer>) -> Result<(), HandlerError> {
     pi.register_tool_gate(Arc::new(
         move |event, context| -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
-            let result = server::is_supervisor_session(&context).map(|is_supervisor| {
-                is_supervisor
-                    .then(|| server::supervisor_tool_gate_result(&event, server.request_kind()))
-                    .flatten()
-            });
+            let result = server::is_supervisor_session(&context)
+                .map(|is_supervisor| is_supervisor.then(|| server.gate_tool(&event)).flatten());
             Box::pin(async move { result })
         },
     ))
