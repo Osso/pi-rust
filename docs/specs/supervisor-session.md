@@ -10,7 +10,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Close the wake socket and stop taking requests on shutdown without waiting for the current evaluation to finish.
 - [x] Block chat calls to `supervisor_response` once the request turn settles.
 - [x] While a request is open, refuse `end_turn` and name the required `supervisor_response` shape, so that the Supervisor answers in the same turn (`configured_session_serves_a_request_and_gates_supervisor_response`).
-- [x] When a request turn ends without `supervisor_response`, ask once more in the same request before the request fails (`supervisor_rejects_invalid_goal_decisions_and_accepts_retry`).
+- [x] When a request turn ends without an accepted `supervisor_response`, ask once more in the same request before the request fails (`supervisor_rejects_invalid_goal_decisions_and_accepts_retry`).
 - [x] For a question request in the hosted Supervisor session, reject invalid `supervisor_response` arguments at the tool gate before the tool executes (live case 60547). The rejection must give the exact question texts from the current request as answer keys and ask for a corrected call in the same turn. Keep the request open for that retry. If the turn ends after a rejected call without a correction, send the missing-response reminder.
 - [x] Map each escalated-question answer to the original requester.
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
