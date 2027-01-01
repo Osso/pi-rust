@@ -15,17 +15,50 @@ use pi_js_compat::js_json::{JsString, JsValue as Value};
 use std::sync::{Arc, Mutex};
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn rejected_steers_and_follow_up_leave_no_goal_evidence_after_disk_recovery() {
-    use pi_ai::providers::faux::{FauxAssistantMessageOptions, faux_assistant_message, faux_provider};
+fn hold_run_and_transform_input(
+    started: Arc<tokio::sync::Notify>,
+    resume: Arc<tokio::sync::Notify>,
+) -> pi_coding_agent::core::extensions::ExtensionFactory {
     use pi_ai::request::BoxFuture;
-    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
-    use pi_coding_agent::bundled_extensions::goal::goal_types::GoalExtensionOptions;
-    use pi_coding_agent::core::auth_storage::AuthStorage;
     use pi_coding_agent::core::extensions::types::{
         BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, InputEvent,
         InputEventResult,
     };
+    Arc::new(move |api| {
+        let started = started.clone();
+        let resume = resume.clone();
+        api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
+            let started = started.clone();
+            let resume = resume.clone();
+            Box::pin(async move {
+                if event.prompt == "Start the run" {
+                    started.notify_one();
+                    resume.notified().await;
+                }
+                Ok(None)
+            }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+        })
+        .unwrap();
+        api.on_input(|event: InputEvent, _ctx: ExtensionContext| {
+            Box::pin(async move {
+                Ok((event.text == "Raw follow-up").then(|| InputEventResult::Transform {
+                    text: "Transformed follow-up".into(),
+                    images: None,
+                }))
+            }) as BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn rejected_steers_and_follow_up_leave_no_goal_evidence_after_disk_recovery() {
+    use pi_ai::providers::faux::{FauxAssistantMessageOptions, faux_assistant_message, faux_provider};
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::bundled_extensions::goal::goal_types::GoalExtensionOptions;
+    use pi_coding_agent::core::auth_storage::AuthStorage;
     use pi_coding_agent::core::model_registry::ModelRegistry;
     use pi_coding_agent::core::resource_loader::InlineExtension;
     use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
@@ -58,37 +91,7 @@ async fn rejected_steers_and_follow_up_leave_no_goal_evidence_after_disk_recover
         session_manager: Some(SessionManager::create(&cwd, Some(&cwd), None).unwrap()),
         extension_factories: vec![
             inline(goal_extension_factory(GoalExtensionOptions::default())),
-            inline(Arc::new({
-                let started = started.clone();
-                let resume = resume.clone();
-                move |api| {
-                    let started = started.clone();
-                    let resume = resume.clone();
-                    api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
-                        let started = started.clone();
-                        let resume = resume.clone();
-                        Box::pin(async move {
-                            if event.prompt == "Start the run" {
-                                started.notify_one();
-                                resume.notified().await;
-                            }
-                            Ok(None)
-                        })
-                            as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
-                    })
-                    .unwrap();
-                    api.on_input(|event: InputEvent, _ctx: ExtensionContext| {
-                        Box::pin(async move {
-                            Ok((event.text == "Raw follow-up").then(|| InputEventResult::Transform {
-                                text: "Transformed follow-up".into(),
-                                images: None,
-                            }))
-                        }) as BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
-                    })
-                    .unwrap();
-                    Box::pin(async { Ok(()) })
-                }
-            })),
+            inline(hold_run_and_transform_input(started.clone(), resume.clone())),
         ],
         ..Default::default()
     })
