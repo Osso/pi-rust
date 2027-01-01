@@ -122,7 +122,7 @@ fn post_supervisor_turn_request(db: &JsString, kind: SupervisorRequestKind, payl
     id
 }
 
-fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error: bool) {
+fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error: bool) -> JsString {
     let result = session
         .messages()
         .into_iter()
@@ -136,6 +136,10 @@ fn assert_supervisor_tool_result(session: &AgentSession, call_id: &str, is_error
         "tool result for {call_id}: {:?}",
         result.content
     );
+    let [pi_ai::types::TextOrImageContent::Text(text)] = result.content.as_slice() else {
+        panic!("expected a text response for {call_id}");
+    };
+    text.text.clone()
 }
 
 #[tokio::test]
@@ -245,7 +249,8 @@ async fn supervisor_retries_an_answer_keyed_by_a_previous_question() {
     let id = post_path_question_request(&db, "wrong-key-retry");
     notify_supervisor_request(&db);
     let response = wait_for_completed_request(&db, id).await.response.unwrap();
-    assert_supervisor_tool_result(&session, "stale-key", true);
+    let retry = assert_supervisor_tool_result(&session, "stale-key", true);
+    assert!(retry.contains("Which path should I use?"));
     assert_supervisor_tool_result(&session, "current-key", false);
     assert_eq!(response["answers"], current["answers"]);
     assert_eq!(response["answeredBy"].as_string().unwrap(), "supervisor");

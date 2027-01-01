@@ -22,7 +22,7 @@ use pi_coding_agent_core::supervisor::request_evaluation::{
 use pi_coding_agent_core::supervisor::request_wake::{SupervisorRequestWakeServer, notify_supervisor_request};
 use pi_coding_agent_core::supervisor::response_tool::{SUPERVISOR_RESPONSE_TOOL_NAME, create_supervisor_response_tool};
 use pi_coding_agent_core::supervisor::service::{
-    SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator, parse_supervisor_response_with_payload, response_shape_for_request,
+    SUPERVISOR_REQUEST_POLICY, SupervisorEvaluator, response_shape_for_request, supervisor_response_retry,
 };
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
@@ -495,24 +495,7 @@ fn supervisor_tool_gate_result(
     if tool_name == SUPERVISOR_RESPONSE_TOOL_NAME {
         let reason = match request {
             None => CHAT_RESPONSE_BLOCK.into(),
-            Some(request)
-                if matches!(
-                    request.kind,
-                    SupervisorRequestKind::Question
-                        | SupervisorRequestKind::GoalIdleReview
-                        | SupervisorRequestKind::GoalCompletionReview
-                ) =>
-            {
-                let input = JsValue::Object(event.input.clone());
-                if parse_supervisor_response_with_payload(request.kind, &input, &request.payload).is_some() {
-                    return None;
-                }
-                js_format!(
-                    "Retry supervisor_response with {}",
-                    response_shape_for_request(request.kind)
-                )
-            }
-            Some(_) => return None,
+            Some(request) => supervisor_response_retry(request, &JsValue::Object(event.input.clone()))?,
         };
         return Some(ToolCallEventResult {
             block: Some(true),

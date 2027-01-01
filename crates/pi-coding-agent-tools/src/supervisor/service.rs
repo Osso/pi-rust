@@ -230,6 +230,26 @@ fn parse_question_answers(response: &JsObject, payload: &JsObject) -> Option<Sup
     })
 }
 
+/// Return a retry instruction only for decisions validated before tool acknowledgement.
+pub fn supervisor_response_retry(request: &SupervisorRequest, input: &JsValue) -> Option<JsString> {
+    use SupervisorRequestKind::{GoalCompletionReview, GoalIdleReview, Question};
+    if !matches!(request.kind, Question | GoalIdleReview | GoalCompletionReview)
+        || parse_supervisor_response_with_payload(request.kind, input, &request.payload).is_some()
+    {
+        return None;
+    }
+    let mut retry = js_format!(
+        "Retry supervisor_response with {}",
+        response_shape_for_request(request.kind)
+    );
+    if request.kind == Question {
+        let keys = read_question_texts(&request.payload);
+        let encoded = js_json::stringify_lossless(&JsValue::Array(keys.into_iter().map(JsValue::String).collect()));
+        retry.push_str(js_format!(" Use these exact answer keys: {}", encoded));
+    }
+    Some(retry)
+}
+
 fn read_question_texts(payload: &JsObject) -> Vec<JsString> {
     let Some(questions) = payload.get("questions").and_then(JsValue::as_array) else {
         return Vec::new();
