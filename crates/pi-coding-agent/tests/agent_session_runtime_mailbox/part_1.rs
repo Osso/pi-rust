@@ -127,8 +127,9 @@ async fn rejected_unpersisted_acceptance_keeps_claim_until_finally_release() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn question_tool_result_persists_receipt_before_consuming_answer() {
+const QUESTION_ANSWER_ID: &str = "ask_questions:child:call";
+
+async fn prepare_question_tool_result() -> (TestEnv, i64) {
     let route = Arc::new(std::sync::Mutex::new((String::new(), JsString::default())));
     let target = route.clone();
     let mut tool = pi_coding_agent::core::tools::ask_questions::create_ask_questions_tool_definition();
@@ -173,7 +174,7 @@ async fn question_tool_result_persists_receipt_before_consuming_answer() {
         Default::default(),
     )
     .unwrap();
-    let id = enqueue_stored_message(&env, "answer", "ask_questions:child:call", None);
+    let id = enqueue_stored_message(&env, "answer", QUESTION_ANSWER_ID, None);
     env.session
         .set_active_tools_by_name(&["receive_answer".into()])
         .unwrap();
@@ -189,8 +190,14 @@ async fn question_tool_result_persists_receipt_before_consuming_answer() {
         .into(),
         faux_assistant_message("done", Default::default()).into(),
     ]);
+    (env, id)
+}
+
+#[tokio::test(start_paused = true)]
+async fn question_tool_result_persists_receipt_before_consuming_answer() {
+    let (env, id) = prepare_question_tool_result().await;
     env.session.prompt("ask", PromptOptions::default()).await.unwrap();
-    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "ask_questions:child:call")]);
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, QUESTION_ANSWER_ID)]);
     assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
     let records = std::fs::read_to_string(pi_js_compat::js_json::encode_node_utf8(&session_path(&env))).unwrap();
     assert_eq!(
@@ -201,6 +208,61 @@ async fn question_tool_result_persists_receipt_before_consuming_answer() {
         1,
         "tool result persisted once"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn question_tool_result_recovers_receipt_after_full_transcript_disk() {
+    use pi_coding_agent::core::session_control_db::take_runtime_mailbox_messages_for_delivery;
+    use std::{fs, os::unix::fs::symlink, path::PathBuf};
+
+    let (env, id) = prepare_question_tool_result().await;
+    lock_session_manager(&env.session_manager)
+        .persist_for_recovery()
+        .unwrap();
+    let session_file = session_path(&env);
+    let path = PathBuf::from(pi_js_compat::js_json::encode_node_utf8(&session_file));
+    let saved = path.with_extension("saved");
+    fs::rename(&path, &saved).unwrap();
+    symlink("/dev/full", &path).unwrap();
+
+    env.session.prompt("ask", PromptOptions::default()).await.unwrap();
+
+    assert!(lock_session_manager(&env.session_manager).has_unsaved_entries());
+    let receipt = mailbox_store_ref(&env, QUESTION_ANSWER_ID);
+    assert_receipts_accepted(&env, std::slice::from_ref(&receipt));
+    assert_eq!(
+        read_runtime_mailbox_message(&env.control_db, id)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Claimed,
+        "an unsaved receipt must neither delete nor release the answer"
+    );
+    let recipient = RuntimeMailboxAddress {
+        session_id: session_id(&env),
+        agent_id: None,
+    };
+    assert!(
+        take_runtime_mailbox_messages_for_delivery(&env.control_db, &recipient, |_| Ok(true), 1)
+            .unwrap()
+            .is_empty(),
+        "the same answer must not be delivered again while the receipt is unsaved"
+    );
+
+    fs::rename(&saved, &path).unwrap();
+    lock_session_manager(&env.session_manager)
+        .save_unsaved_entries()
+        .unwrap();
+    let reopened = SessionManager::open_read_only(&session_file, None).unwrap();
+    let messages: Vec<_> = reopened
+        .get_branch(None)
+        .into_iter()
+        .filter(|entry| entry.message().is_some())
+        .collect();
+    let roles: Vec<_> = messages.iter().map(|entry| entry.message().unwrap().role()).collect();
+    assert_eq!(roles, ["user", "assistant", "toolResult", "assistant"]);
+    assert!(is_mailbox_store_ref_accepted(&messages[2..3], &receipt).unwrap());
 }
 
 #[tokio::test(start_paused = true)]

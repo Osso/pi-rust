@@ -73,9 +73,12 @@ impl RuntimeMailboxAcceptance {
                 "Mailbox acceptance requires a persisted recipient session",
             ));
         }
-        session
-            .persist_for_recovery()
-            .map_err(|error| ControlDbError::new(error.message()))?;
+        // A completed tool result must join the unsaved queue even if earlier writes still fail.
+        if !matches!(accepted_message, Some(AgentMessage::ToolResult(_))) {
+            session
+                .persist_for_recovery()
+                .map_err(|error| ControlDbError::new(error.message()))?;
+        }
         self.append_receipt(session, messages, accepted_message)?;
         session.fsync().map_err(|error| ControlDbError::new(error.message()))?;
         delete_accepted_claims(control_db_path, messages)
