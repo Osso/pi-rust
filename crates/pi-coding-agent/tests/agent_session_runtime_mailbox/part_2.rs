@@ -405,11 +405,9 @@ async fn steer_parent_until_its_active_child_completes(agent_type: &str) -> Agen
         .expect("prompt");
     // The mailbox wake can own the second turn. Running alone does not prove the parent replied.
     let parent_replied = || {
-        env.session.messages().iter().any(|message| {
-            matches!(message, AgentMessage::Assistant(reply) if reply.content.iter().any(|part| {
-                matches!(part, pi_ai::types::AssistantContent::Text(text) if text.text == "preserved parent result")
-            }))
-        })
+        env.session
+            .get_last_assistant_text()
+            .is_some_and(|text| text == "preserved parent result")
     };
     for _ in 0..500 {
         if parent_replied() {
@@ -452,10 +450,7 @@ async fn steer_parent_until_its_active_child_completes(agent_type: &str) -> Agen
         panic!("child finalize rejected");
     };
     store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
-    if agent_type == "foreman" {
-        return store.get_agent(&parent.id).expect("parent");
-    }
-    settled_agent(&store).await
+    store.get_agent(&parent.id).expect("parent")
 }
 
 #[tokio::test(start_paused = true)]
