@@ -38,6 +38,7 @@ The question tools support local user questions and child-parent question relay.
 - [x] In RPC mode, use `ExtensionUiContext.questions` when the UI supports it. Forward the original questions with their property order, including options and optional `preview`, plus `blocking` and the tool-call ID. Preserve per-UI FIFO and let user abort or a winning Supervisor answer dismiss the active RPC dialog. Return the frozen unavailable error when the RPC UI does not support questions.
 
 - [x] Preserve the specified registration metadata for child-aware question tools.
+- [x] The `question` field description tells the agent to write for a reader who has not seen its work or the code: why it asks, what happens without the change, and the source of any limit (2027-01-01; the user often had to ask for these).
 - [x] Normalize single-line field whitespace around CR/LF and truncate the editor label to the panel width. Answer collection follows plain-object string assignment: `__proto__` creates no own answer property.
 - [x] Render answers on the call row as results arrive. A retained result component is returned unchanged, including its existing text; incompatible retained call components fail with a TypeError.
 - [x] Preserve malformed/unchecked answer payload cast behavior.

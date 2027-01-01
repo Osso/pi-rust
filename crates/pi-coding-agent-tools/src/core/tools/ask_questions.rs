@@ -117,7 +117,7 @@ fn question_option_schema() -> SchemaValue {
 fn question_schema() -> SchemaValue {
     serde_json::json!({
         "type":"object","required":["question"],"properties":{
-            "question":{"type":"string","description":"The complete question to ask the user. Should be clear, specific, and end with a question mark."},
+            "question":{"type":"string","description":"The complete question, for a reader who has not seen your work or the code. Say in plain words why you ask, what happens without the change, and the source of any limit. End with a question mark."},
             "header":{"type":"string","description":"Very short label displayed in summaries. Examples: 'Auth', 'Library', 'Approach'."},
             "options":{"type":"array","minItems":2,"maxItems":4,"description":"Provide 2-4 distinct choices; Pi adds Other automatically. Omit options for a free-text question.","items":question_option_schema()},
             "multiSelect":{"type":"boolean","description":"Set true to allow multiple answers instead of one mutually exclusive answer."},
