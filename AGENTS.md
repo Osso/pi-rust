@@ -10,4 +10,4 @@
 - Start a built test program only through `scripts/cargo-runner.sh <binary> …` (`cargo test` does it). Started directly, it writes its sessions into the live control DB (216 rows on 2026-12-31).
 - A deploy that changes tool names, descriptions or schemas makes every open session write its full prompt cache again. Collect such changes and deploy them together with the next necessary deploy; do not deploy for them alone.
 - Push gated commits to origin/master without asking (user decision 2026-11-30).
-- Slice done: focused tests and targeted clippy pass. Milestone done: `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, readability audit, independent verification.
+- Slice done: focused tests pass. Milestone done: CI green, readability audit, independent verification. CI runs clippy for the whole workspace with `-D warnings`; do not run `cargo clippy` or `cargo check` locally, except to repair a CI lint failure or for code that CI does not compile (232 local clippy runs in 7 days took 5 h and found 16 faults, 2027-01-01).
