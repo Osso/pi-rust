@@ -29,6 +29,14 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] `answer_question` answers only an open question: one the child sent with `ask_questions` under that requestId and that has no answer yet. An unknown or already answered requestId fails with `Could not answer <agentId>: no open question has requestId <requestId>; it is unknown or already answered`, and the child receives nothing (QA r145 EEC F1/F2; `question_relay::answer_question_rejects_a_request_the_child_never_asked`, `question_relay::answer_question_rejects_a_second_answer_without_internal_paths`).
 - [x] `send_agent_message` to a direct child that waits in a blocking `ask_questions` fails with `Could not send agent message to <agentId>: agent is waiting on ask_questions requestId <requestId>; use answer_question with agentId "<agentId>" and requestId "<requestId>".` and queues nothing. A blocked child wakes only on `answer_question`, so an ordinary message would wait unread. A nonblocking open question does not block messages (user decision 2026-12-15; `agents_core_runtime::part_3::send_agent_message_rejects_child_blocked_on_ask_questions_and_allows_nonblocking`).
 
+### Drain failures
+
+- [x] A failed automatic mail check during a prompt or after a tool result must not fail the prompt or interrupt the turn. If receipt acceptance fails, leave the mail pending for retry and do not queue it for steering.
+- [ ] When an automatic mail check after a tool result, before the next model call in a restricted session, or after a successful prompt returns an error, report it as an `extension_error` with event `runtime_mailbox`. A wake or poll logs a returned drain error instead.
+- [x] An explicit `drain_runtime_coordination()` call must return a drain failure to its caller. A failed delivery before acceptance must leave the mail pending for retry.
+
+### Tool interface
+
 - [x] Expose the exact body/toHost schemas, descriptions and guidelines
 - [x] For a successful cross-session `send_agent_message` to `toAgentId: "main"`, return `Sent.` for a local target or `Queued message for relay to <host>.` for a remote target. Do not repeat the supplied session ID in either receipt. A receipt confirms acceptance for enqueue or relay, not delivery or that the recipient read the message. Errors and delivery rules do not change.
 - [x] Check for caller-eligible pending runtime messages without claiming them
@@ -50,6 +58,8 @@ These model tools send messages to local or remote agents and their parent sessi
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs::failed_mail_receipt_does_not_steer_or_interrupt_a_tool_turn` — the prompt succeeds, the mail stays pending without steering, and a later drain delivers it.
+- `crates/pi-coding-agent/tests/agent_session_runtime_mailbox_delivery.rs::mailbox_interceptor_failure_releases_unaccepted_claim` — an explicit drain returns the error and leaves the mail pending.
 - `tests/question_relay.rs::mailbox_body_and_remote_host_are_literal_and_unknown_local_sessions_are_rejected`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::mailbox_registration_includes_question_relay_tools`
 - `crates/pi-coding-agent/tests/agents_core_runtime.rs::attached_parent_contact_uses_runtime_parent_identity_not_legacy_header`
