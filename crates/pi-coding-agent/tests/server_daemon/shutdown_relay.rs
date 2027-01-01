@@ -204,13 +204,28 @@ async fn a_clean_stop_is_announced_and_a_kill_is_not() {
     let mut spoke_server = spoke.start("notice-spoke", "notice-hub", Some(&hub_runtime)).await;
     let online = daemon_event(&mut dashboard, status("online")).await;
     assert_eq!(online["machine"].get("stoppingAt"), None);
-    let mut client = tokio::io::BufReader::new(UnixStream::connect(spoke.socket()).await.unwrap());
-    client
-        .get_mut()
+    // Pi Desktop reads the local daemon through this connector.
+    let mut connector = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(["server", "--stdio"])
+        .env("XDG_RUNTIME_DIR", spoke.path("runtime"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut client = tokio::io::BufReader::new(connector.stdout.take().unwrap());
+    let mut client_input = connector.stdin.take().unwrap();
+    client_input
         .write_all(b"{\"id\":\"sessions\",\"type\":\"list_sessions\"}\n")
         .await
         .unwrap();
-    daemon_event(&mut client, |frame| frame["id"] == "sessions").await;
+    assert_eq!(
+        read_socket_frame(&mut client)
+            .await
+            .get("id")
+            .and_then(JsValue::as_string),
+        Some(&"sessions".into())
+    );
     stop_server(&mut spoke_server, &spoke.socket()).await;
     let mut rest = String::new();
     client.read_to_string(&mut rest).await.unwrap();

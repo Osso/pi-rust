@@ -838,7 +838,7 @@ async fn stop_daemon_during_restore(fixture: &RealDaemonFixture, id: &str) {
     assert!(outcome.starts_with(&prefix), "{outcome}");
 }
 
-/// A hub connector that, on SIGTERM, touches `connector.stopping` and stalls until `connector.release` exists.
+/// A hub connector that, when its stdin ends or on SIGTERM, touches `connector.stopping` and stalls until `connector.release` exists.
 fn write_stalling_hub_connector(fixture: &RealDaemonFixture) -> std::path::PathBuf {
     let connector = fixture.path("stalling-connector");
     std::fs::write(
@@ -858,6 +858,7 @@ signal.signal(signal.SIGTERM, stall)
 (work / 'connector.started').touch()
 for _ in sys.stdin:
     pass
+stall()
 ",
     )
     .unwrap();
