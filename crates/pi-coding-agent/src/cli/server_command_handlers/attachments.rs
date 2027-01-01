@@ -155,6 +155,13 @@ pub(super) async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(Js
     );
     let messages = crate::cli::server_worker::attach_messages(worker).await?;
     insert_attach_snapshot_data(&mut snapshot, "get_messages", messages.frame);
+    if let Some(queue) = snapshot
+        .get_mut("get_messages")
+        .and_then(JsValue::as_object_mut)
+        .and_then(|data| data.shift_remove("queueUpdate"))
+    {
+        snapshot.insert("queueUpdate".into(), queue);
+    }
     snapshot.insert("pending_dialogs".into(), JsValue::Array(messages.pending_dialogs));
     insert_attach_snapshot_data(
         &mut snapshot,

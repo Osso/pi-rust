@@ -129,7 +129,14 @@ pub(super) fn dispatch_query(
             text: session.get_last_assistant_text(),
         })
         .expect("text must serialize"),
-        "get_messages" => crate::modes::rpc::rpc_messages::rpc_messages(session)?,
+        "get_messages" => {
+            let mut data = crate::modes::rpc::rpc_messages::rpc_messages(session)?;
+            if command.get("includeQueue").and_then(JsValue::as_bool) == Some(true) {
+                data["queueUpdate"] = js_json::to_value(&session.queue_update())
+                    .map_err(|error| CallbackError::new(error.to_string()))?;
+            }
+            data
+        }
         "get_commands" => pi_js_compat::js_json!({"commands":collect_commands(session)}),
         _ => unreachable!("query dispatch is selected above"),
     };

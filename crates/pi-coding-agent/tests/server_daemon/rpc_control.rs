@@ -471,6 +471,52 @@ async fn repin5_rpc_steering_wakes_real_wait_agent() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn restored_automatic_follow_up_reaches_a_waiting_parent_before_its_child_finishes() {
+    const ALERT: &str = "[Project disk quota] Automatic message, not from the user.";
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let (parent, child, _) = spawn_parallel_worker(&provider, &mut client, &session).await;
+    reply_with_tool(parent, "pending-wait", "wait_agent", json!({}), None).await;
+    daemon_event(&mut client, |frame| {
+        frame["event"]["toolCallId"] == "pending-wait" && frame["event"]["type"] == "tool_execution_start"
+    })
+    .await;
+    // Before automatic daemon messages steered, this was the saved follow-up shape.
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"follow_up","automatic":true,"message":ALERT}),
+    )
+    .await;
+    let state = worker_rpc(&mut client, &session, json!({"type":"get_state"})).await;
+    assert_eq!(state["pendingMessageCount"], 1);
+    crash_fixture_worker(&fixture, &session);
+    drop((child, client));
+    fixture.stop(&mut server).await;
+
+    let (mut server, mut client) = fixture.start().await;
+    let restored = attach_restored_session(&mut client, &session).await;
+    let (first, context) = provider.request().await;
+    let (_other, context) = if count_user_text(&context, CHILD_PROMPT) == 0 {
+        (None, context)
+    } else {
+        let (other, context) = provider.request().await;
+        (Some(other), context)
+    };
+    assert_eq!(count_user_text(&context, ALERT), 1, "{context}");
+    assert!(
+        context.to_string().contains("Woken after supervisor steering."),
+        "{context}"
+    );
+    let state = worker_rpc(&mut client, &restored, json!({"type":"get_state"})).await;
+    assert_eq!(state["pendingMessageCount"], 0);
+    drop((first, client));
+    fixture.stop(&mut server).await;
+}
+
 pub(super) fn crash_fixture_worker(fixture: &RealDaemonFixture, session: &serde_json::Value) {
     use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
     use rustix::process::{Pid, Signal, kill_process};

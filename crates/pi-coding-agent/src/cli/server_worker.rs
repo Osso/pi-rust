@@ -464,7 +464,10 @@ pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObj
 }
 
 pub(super) async fn attach_messages(worker: &SharedWorker) -> Result<WorkerReply, JsString> {
-    let command = JsObject::from([("type".into(), JsValue::String("get_messages".into()))]);
+    let command = JsObject::from([
+        ("type".into(), JsValue::String("get_messages".into())),
+        ("includeQueue".into(), JsValue::Bool(true)),
+    ]);
     send_rpc_command(worker, command, RpcMode::AttachMessages).await
 }
 

@@ -154,7 +154,15 @@ async fn accepted_messages_reach_the_model_after_a_daemon_restart() {
     let session = start_controlled_session(&fixture, &mut client).await;
     queue_trigger_during_tool(&mut client, &session, &provider).await;
 
+    let attach = json!({"id":"queue","type":"attach_session","sessionId":session["sessionId"],"mode":"control"});
+    let before = daemon_data(daemon_request(&mut client, attach.clone()).await);
+    let queue = &before["snapshot"]["queueUpdate"];
+    assert_eq!(queue["followUp"], json!([TRIGGER]));
+    assert!(queue["followUpSentAtMs"][0].as_i64().unwrap() > 0);
+    assert_eq!(queue["steeringSentAtMs"], json!([]));
     let (mut server, mut client, _) = restart_daemon(&fixture, &mut server, &session).await;
+    let after = daemon_data(daemon_request(&mut client, attach).await);
+    assert_eq!(&after["snapshot"]["queueUpdate"], queue);
     let question = wait_for_listed_question(&mut client, "open-tool").await;
     let answer =
         json!({"id":"answer","type":"answer_question","questionId":question["questionId"],"answers":{QUESTION:"Yes"}});

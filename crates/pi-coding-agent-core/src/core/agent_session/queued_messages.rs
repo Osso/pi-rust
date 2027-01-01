@@ -76,7 +76,10 @@ impl AgentSession {
         for data in saved {
             let message = data.get("message").cloned().unwrap_or(JsValue::Null);
             match pi_js_compat::js_json::from_value::<AgentMessage>(&message) {
-                Ok(message) => self.enqueue_user_message(message, saved_behavior(&data)),
+                Ok(message) => {
+                    let behavior = saved_behavior(&data, &message);
+                    self.enqueue_user_message(message, behavior);
+                }
                 Err(cause) => eprintln!("Could not restore a queued message: {cause}"),
             }
         }
@@ -148,7 +151,11 @@ fn behavior_name(behavior: StreamingBehavior) -> &'static str {
     }
 }
 
-fn saved_behavior(data: &JsValue) -> StreamingBehavior {
+fn saved_behavior(data: &JsValue, message: &AgentMessage) -> StreamingBehavior {
+    // Older daemon alerts were saved as extension follow-ups. A restored wait can run indefinitely.
+    if matches!(message, AgentMessage::User(user) if user.input_source == Some(InputSource::Extension)) {
+        return StreamingBehavior::Steer;
+    }
     if data.get("behavior").and_then(JsValue::as_string) == Some(&"followUp".into()) {
         StreamingBehavior::FollowUp
     } else {
