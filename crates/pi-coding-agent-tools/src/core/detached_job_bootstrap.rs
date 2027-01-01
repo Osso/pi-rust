@@ -233,7 +233,25 @@ fn open_shared_output_file(stdout_path: &JsString, stderr_path: &JsString) -> Re
 pub fn persist_payload_identity(path: &JsString, pid: u32) -> Result<(), DetachedPayloadError> {
     let identity = read_payload_process_identity(pid)
         .map_err(|source| io::Error::other(crate::core::extensions::types::HandlerError::new(source.message)))?;
-    write_identity_file(path, &identity)
+    write_identity_file(path, &identity)?;
+    #[cfg(target_os = "linux")]
+    if let Err(error) = prefer_payload_for_oom(pid) {
+        eprintln!("Could not set the memory kill preference for tool process {pid}: {error}");
+    }
+    Ok(())
+}
+
+/// Prefer the tool over its result collector and session worker under memory pressure.
+#[cfg(target_os = "linux")]
+fn prefer_payload_for_oom(pid: u32) -> io::Result<()> {
+    const TOOL_SCORE: i32 = 500;
+    let path = format!("/proc/{pid}/oom_score_adj");
+    let current = std::fs::read_to_string(&path)?;
+    let score = current.trim().parse::<i32>().map_err(io::Error::other)?;
+    if score < TOOL_SCORE {
+        std::fs::write(path, TOOL_SCORE.to_string())?;
+    }
+    Ok(())
 }
 
 fn write_identity_file(path: &JsString, identity: &PayloadProcessIdentity) -> Result<(), DetachedPayloadError> {

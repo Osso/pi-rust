@@ -95,7 +95,14 @@ async fn persists_identity_before_releasing_payload_with_direct_artifact_descrip
         "setsid must make the payload a session leader"
     );
 
+    let parent_score = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
     payload.persist_identity().expect("identity must persist");
+    let child_score = fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap();
+    assert_eq!(
+        child_score.trim().parse::<i32>().unwrap(),
+        parent_score.trim().parse::<i32>().unwrap().max(500)
+    );
+    assert_eq!(fs::read_to_string("/proc/self/oom_score_adj").unwrap(), parent_score);
     let identity: serde_json::Value = serde_json::from_str(&fs::read_to_string(fixture.identity()).unwrap()).unwrap();
     assert_eq!(identity["pid"], pid);
     assert_eq!(identity["pgid"], pid);
