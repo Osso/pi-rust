@@ -7,7 +7,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 ### Response parsing
 - [x] Parse advisory responses from direct JSON objects, JSON strings and text blocks. Preserve raw UTF-16 answer values.
 - [x] Parse other response kinds, including JSON strings and the first non-empty text block. Preserve response fields and arbitrary question keys. A goal-review `continue` always means the generic continuation.
-- [x] Accept question answers only when they cover every retained distinct question once, with a nonblank answer and reason. A repeated question is answered once and cannot make room for an unrequested answer. Accept escalation and error only with a nonblank reason.
+- [x] Accept question answers only when they cover every retained distinct question once, with a nonblank answer and reason. A repeated question is answered once and cannot make room for an unrequested answer. Accept escalation and error only with a nonblank reason. Keep this validation in the service even after the [hosted session tool gate](supervisor-session.md#what-it-must-do) checks the response.
 
 ### Request policy and prompt
 - [x] Review goals only at idle and completion. The Supervisor cannot set or rewrite an objective.
