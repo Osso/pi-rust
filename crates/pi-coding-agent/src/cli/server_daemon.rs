@@ -80,6 +80,8 @@ pub(in crate::cli) mod scheduled_resume;
 pub(crate) use idle_unload::wakeable_main;
 pub(crate) use idle_unload::{ensure_session_loaded, idle_unloaded_main, lock_session_activity, unload_manual};
 #[cfg(target_os = "linux")]
+mod project_cli;
+#[cfg(target_os = "linux")]
 pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]
 pub(super) mod project_models;
@@ -127,6 +129,10 @@ pub async fn handle_server_command(
 ) -> Option<i32> {
     if args.first().map(String::as_str) != Some("server") {
         return None;
+    }
+    #[cfg(target_os = "linux")]
+    if args.get(1).is_some_and(|arg| arg == "project") {
+        return Some(project_cli::run(&args[2..]).await);
     }
     #[cfg(target_os = "linux")]
     let capability = match super::server_capability_cli::run(args).await {
