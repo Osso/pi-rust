@@ -800,6 +800,112 @@ async fn mixed_end_turn_runs_sibling_and_requires_a_standalone_retry() {
     fixture.session.dispose();
 }
 
+/// A tool under any name that returns "sent" or fails.
+struct SendTool {
+    name: &'static str,
+    fails: bool,
+}
+
+impl pi_agent_core::agent::types::AgentTool for SendTool {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> JsString {
+        "Send a message".into()
+    }
+
+    fn parameters(&self) -> &serde_json::Value {
+        static PARAMETERS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+        PARAMETERS.get_or_init(|| json!({"type": "object", "properties": {}}))
+    }
+
+    fn label(&self) -> JsString {
+        self.name.into()
+    }
+
+    fn execute(
+        &self,
+        _tool_call_id: String,
+        _params: pi_js_compat::js_json::JsValue,
+        _signal: Option<pi_js_compat::abort::AbortSignal>,
+        _on_update: pi_agent_core::agent::types::AgentToolUpdateCallback,
+        _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
+    ) -> pi_ai::request::BoxFuture<
+        'static,
+        Result<pi_agent_core::agent::types::AgentToolResult, pi_agent_core::agent::types::ToolError>,
+    > {
+        let fails = self.fails;
+        Box::pin(async move {
+            if fails {
+                return Err(pi_agent_core::agent::types::ToolError::new("not sent"));
+            }
+            Ok(pi_agent_core::agent::types::AgentToolResult::text("sent"))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_child_report_and_end_turn_share_one_response() {
+    for (child, name, fails, ends) in [
+        (true, "contact_parent", false, true),
+        (true, "send_agent_message", false, true),
+        (true, "contact_parent", true, false),
+        (true, "echo", false, false),
+        (false, "send_agent_message", false, false),
+    ] {
+        assert_eq!(
+            sent_message_ends_turn(child, SendTool { name, fails }).await,
+            ends,
+            "child {child}, tool {name}, fails {fails}"
+        );
+    }
+}
+
+/// Whether a response with the tool call and `end_turn` ends the turn without another request.
+async fn sent_message_ends_turn(child: bool, tool: SendTool) -> bool {
+    use pi_ai::providers::faux::{faux_text, faux_tool_call};
+    use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    store
+        .publish_lifecycle_coordinator_snapshot(&running_agent("child-agent"))
+        .unwrap();
+    let overrides = FixtureOverrides {
+        multi_agent: child.then(|| (store, "child-agent".to_owned())),
+        ..Default::default()
+    };
+    let call = faux_tool_call(tool.name, Default::default(), Some("send".to_owned()));
+    let fixture = fixture_with_multi_agent(Default::default(), vec![Arc::new(tool)], None, None, overrides).await;
+    let tool_use = FauxAssistantMessageOptions {
+        stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+        ..Default::default()
+    };
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![faux_text("Report"), call, end_turn_tool_call("mixed-end")],
+            tool_use.clone(),
+        )
+        .into(),
+        faux_assistant_message(vec![end_turn_tool_call("standalone-end")], tool_use).into(),
+    ]);
+    fixture
+        .session
+        .prompt("Do the task", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let ended = fixture.faux.get_pending_response_count() == 1;
+    let messages = fixture.session.messages();
+    let mixed_end = messages
+        .iter()
+        .filter_map(AgentMessage::as_tool_result)
+        .find(|result| result.tool_call_id == "mixed-end")
+        .expect("end_turn result");
+    assert_eq!(mixed_end.is_error, !ended, "{:?}", mixed_end.content);
+    fixture.session.dispose();
+    ended
+}
+
 /// Prompts a session whose model sends a plain reply and then `end_turn`; returns the unused responses.
 async fn unused_responses_after_plain_reply(goal: Option<&str>, supervisor: &str, no_supervisor: bool) -> usize {
     let overrides = FixtureOverrides {

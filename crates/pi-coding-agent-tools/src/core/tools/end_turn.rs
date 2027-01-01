@@ -29,7 +29,7 @@ pub const NARRATED_REPLY_ERROR: &str = "Cannot end the main turn: your last repl
 pub const PROMPT_GUIDELINES: [&str; 4] = [
     "Keep working until the user's request is fully handled. end_turn stops all work until the next message, so call it only when the request is done, you need a user decision, or a real blocker remains. A status update, one finished step, or a step left to the user that your own tools can do is not a reason to call it.",
     "In a main session, a message without a tool call also ends the turn. Write the final reply that way, without end_turn; while work remains, put any progress note in the same message as the next tool call.",
-    "Call end_turn alone after checking other tool results. Provide one concise, non-empty reason.",
+    "Call end_turn alone after checking other tool results; a sub-agent can put it after contact_parent or send_agent_message in the same response. Provide one concise, non-empty reason.",
     "Private thinking is never shown to the user; put any reply to the user in assistant text.",
 ];
 

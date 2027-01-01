@@ -169,6 +169,29 @@ fn a_missing_terminal_result_cannot_use_a_success_from_an_earlier_batch() {
 }
 
 #[test]
+fn a_sent_message_with_end_turn_continues_only_when_the_message_failed() {
+    for failed in [false, true] {
+        let messages = [
+            user_message("Do the task"),
+            assistant_message(
+                vec![
+                    tool_call("report", "contact_parent", json!({"body": "Done"})),
+                    end_turn_call(),
+                ],
+                StopReason::ToolUse,
+            ),
+            tool_result("report", "contact_parent", "Contacted parent.", failed),
+            tool_result("call-1", "end_turn", "Turn ended: done", failed),
+        ];
+        assert_eq!(
+            should_continue_interrupted_session(&messages),
+            failed,
+            "failed {failed}"
+        );
+    }
+}
+
+#[test]
 fn a_supervisor_response_mixed_with_an_ordinary_tool_continues() {
     let messages = [
         user_message("Review the goal"),

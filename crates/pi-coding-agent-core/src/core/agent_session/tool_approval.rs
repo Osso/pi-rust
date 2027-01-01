@@ -47,12 +47,36 @@ impl AgentSession {
         })
     }
 
+    /// A child agent can send its report and end its turn in one response.
+    fn child_sends_then_ends_turn(&self, message: &AssistantMessage) -> bool {
+        self.inner.multi_agent_agent_id.is_some() && sends_then_ends_turn(&assistant_tool_calls(message))
+    }
+
+    /// The model must still see a message that was not sent.
+    fn ends_child_turn_after_sent_messages(&self, context: &BeforeToolCallContext) -> bool {
+        if context.restored || !self.child_sends_then_ends_turn(&context.assistant_message) {
+            return false;
+        }
+        let messages = self.messages();
+        assistant_tool_calls(&context.assistant_message)
+            .iter()
+            .filter(|call| is_message_send(call))
+            .all(|call| {
+                messages.iter().rev().any(|message| {
+                    matches!(message, AgentMessage::ToolResult(result) if result.tool_call_id == call.id && !result.is_error)
+                })
+            })
+    }
+
     pub(super) async fn before_tool_call(
         &self,
         context: BeforeToolCallContext,
     ) -> Result<Option<BeforeToolCallResult>, AgentError> {
         self.clear_thinking_phase_deadline();
-        if context.tool_call.name == "end_turn" && !is_standalone_call(&context) {
+        if context.tool_call.name == "end_turn"
+            && !is_standalone_call(&context)
+            && !self.ends_child_turn_after_sent_messages(&context)
+        {
             return Ok(Some(BeforeToolCallResult {
                 block: Some(true),
                 reason: Some("Turn still active. Check the other tool results. Call end_turn alone when ready.".into()),
@@ -470,12 +494,24 @@ impl AgentSession {
         } else {
             None
         };
-        let hook_result = hook_result?;
+        let is_error = hook_result
+            .as_ref()
+            .and_then(|result| result.is_error)
+            .unwrap_or(context.is_error);
+        // The loop stops only when each result of the batch asks for it.
+        let terminate = (!is_error
+            && is_message_send(&context.tool_call)
+            && self.child_sends_then_ends_turn(&context.assistant_message))
+        .then_some(true);
+        if hook_result.is_none() && terminate.is_none() {
+            return None;
+        }
+        let (content, details) = hook_result.map_or((None, None), |result| (result.content, result.details));
         Some(AfterToolCallResult {
-            content: hook_result.content,
-            details: hook_result.details,
-            is_error: hook_result.is_error.or(Some(context.is_error)),
-            terminate: None,
+            content,
+            details,
+            is_error: Some(is_error),
+            terminate,
         })
     }
 

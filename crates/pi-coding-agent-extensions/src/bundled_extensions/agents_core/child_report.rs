@@ -10,7 +10,7 @@ use pi_js_compat::js_json::{JsString, JsValue};
 use crate::core::end_turn_public_text::{find_messages_after_latest_user_prompt, has_public_assistant_text};
 use crate::core::extensions::types::{ExtensionContext, HandlerError, ToolDefinition};
 
-pub const CHILD_REPORT_GUIDELINE: &str = "Write your report for the current task as a message without a tool call; that message ends the turn, without end_turn. While work remains, put any progress note in the same message as the next tool call. Call end_turn only after a public report or a successful contact_parent. Private thinking and the end_turn reason are not reports.";
+pub const CHILD_REPORT_GUIDELINE: &str = "Write your report for the current task as a message without a tool call; that message ends the turn, without end_turn. While work remains, put any progress note in the same message as the next tool call. Call end_turn only after a public report or contact_parent. If you send the report with contact_parent, write no closing text: call end_turn as the last call of the same response. Private thinking and the end_turn reason are not reports.";
 pub const MISSING_CHILD_REPORT_ERROR: &str = "Cannot end child turn without a current-task report. Write the report as public assistant text or successfully send a nonblank body with contact_parent, then call end_turn again.";
 pub const MISSING_CHILD_RESPONSE_ERROR: &str = "Cannot complete child task without a current-task report. Write the report as public assistant text or successfully send a nonblank body with contact_parent before completing.";
 
@@ -95,7 +95,7 @@ fn is_successful_parent_report(details: Option<&JsValue>) -> bool {
     )
 }
 
-const FOREMAN_GUIDELINE: &str = "You are a foreman. The parent's spawn prompt is your goal, including its scope, completion criteria and verification. Within that scope you may push, merge, deploy and restart services. You may spawn any type except foreman. Keep working while you can. Use end_turn to wait for child results or mail. When complete or blocked, send evidence or the blocker via contact_parent before end_turn. Only the parent can finish your assignment with close_agent.";
+const FOREMAN_GUIDELINE: &str = "You are a foreman. The parent's spawn prompt is your goal, including its scope, completion criteria and verification. Within that scope you may push, merge, deploy and restart services. You may spawn any type except foreman. Keep working while you can. Use end_turn to wait for child results or mail. When complete or blocked, send evidence or the blocker via contact_parent and call end_turn as the last call of the same response. Only the parent can finish your assignment with close_agent.";
 
 pub fn create_foreman_end_turn_tool_definition() -> ToolDefinition {
     let mut definition = checked_end_turn(
@@ -121,8 +121,9 @@ fn can_wait_for_foreman_work(ctx: &ExtensionContext) -> Result<bool, HandlerErro
 }
 
 /// Messages since the latest successful end_turn that was followed by new work.
-/// A batch of contact_parent plus end_turn does not stop the agent loop, so the model may
-/// narrate and call end_turn again; such work-free segments must not demand another report.
+/// Sessions saved before 2027-01-02 can hold a batch of contact_parent plus end_turn that did not
+/// stop the loop, then narration and another end_turn; such work-free segments must not demand
+/// another report.
 fn report_window(messages: &[AgentMessage]) -> &[AgentMessage] {
     let mut end = messages.len();
     loop {

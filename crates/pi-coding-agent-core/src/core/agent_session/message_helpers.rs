@@ -137,6 +137,20 @@ pub(super) fn assistant_tool_calls(message: &AssistantMessage) -> Vec<&AgentTool
         .collect()
 }
 
+/// Tools that only send a message: a successful result holds nothing the model must read.
+const MESSAGE_SEND_TOOL_NAMES: [&str; 2] = ["contact_parent", "send_agent_message"];
+
+pub(super) fn is_message_send(call: &AgentToolCall) -> bool {
+    MESSAGE_SEND_TOOL_NAMES.contains(&call.name.as_str())
+}
+
+/// Whether the batch ends with its only `end_turn` and every call before it only sends a message.
+pub(super) fn sends_then_ends_turn(tool_calls: &[&AgentToolCall]) -> bool {
+    tool_calls
+        .split_last()
+        .is_some_and(|(last, sends)| last.name == "end_turn" && sends.iter().all(|call| is_message_send(call)))
+}
+
 fn is_completed_terminal_tool_batch(results: &[AgentMessage], tool_calls: &[&AgentToolCall]) -> bool {
     if tool_calls.is_empty() {
         return false;
@@ -145,13 +159,16 @@ fn is_completed_terminal_tool_batch(results: &[AgentMessage], tool_calls: &[&Age
         AgentMessage::ToolResult(result) if !result.is_error => Some(result),
         _ => None,
     });
-    tool_calls.iter().all(|call| {
-        let ends_turn = matches!(call.name.as_str(), "end_turn" | SUPERVISOR_RESPONSE_TOOL_NAME);
-        ends_turn
-            && successful_results
+    let ends_turn = sends_then_ends_turn(tool_calls)
+        || tool_calls
+            .iter()
+            .all(|call| matches!(call.name.as_str(), "end_turn" | SUPERVISOR_RESPONSE_TOOL_NAME));
+    ends_turn
+        && tool_calls.iter().all(|call| {
+            successful_results
                 .clone()
                 .any(|result| result.tool_call_id == call.id && result.tool_name == call.name)
-    })
+        })
 }
 
 /// Messages before the trailing hidden context and self-restart markers, or `Break(true)` when a
