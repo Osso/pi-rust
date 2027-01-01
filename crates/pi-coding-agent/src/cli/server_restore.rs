@@ -204,8 +204,15 @@ pub struct RestoringSessions {
     pending: Mutex<std::collections::HashMap<JsString, Option<tokio::sync::OwnedSemaphorePermit>>>,
     finished: tokio::sync::Notify,
     #[cfg(target_os = "linux")]
-    pub(super) parked: Mutex<std::collections::HashMap<String, Vec<super::server_command::RestartRequest>>>,
+    pub(super) parked: Mutex<std::collections::HashMap<String, ParkedProject>>,
     start_errors: Mutex<std::collections::HashMap<JsString, JsString>>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(super) struct ParkedProject {
+    pub requests: Vec<super::server_command::RestartRequest>,
+    pub stopping: bool,
 }
 
 impl RestoringSessions {

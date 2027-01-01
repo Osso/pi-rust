@@ -1767,6 +1767,36 @@ async fn managed_listing_tracks_worker_name_changes_and_private_resume_state() {
 }
 
 #[tokio::test]
+async fn simultaneous_project_stops_cannot_report_success_before_listener_retirement() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut first) = start(&fixture).await;
+    let second = Client::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    daemon_data(
+        daemon_request(
+            &mut first,
+            json!({"type":"start_session","id":"project","projectId":"demo"}),
+        )
+        .await,
+    );
+    let frame = json!({"type":"stop_project_workers","id":"stop","projectId":"demo"});
+    let fixture_ref = &fixture;
+    let stop = |mut client: Client, request| async move {
+        let reply = daemon_request(&mut client, request).await;
+        if reply["success"] == true {
+            assert!(fixture_ref.path("listener.retired").exists());
+        }
+        reply
+    };
+    let (a, b) = tokio::join!(stop(first, frame.clone()), stop(second, frame));
+    assert!(a["data"]["workers"] == 1 || b["data"]["workers"] == 1);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn project_maintenance_preserves_the_owned_transcript() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start(&fixture).await;

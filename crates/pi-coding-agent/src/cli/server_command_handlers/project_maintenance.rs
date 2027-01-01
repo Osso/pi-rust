@@ -37,17 +37,24 @@ pub(super) async fn dispatch(context: &CommandContext<'_>, remote: bool) -> bool
     true
 }
 
-fn park_workers(state: &ServerState, project: &str) -> Vec<(JsString, Arc<WorkerProcess>)> {
+type StoppingWorker = (JsString, Arc<WorkerProcess>);
+
+fn park_workers(state: &ServerState, project: &str) -> Result<Vec<StoppingWorker>, String> {
     let mut processes = Vec::new();
     let mut workers = state.workers.lock().expect("server worker map lock");
     let mut parked = state.restoring.parked.lock().expect("parked workers lock");
+    let batch = parked.entry(project.to_owned()).or_default();
+    if batch.stopping {
+        return Err(format!("Workers of {project} are still stopping"));
+    }
+    batch.stopping = true;
     workers.retain(|id, worker| {
         let mut worker = worker.lock().expect("worker state lock");
         if !worker.project_worker || project_location(&worker.cwd).is_none_or(|(name, _)| name != project) {
             return true;
         }
         if let Some(file) = worker.session_path.clone() {
-            parked.entry(project.to_owned()).or_default().push(RestartRequest {
+            batch.requests.push(RestartRequest {
                 session_id: id.clone(),
                 cwd: worker.cwd.clone(),
                 project_file: Some(file),
@@ -60,19 +67,28 @@ fn park_workers(state: &ServerState, project: &str) -> Vec<(JsString, Arc<Worker
         }
         false
     });
-    processes
+    Ok(processes)
 }
 
 async fn stop_workers(state: &ServerState, project: &str) -> Result<usize, String> {
     let processes = {
         let _activity = crate::cli::server_daemon::lock_session_activity().await;
-        park_workers(state, project)
+        park_workers(state, project)?
     };
     let count = processes.len();
     let exits = processes
         .into_iter()
         .map(|(id, child)| async move { (id, child.wait_exit().await) });
     let results = futures_util::future::join_all(exits).await;
+    if let Some(batch) = state
+        .restoring
+        .parked
+        .lock()
+        .expect("parked workers lock")
+        .get_mut(project)
+    {
+        batch.stopping = false;
+    }
     (state.publish_updates)();
     for (id, status) in results {
         if !status.is_some_and(|exit| exit.success()) {
@@ -89,11 +105,11 @@ async fn stop_workers(state: &ServerState, project: &str) -> Result<usize, Strin
 fn resume_workers(state: &ServerState, project: &str) -> Result<usize, String> {
     let sender = state.crashed_sessions.as_ref().ok_or("Worker restarts are disabled")?;
     let mut parked = state.restoring.parked.lock().expect("parked workers lock");
-    let Some(requests) = parked.remove(project) else {
+    let Some(batch) = parked.remove(project) else {
         return Ok(0);
     };
-    let count = requests.len();
-    for request in requests {
+    let count = batch.requests.len();
+    for request in batch.requests {
         sender.send(request).map_err(|_| "Server is stopping")?;
     }
     Ok(count)
