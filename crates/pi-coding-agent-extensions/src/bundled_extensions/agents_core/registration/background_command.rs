@@ -231,18 +231,16 @@ fn notify_background_dispatch(
 ) {
     let ctx = ctx.clone();
     tokio::spawn(async move {
-        let agent = promise.await.unwrap_or_else(|error| {
-            crate::utils::uncaught::throw_callback_uncaught(pi_js_compat::callback_error::CallbackError::new(error))
-        });
-        // Notification failures propagate to the uncaught callback handler.
-        let ui = ctx
-            .ui()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error.into()));
-        ui.notify(
-            &format_agent_status(&agent),
-            Some(background_notification_level(&agent)),
-        )
-        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        let (message, level) = match promise.await {
+            Ok(agent) => (format_agent_status(&agent), background_notification_level(&agent)),
+            Err(error) => (
+                pi_js_compat::js_format!("Background job failed: {}", error),
+                NotifyType::Error,
+            ),
+        };
+        if let Err(error) = notify(&ctx, message, level) {
+            eprintln!("Could not report background job status: {error}");
+        }
     });
 }
 
