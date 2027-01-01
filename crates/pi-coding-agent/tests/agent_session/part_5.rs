@@ -134,6 +134,15 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
         })),
         faux_assistant_message("channel ack", FauxAssistantMessageOptions::default()).into(),
     ]);
+    let channel_queue = Arc::new(std::sync::Mutex::new(None));
+    let capture = Arc::clone(&channel_queue);
+    fixture.session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::QueueUpdate(update) = event
+            && !update.follow_up.is_empty()
+        {
+            *capture.lock().unwrap() = Some(update.clone());
+        }
+    }));
     let session = fixture.session.clone();
     let turn = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
     entered.notified().await;
@@ -148,14 +157,9 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
         },
     )
     .expect("post channel message");
-    fixture
-        .session
-        .drain_runtime_coordination()
-        .await
-        .expect("drain shared channel");
-    let queued = fixture.session.queue_update();
     release.notify_one();
     turn.await.unwrap().unwrap();
+    let queued = channel_queue.lock().unwrap().take().expect("queued channel update");
 
     let messages = fixture.session.messages();
     let custom = messages
