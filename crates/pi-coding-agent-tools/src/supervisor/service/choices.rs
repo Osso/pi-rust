@@ -49,22 +49,20 @@ pub(super) fn predictions(
         }
         _ => return None,
     };
-    choices.iter().any(Option::is_some).then_some(choices)
-}
-
-fn same_topic(current: &JsValue, previous: &JsValue) -> bool {
-    ["question", "header"].iter().any(|key| {
-        let text = current.get(key).and_then(JsValue::as_string);
-        text.is_some_and(|s| !s.trim().is_empty()) && text == previous.get(key).and_then(JsValue::as_string)
-    })
+    let supplied = matches!(decision, SupervisorResponse::Escalate { .. }) || choices.iter().any(Option::is_some);
+    supplied.then_some(choices)
 }
 
 fn prior_choice(current: &JsValue, row: &RecentQuestionPrediction) -> Option<JsValue> {
     let (request, predictions) = row;
     let answers = request.response.as_ref()?.get("answers")?.as_object()?;
     let questions = request.payload.get("questions")?.as_array()?;
-    let (i, previous) = questions.iter().enumerate().find(|(_, q)| same_topic(current, q))?;
-    let entry = answers.get(previous.get("question")?.as_string()?)?;
+    let text = current.get("question")?.as_string().filter(|s| !s.trim().is_empty())?;
+    let entry = answers.get(text)?;
+    let (i, previous) = questions
+        .iter()
+        .enumerate()
+        .find(|(_, q)| q.get("question").and_then(JsValue::as_string) == Some(text))?;
     let label = entry.get("answer")?.as_string()?;
     let chosen = answer_index(previous, label)?;
     let current_index = answer_index(current, label)?;

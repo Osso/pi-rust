@@ -120,16 +120,36 @@ async fn escalation_keeps_prediction_out_of_reply_and_learns_reordered_user_choi
     .unwrap();
     tokio::time::sleep(Duration::from_millis(2)).await;
     fixture.request = post_choice(&fixture.database, "Next format?", ["CSV", "XML"]);
+    fixture
+        .run(Arc::new(|prompt, _| {
+            Box::pin(async move {
+                assert!(!prompt.to_utf8().unwrap().contains("choiceHistory"));
+                Ok(json!({"kind":"escalate","reason":"User preference","predictions":[-1]}))
+            })
+        }))
+        .await
+        .unwrap();
+    answer_escalated_question(
+        &fixture.database,
+        fixture.request.id,
+        json!({"Next format?":"XML"}).as_object().unwrap(),
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    fixture.request = post_choice(&fixture.database, "First format?", ["CSV", "XML"]);
     let history = recent_question_predictions(&fixture.database, &fixture.request).unwrap();
-    assert_eq!(history[0].1, Some(vec![Some(1)]));
+    assert_eq!(history[0].1, Some(vec![None]));
+    assert_eq!(history[1].1, Some(vec![Some(1)]));
     fixture
         .run(Arc::new(|prompt, _| {
             Box::pin(async move {
                 let text = prompt.to_utf8().unwrap();
                 assert!(text.contains("\"previousUserChoiceInCurrentOptions\": 1"));
                 assert!(text.contains("\"previousPredictionMatched\": false"));
-                assert!(!text.contains("First format?"));
-                Ok(json!({"kind":"answer","answers":{"Next format?":{"answer":"CSV","reason":"same format"}}}))
+                assert!(!text.contains("Next format?"));
+                Ok(json!({"kind":"answer","answers":{"First format?":{"answer":"CSV","reason":"same format"}}}))
             })
         }))
         .await
