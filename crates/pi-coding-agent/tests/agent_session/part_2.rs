@@ -419,6 +419,53 @@ async fn queue_update_keeps_duplicate_timestamps_after_restore_and_relocation() 
 }
 
 #[tokio::test]
+async fn starting_a_prompt_keeps_the_older_follow_up_with_the_same_text() {
+    use pi_coding_agent::core::session_history::QUEUED_MESSAGE_ENTRY;
+
+    let fixture = fixture().await;
+    let session_id = fixture.session.session_id();
+    let data = pi_js_compat::js_json!({
+        "sessionId": session_id,
+        "behavior": "followUp",
+        "message": {"role": "user", "content": "repeat", "timestamp": 100},
+    });
+    fixture
+        .session
+        .session_manager()
+        .append_custom_entry(&QUEUED_MESSAGE_ENTRY.into(), Some(data))
+        .unwrap();
+    assert!(fixture.session.take_opened_session_work().is_some());
+
+    let first_request_queue = Arc::new(std::sync::Mutex::new(None));
+    let capture = Arc::clone(&first_request_queue);
+    let session = fixture.session.clone();
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            *capture.lock().unwrap() = Some(session.queue_update());
+            Box::pin(async { Ok(faux_assistant_message("first", FauxAssistantMessageOptions::default())) })
+        })),
+        faux_assistant_message("second", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        fixture.session.prompt("repeat", PromptOptions::default()),
+    )
+    .await
+    .expect("prompt and follow-up finish")
+    .unwrap();
+    let queued = first_request_queue
+        .lock()
+        .unwrap()
+        .take()
+        .expect("first provider request");
+    assert_eq!(queued.follow_up, vec!["repeat"]);
+    assert_eq!(queued.follow_up_sent_at_ms, vec![Some(100)]);
+    assert!(fixture.session.queue_update().follow_up.is_empty());
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
+    fixture.session.dispose();
+}
+
+#[tokio::test]
 async fn prompt_while_streaming_requires_streaming_behavior() {
     let fixture = fixture().await;
     let gate = Arc::new(tokio::sync::Notify::new());

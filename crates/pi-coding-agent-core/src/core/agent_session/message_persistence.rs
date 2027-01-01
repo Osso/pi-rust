@@ -30,8 +30,11 @@ impl AgentSession {
                 self.inner.overflow_recovery_attempted.store(false, Ordering::SeqCst);
                 self.inner.length_recovery_attempted.store(false, Ordering::SeqCst);
                 let text = user_message_text(&user.content);
+                let sent_at_ms = timestamp_millis(user.timestamp);
+                let matches_user =
+                    |preview: &QueuedMessagePreview| preview.text == text && preview.sent_at_ms == sent_at_ms;
                 let mut steering = lock(&self.inner.steering_messages);
-                if let Some(index) = steering.iter().position(|message| message.text == text) {
+                if let Some(index) = steering.iter().position(matches_user) {
                     steering.remove(index);
                     drop(steering);
                     self.emit_queue_update();
@@ -39,7 +42,7 @@ impl AgentSession {
                 }
                 drop(steering);
                 let mut follow_ups = lock(&self.inner.follow_up_messages);
-                if let Some(index) = follow_ups.iter().position(|message| message.text == text) {
+                if let Some(index) = follow_ups.iter().position(matches_user) {
                     follow_ups.remove(index);
                     drop(follow_ups);
                     self.emit_queue_update();
