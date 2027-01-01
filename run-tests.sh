@@ -18,6 +18,10 @@ case "${1:-all}" in
 		if [[ -z ${PI_TEST_SANDBOX_DIR:-} ]]; then
 			prune_test_state
 		fi
+		# CI (.github/workflows/ci.yml) asks for one of eight parts in its last argument.
+		if [[ ${*: -2} =~ ^--partition\ slice:([1-8])/8$ ]]; then
+			exec python3 scripts/ci_test_part.py "${BASH_REMATCH[1]}" "${@:2:$#-3}"
+		fi
 		exec cargo nextest run --workspace --all-targets "${@:2}"
 		;;
 	*)

@@ -54,6 +54,8 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 `./run-tests.sh` defaults to `all`. It runs `cargo nextest run --workspace --all-targets`
 and passes through arguments after `all`, for example `./run-tests.sh all --locked`.
+With `--partition slice:N/8` as the last argument, as in CI, it runs part N of eight through
+`scripts/ci_test_part.py`, which builds only the test programs of that part.
 Unless `PI_TEST_SANDBOX_DIR` is set to a nonempty path, it first removes
 `pi-test-*` directories older than one day under `TMPDIR` (`/tmp` when `TMPDIR` is unset or empty).
 
