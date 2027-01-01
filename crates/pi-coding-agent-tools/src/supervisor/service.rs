@@ -302,6 +302,7 @@ fn read_request_prompt(input: &RunSupervisorRequestInput) -> Result<JsString, Co
     }
     let history = crate::core::session_control_db::recent_question_predictions(&input.control_db_path, request)?;
     let mut prompt_request = request.clone();
+    prompt_request.payload.shift_remove("choiceHistory");
     if let Some(feedback) = choices::feedback(request, &history) {
         prompt_request.payload.insert("choiceHistory".into(), feedback);
     }

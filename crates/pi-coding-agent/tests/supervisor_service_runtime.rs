@@ -73,7 +73,10 @@ impl Fixture {
 }
 
 fn post_choice(database: &JsString, question: &str, labels: [&str; 2]) -> SupervisorRequest {
-    let payload = json!({"questions":[{"header":"Output", "question":question,"options":[{"label":labels[0]},{"label":labels[1]}]}]});
+    let payload = json!({
+        "questions":[{"header":"Output", "question":question,"options":[{"label":labels[0]},{"label":labels[1]}]}],
+        "choiceHistory":[{"previousUserChoiceInCurrentOptions":2}]
+    });
     post_supervisor_request(
         database,
         &PostSupervisorRequestInput {
