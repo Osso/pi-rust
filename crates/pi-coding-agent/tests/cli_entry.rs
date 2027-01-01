@@ -143,6 +143,47 @@ async fn runner_failure_writes_a_private_runner_error_file() {
     }
 }
 
+const PANICKING_RUNNER_MANIFEST: &str = "PI_TEST_PANICKING_RUNNER_MANIFEST";
+
+struct PanickingHost;
+
+impl DetachedRunnerHost for PanickingHost {
+    fn run_bash<'a>(&'a self, _manifest_path: &'a JsString) -> BoxFuture<'a, Result<(), JsString>> {
+        Box::pin(async { panic!("bash runner broke") })
+    }
+
+    fn run_pyrun<'a>(&'a self, _manifest_path: &'a JsString) -> BoxFuture<'a, Result<(), JsString>> {
+        Box::pin(async { panic!("pyrun runner broke") })
+    }
+}
+
+/// Child process of `a_runner_panic_is_kept_in_the_runner_error_file`.
+#[tokio::test]
+async fn panicking_runner_child() {
+    let Ok(manifest) = std::env::var(PANICKING_RUNNER_MANIFEST) else {
+        return;
+    };
+    pi_coding_agent::utils::uncaught::install_uncaught_handler();
+    let _ = run_internal_detached_runner(&args(&[DETACHED_PYRUN_RUNNER_MODE, &manifest]), &PanickingHost).await;
+}
+
+#[test]
+fn a_runner_panic_is_kept_in_the_runner_error_file() {
+    let manifest = temp_dir("panic").join("launch.json");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "panicking_runner_child"])
+        .env(PANICKING_RUNNER_MANIFEST, &manifest)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        fs::read_to_string(format!("{}.runner-error", manifest.display())).unwrap(),
+        "Error: pyrun runner broke\n"
+    );
+}
+
 #[tokio::test]
 async fn runner_error_file_failures_use_the_node_open_error() {
     let dir = temp_dir("sidecar-dir");

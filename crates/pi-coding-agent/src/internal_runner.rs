@@ -6,9 +6,12 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::sync::Arc;
 
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+
+use crate::utils::uncaught::{format_uncaught, set_process_crash_handler};
 
 pub use pi_coding_agent_base::internal_runner::{
     BWRAP_FS_WORKER_MODE, DETACHED_BASH_RUNNER_MODE, DETACHED_PYRUN_RUNNER_MODE,
@@ -60,6 +63,8 @@ pub async fn run_internal_detached_runner(
         ));
     };
 
+    let error_path = format!("{manifest_path}.runner-error");
+    write_panic_to_runner_error(error_path.clone());
     let runner_manifest_path = JsString::from(manifest_path);
     let result = if mode == DETACHED_BASH_RUNNER_MODE {
         host.run_bash(&runner_manifest_path).await
@@ -72,7 +77,6 @@ pub async fn run_internal_detached_runner(
             runner_error: None,
         })),
         Err(message) => {
-            let error_path = format!("{manifest_path}.runner-error");
             write_runner_error(&error_path, &message)?;
             Ok(Some(InternalRunnerOutcome {
                 exit_code: Some(1),
@@ -80,6 +84,15 @@ pub async fn run_internal_detached_runner(
             }))
         }
     }
+}
+
+/// The runner has no stderr, so the text of a panic is kept only in the error file.
+fn write_panic_to_runner_error(error_path: String) {
+    set_process_crash_handler(Some(Arc::new(move |payload| {
+        if let Err(error) = write_runner_error(&error_path, &format_uncaught(payload)) {
+            eprintln!("Could not write {error_path}: {error}");
+        }
+    })));
 }
 
 /// `writeFileSync(path, message + "\n", { encoding: "utf8", mode: 0o600 })`.
