@@ -393,6 +393,7 @@ async fn forward(request: Request<Incoming>, authority: &str, uid: u32) -> Resul
     for name in [
         "content-type",
         "accept",
+        "user-agent",
         "anthropic-version",
         "anthropic-beta",
         "openai-beta",

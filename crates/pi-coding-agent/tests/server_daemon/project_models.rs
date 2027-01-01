@@ -113,7 +113,7 @@ async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
         .await
         .unwrap();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: pi-project.invalid\r\nContent-Type: application/json\r\nConnection: close\r\nX-Pi-Exclude-Provider: from-project\r\nAuthorization: Bearer {WORKER_KEY}\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST {path} HTTP/1.1\r\nHost: pi-project.invalid\r\nContent-Type: application/json\r\nUser-Agent: fixture-worker/1.0\r\nConnection: close\r\nX-Pi-Exclude-Provider: from-project\r\nAuthorization: Bearer {WORKER_KEY}\r\nContent-Length: 2\r\n\r\n{{}}"
     );
     socket.write_all(request.as_bytes()).await.unwrap();
     let mut result = String::new();
@@ -266,6 +266,7 @@ async fn project_models_mark_requests_of_projects_with_an_excluded_provider() {
             "{headers}"
         );
         assert!(!headers.contains("from-project"), "{headers}");
+        assert!(headers.contains("user-agent: fixture-worker/1.0\r\n"), "{headers}");
     }
 
     let twice = own_project("alpha") + &own_project("beta");
