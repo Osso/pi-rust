@@ -239,6 +239,22 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
         json!({"text": "registered skill content"})
     );
 
+    // A hard link stands for a second mount of the skills folder.
+    let second_path = directory.path().join("SKILL-second-path.md");
+    std::fs::hard_link(real_skill_path.to_utf8().unwrap(), &second_path).unwrap();
+    let second_path = JsString::from(second_path.to_str().unwrap());
+    let skill = find_external_user_skill(&commands, &second_path, &workspace)
+        .unwrap()
+        .expect("the skill is registered under its other path");
+    let mut second_payload = sandbox_read_path_payload(&second_path, Some(&skill));
+    second_payload.insert("workspace".into(), Value::String(workspace.clone()));
+    assert_eq!(
+        run_operation_json("readText", &Value::Object(second_payload))
+            .await
+            .unwrap(),
+        json!({"text": "registered skill content"})
+    );
+
     let requested_sibling_path = JsString::from(user_skill_dir.join("notes.md").to_str().unwrap());
     assert!(
         find_external_user_skill(&commands, &requested_sibling_path, &workspace)

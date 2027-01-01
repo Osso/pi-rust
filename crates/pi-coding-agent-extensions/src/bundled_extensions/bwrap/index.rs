@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use crate::utils::child_process::node_spawn_error_message;
-use crate::utils::paths::{node_dirname, process_cwd};
+use crate::utils::paths::{is_same_existing_file, node_dirname, process_cwd};
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
@@ -117,6 +117,7 @@ struct ExternalUserSkill {
     real_path: JsString,
 }
 
+/// A skill can have several paths, for example bind mounts of one folder; instructions may name any of them.
 fn find_external_user_skill(
     commands: &[SlashCommandInfo],
     requested_path: &JsString,
@@ -125,7 +126,7 @@ fn find_external_user_skill(
     let is_registered = commands.iter().any(|command| {
         command.source == SlashCommandSource::Skill
             && command.source_info.scope == SourceScope::User
-            && command.source_info.path == *requested_path
+            && is_same_existing_file(&command.source_info.path, requested_path)
     });
     if !is_registered {
         return Ok(None);
