@@ -4,7 +4,7 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 
 ## What it must do
 
-- On Linux, before releasing a Bash payload or sending a Pyrun request, raise the payload's `oom_score_adj` to at least 500. Leave the session and result collector unchanged. Log a failed adjustment and continue. This makes the payload a more likely memory kill target, not a guarantee. Test: `persists_identity_before_releasing_payload_with_direct_artifact_descriptors`.
+- On Linux, before releasing a Bash payload or sending a Pyrun request, the detached-job runners raise the payload's `oom_score_adj` to at least 500. Leave the session and result collector unchanged. Log a failed adjustment and continue. This makes the payload a more likely memory kill target, not a guarantee. Gated Bash child test: `persists_identity_before_releasing_payload_with_direct_artifact_descriptors`.
 
 - [x] Accept no auto-detach override when `PI_HEADLESS_TOOL_AUTO_DETACH_MS` is absent. Accept only positive safe integers when it is set, and use the frozen error text for invalid values.
 - [x] Provide a detached-job lifecycle controller only when a multi-agent store, its persistence target, and a control database path are available.
