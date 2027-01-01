@@ -140,21 +140,25 @@ fn valid_commands_return_actions() {
             local: true,
         })
     );
-    let outcome = handle_config_command(&args(&["config", "-l"])).unwrap();
-    assert_eq!(outcome.action, Some(PackageAction::Config));
 }
 
 #[test]
-fn config_ignores_non_trust_arguments_and_keeps_last_trust_override() {
-    let outcome = handle_config_command(&args(&[
-        "config",
-        "--bogus",
-        "extra",
-        "-l",
-        "--approve",
-        "--no-approve",
-    ]))
-    .unwrap();
+fn config_rejects_unknown_arguments() {
+    for unknown in ["--bogus", "extra", "-l"] {
+        let outcome = handle_config_command(&args(&["config", "--approve", unknown])).unwrap();
+        assert_eq!(outcome.action, None, "{unknown}");
+        assert_eq!(outcome.exit_code, Some(1), "{unknown}");
+        let message = outcome.stderr[0].to_utf8_lossy();
+        assert!(
+            message.contains(&format!("Unknown argument {unknown} for \"config\".")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn config_keeps_the_last_trust_override() {
+    let outcome = handle_config_command(&args(&["config", "--approve", "--no-approve"])).unwrap();
     assert_eq!(outcome.action, Some(PackageAction::Config));
     assert_eq!(outcome.project_trust_override, Some(false));
     assert_eq!(outcome.exit_code, None);

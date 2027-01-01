@@ -224,7 +224,7 @@ fn package_usage_error(options: &PackageCommandOptions) -> Option<JsString> {
     None
 }
 
-/// `handleConfigCommand`: only trust overrides are parsed; all other arguments are ignored.
+/// Parses `pi config`; the last trust override wins.
 pub fn handle_config_command(args: &[JsString]) -> Option<CommandOutcome> {
     if args.first().is_none_or(|command| command != "config") {
         return None;
@@ -238,15 +238,16 @@ pub fn handle_config_command(args: &[JsString]) -> Option<CommandOutcome> {
             project_trust_override: None,
         });
     }
-    let project_trust_override = args.iter().fold(None, |previous, arg| {
+    let mut project_trust_override = None;
+    for arg in &args[1..] {
         if arg == "--approve" || arg == "-a" {
-            Some(true)
+            project_trust_override = Some(true);
         } else if arg == "--no-approve" || arg == "-na" {
-            Some(false)
+            project_trust_override = Some(false);
         } else {
-            previous
+            return Some(unknown_config_argument(arg));
         }
-    });
+    }
     Some(CommandOutcome {
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -254,6 +255,20 @@ pub fn handle_config_command(args: &[JsString]) -> Option<CommandOutcome> {
         action: Some(PackageAction::Config),
         project_trust_override,
     })
+}
+
+fn unknown_config_argument(arg: &JsString) -> CommandOutcome {
+    let chalk = Chalk::stdout();
+    CommandOutcome {
+        stdout: Vec::new(),
+        stderr: vec![
+            chalk.red(&pi_js_compat::js_format!("Unknown argument {} for \"config\".", arg)),
+            chalk.dim(&pi_js_compat::js_format!("Use \"{} config --help\".", app_name())),
+        ],
+        exit_code: Some(1),
+        action: None,
+        project_trust_override: None,
+    }
 }
 
 fn config_command_help() -> JsString {

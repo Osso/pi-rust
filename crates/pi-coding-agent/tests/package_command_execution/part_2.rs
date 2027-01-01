@@ -22,7 +22,7 @@ async fn extension_load_errors_become_trust_warnings() {
 }
 
 #[tokio::test]
-async fn config_command_passes_one_resolved_resource_set_and_ignores_old_local_flag() {
+async fn config_command_passes_one_resolved_resource_set() {
     let root = temp_dir("config");
     let project = root.join("project");
     let agent = root.join("agent");
@@ -34,14 +34,14 @@ async fn config_command_passes_one_resolved_resource_set_and_ignores_old_local_f
     fs::write(&project_path, "export default () => {};").unwrap();
     let effects = FakeEffects::new(&project, &agent, bun_install_context(&root));
 
-    for flags in [vec!["config", "--approve"], vec!["config", "-l", "--approve"]] {
-        let outcome = execute_config_command(&args(&flags), &effects).await.unwrap().unwrap();
-        assert_eq!(outcome.exit_code, Some(0));
-    }
+    let outcome = execute_config_command(&args(&["config", "--approve"]), &effects)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.exit_code, Some(0));
     {
         let requests = effects.config_requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0], requests[1]);
+        assert_eq!(requests.len(), 1);
         let mut paths: Vec<_> = requests[0].extensions.iter().map(|r| r.path.clone()).collect();
         paths.sort();
         let mut expected: Vec<JsString> = vec![
@@ -60,13 +60,13 @@ async fn config_command_passes_one_resolved_resource_set_and_ignores_old_local_f
 }
 
 #[tokio::test]
-async fn config_old_local_flag_does_not_require_project_trust() {
+async fn config_without_approval_hides_project_resources() {
     let root = temp_dir("config-trust");
     let project = root.join("project");
     fs::create_dir_all(project.join(".pi/extensions")).unwrap();
     fs::write(project.join(".pi/extensions/local.ts"), "export default () => {};").unwrap();
     let effects = FakeEffects::new(&project, &agent_dir("config-trust"), bun_install_context(&root));
-    let outcome = execute_config_command(&args(&["config", "-l", "--no-approve"]), &effects)
+    let outcome = execute_config_command(&args(&["config", "--no-approve"]), &effects)
         .await
         .unwrap()
         .unwrap();
@@ -329,7 +329,7 @@ fn self_update_note_reads_stdout_terminal_width() {
 }
 
 #[tokio::test]
-async fn gap_interactive_config_ignores_flags_with_last_trust_override_winning() {
+async fn interactive_config_uses_the_last_trust_override() {
     let root = temp_dir("config-ignored-flags");
     let project = root.join("project");
     fs::create_dir_all(project.join(".pi/extensions")).unwrap();
@@ -337,22 +337,8 @@ async fn gap_interactive_config_ignores_flags_with_last_trust_override_winning()
     fs::write(&extension, "export default () => {};").unwrap();
     let effects = FakeEffects::new(&project, &agent_dir("config-ignored-flags"), bun_install_context(&root));
     for flags in [
-        [
-            "config",
-            "--unknown",
-            "positional",
-            "--local",
-            "--approve",
-            "--no-approve",
-        ],
-        [
-            "config",
-            "--unknown",
-            "positional",
-            "--local",
-            "--no-approve",
-            "--approve",
-        ],
+        ["config", "--approve", "--no-approve"],
+        ["config", "--no-approve", "--approve"],
     ] {
         let outcome = execute_config_command(&args(&flags), &effects).await.unwrap().unwrap();
         assert_eq!(outcome.exit_code, Some(0));

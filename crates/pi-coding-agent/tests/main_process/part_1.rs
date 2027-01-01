@@ -37,6 +37,12 @@ fn terminal_commands_print_their_help_without_a_terminal() {
 }
 
 #[tokio::test]
+async fn terminal_commands_name_an_unknown_argument() {
+    assert_terminal_required(&["questions", "--bogus"], "Unknown argument for pi questions: --bogus").await;
+    assert_terminal_required(&["config", "--bogus"], "Unknown argument --bogus for \"config\".").await;
+}
+
+#[tokio::test]
 async fn terminal_required_resume() {
     assert_terminal_required(
         &["--resume"],

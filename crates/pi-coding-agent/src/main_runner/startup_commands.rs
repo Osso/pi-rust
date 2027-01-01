@@ -255,7 +255,7 @@ async fn handle_main_cli_commands(
     }
     if let Some(outcome) = execute_config_command(&command_args, package_effects).await? {
         print_command_outcome(&outcome);
-        return Ok(Some(None));
+        return Ok(Some(outcome.exit_code));
     }
 
     if let Some(exit_code) = run_login_command(args).await? {

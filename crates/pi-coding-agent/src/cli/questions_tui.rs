@@ -102,6 +102,12 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
         crate::main_runner::write_stdout(QUESTIONS_USAGE);
         return Ok(Some(0));
     }
+    if let Some(unknown) = args.get(1) {
+        crate::main_runner::write_stderr(format!(
+            "Unknown argument for pi questions: {unknown}\n{QUESTIONS_USAGE}"
+        ));
+        return Ok(Some(1));
+    }
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         crate::main_runner::write_stderr(
             "pi questions requires an interactive terminal; use pi control questions list\n",
