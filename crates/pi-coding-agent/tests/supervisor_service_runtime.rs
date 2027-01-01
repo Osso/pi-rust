@@ -125,7 +125,7 @@ async fn escalation_keeps_prediction_out_of_reply_and_learns_reordered_user_choi
     fixture
         .run(Arc::new(|prompt, _| {
             Box::pin(async move {
-                let text = prompt.to_string();
+                let text = prompt.to_utf8().unwrap();
                 assert!(text.contains("\"previousUserChoiceInCurrentOptions\": 1"));
                 assert!(text.contains("\"previousPredictionMatched\": false"));
                 assert!(!text.contains("First format?"));
