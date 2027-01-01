@@ -195,7 +195,7 @@ async fn run_lifetime_fixture(descendant: bool) {
     };
     let script = temp.path().join("lifetime.py");
     std::fs::write(&script, if descendant {
-        "import os,pathlib,time\npathlib.Path('child.pid').write_text(str(os.getpid()))\ntime.sleep(.65)\npid=os.fork()\nif pid==0:\n pathlib.Path('grandchild.pid').write_text(str(os.getpid()))\n time.sleep(60)\nelse:\n while not pathlib.Path('grandchild.pid').exists(): time.sleep(.01)\n os._exit(0)\n"
+        "import os,pathlib,time\npathlib.Path('child.pid').write_text(str(os.getpid()))\ntime.sleep(.65)\npid=os.fork()\nif pid==0: time.sleep(60)\npathlib.Path('grandchild.pid').write_text(str(pid))\nos._exit(0)\n"
     } else {
         "import os,pathlib,signal,time\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)\npathlib.Path('child.pid').write_text(str(os.getpid()))\ntime.sleep(60)\n"
     }).unwrap();
