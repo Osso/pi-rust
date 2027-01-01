@@ -397,6 +397,59 @@ async fn detached_pyrun_bridge_answers_a_job_while_the_turn_is_running() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn failed_mail_receipt_does_not_steer_or_interrupt_a_tool_turn() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    env.session.set_active_tools_by_name(&["read".to_owned()]).unwrap();
+    let file = std::path::Path::new(&env.cwd).join("input");
+    std::fs::write(&file, "contents").unwrap();
+    env.faux.set_responses(vec![
+        faux_assistant_message(
+            vec![pi_ai::providers::faux::faux_tool_call(
+                "read",
+                json!({"path":file}).as_object().unwrap().clone(),
+                Some("read-one".to_owned()),
+            )],
+            Default::default(),
+        )
+        .into(),
+        faux_assistant_message("finished tool turn", Default::default()).into(),
+        faux_assistant_message("received once", Default::default()).into(),
+    ]);
+    lock_session_manager(&env.session_manager)
+        .persist_for_recovery()
+        .unwrap();
+    let path = session_path(&env).to_utf8().unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+    let id = enqueue_stored_message(&env, "deliver later", "later", None);
+    env.session
+        .prompt("read input", PromptOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(env.session.agent().error_message(), None);
+    assert_eq!(user_texts(&env.session), vec![JsString::from("read input")]);
+    assert_eq!(
+        read_runtime_mailbox_message(&env.control_db, id)
+            .unwrap()
+            .unwrap()
+            .status,
+        RuntimeMailboxMessageStatus::Pending
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    env.session.drain_runtime_coordination().await.unwrap();
+    assert_eq!(user_texts(&env.session).len(), 2);
+    assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
+    assert_receipts_accepted(&env, &[mailbox_store_ref(&env, "later")]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn mailbox_provider_failure_after_acceptance_keeps_message_delivered() {
     use pi_ai::providers::faux::FauxResponseStep;
 

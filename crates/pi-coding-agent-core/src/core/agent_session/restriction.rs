@@ -458,12 +458,12 @@ impl AgentSession {
             return Ok(Some("queued"));
         }
         let ready = self
-            .drain_runtime_coordination_messages(DrainCoordinationOptions {
+            .check_incoming_mail(DrainCoordinationOptions {
                 checkpoint: Some(SteeringCheckpoint::NextModelCall),
                 include_next_model_call: false,
                 trigger_if_idle: false,
             })
-            .await?;
+            .await;
         Ok(ready.then_some("queued"))
     }
 }

@@ -31,12 +31,12 @@ impl AgentSession {
         }
         let result = self.prompt_turn(text, options, guard, None).await;
         if result.is_ok() {
-            self.drain_runtime_coordination_messages(DrainCoordinationOptions {
+            self.check_incoming_mail(DrainCoordinationOptions {
                 checkpoint: None,
                 include_next_model_call: false,
                 trigger_if_idle: true,
             })
-            .await?;
+            .await;
         }
         result
     }
@@ -196,8 +196,7 @@ impl AgentSession {
         let images = images.unwrap_or_default();
         if let Some(batch) = mailbox_messages {
             let message = create_user_message(text, images, options.source.or(Some(InputSource::Extension)));
-            self.steer_agent_with_mail(message.clone());
-            self.accept_runtime_mailbox_messages(batch, Some(&message))?;
+            self.accept_and_steer_mail(batch, message)?;
             return Ok(true);
         }
         match options.streaming_behavior {

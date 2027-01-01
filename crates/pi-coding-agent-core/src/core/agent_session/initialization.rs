@@ -278,7 +278,13 @@ async fn refresh_next_turn(
     };
     let session = AgentSession { inner };
     if !turn.tool_results.is_empty() {
-        session.drain_coordination_after_tool_results().await?;
+        session
+            .check_incoming_mail(DrainCoordinationOptions {
+                checkpoint: Some(SteeringCheckpoint::AfterToolResult),
+                include_next_model_call: true,
+                trigger_if_idle: false,
+            })
+            .await;
     }
     let previous_context = previous_snapshot
         .as_ref()
@@ -500,17 +506,6 @@ impl AgentSession {
                 Box::pin(async move { refresh_next_turn(weak, previous, turn, signal).await })
             },
         )));
-    }
-
-    async fn drain_coordination_after_tool_results(&self) -> Result<(), AgentError> {
-        self.drain_runtime_coordination_messages(DrainCoordinationOptions {
-            checkpoint: Some(SteeringCheckpoint::AfterToolResult),
-            include_next_model_call: true,
-            trigger_if_idle: false,
-        })
-        .await
-        .map(|_| ())
-        .map_err(|error| AgentError::new(error.message()))
     }
 
     fn build_next_turn_update(&self, messages: Vec<AgentMessage>) -> pi_agent_core::agent::types::AgentLoopTurnUpdate {

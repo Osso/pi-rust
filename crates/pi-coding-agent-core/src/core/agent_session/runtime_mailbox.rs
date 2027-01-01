@@ -111,6 +111,17 @@ impl AgentSession {
         .map(|_| ())
     }
 
+    /// A failed automatic mail check must not interrupt an unrelated prompt or tool result.
+    pub(super) async fn check_incoming_mail(&self, options: DrainCoordinationOptions) -> bool {
+        match self.drain_runtime_coordination_messages(options).await {
+            Ok(ready) => ready,
+            Err(error) => {
+                self.report_save_failure("runtime_mailbox", error.message());
+                false
+            }
+        }
+    }
+
     pub(super) async fn drain_runtime_coordination_messages(
         &self,
         options: DrainCoordinationOptions,
@@ -325,10 +336,19 @@ impl AgentSession {
 
     pub(super) fn steer_mailbox_prompts(&self, prompts: &[MailboxPrompt]) -> Result<(), AgentSessionError> {
         for prompt in prompts {
-            let message = prompt.user_message();
-            self.steer_agent_with_mail(message.clone());
-            self.accept_runtime_mailbox_messages(&prompt.messages, Some(&message))?;
+            self.accept_and_steer_mail(&prompt.messages, prompt.user_message())?;
         }
+        Ok(())
+    }
+
+    /// A rejected claim will be retried. Never leave that message in the agent queue too.
+    pub(super) fn accept_and_steer_mail(
+        &self,
+        messages: &[RuntimeMailboxMessage],
+        message: AgentMessage,
+    ) -> Result<(), AgentSessionError> {
+        self.accept_runtime_mailbox_messages(messages, Some(&message))?;
+        self.steer_agent_with_mail(message);
         Ok(())
     }
 
