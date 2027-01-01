@@ -95,3 +95,66 @@ async fn health_prints_its_usage_and_refuses_unknown_arguments() {
     assert_eq!((code, stdout.as_str()), (Some(1), ""));
     assert!(stderr.starts_with("pi server: Usage: pi server health\n"), "{stderr}");
 }
+
+/// Exit code, stdout and stderr of `pi server` with `args`; no server runs.
+async fn run_server_cli(args: &[&str]) -> (Option<i32>, String, String) {
+    let fixture = RealDaemonFixture::new();
+    let output = fixture
+        .server_command()
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(30), output)
+        .await
+        .expect("the command ends by itself")
+        .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (output.status.code(), text(output.stdout), text(output.stderr))
+}
+
+#[tokio::test]
+async fn server_help_lists_the_commands_and_starts_nothing() {
+    for args in [&["--help"][..], &["-h"], &["--stdio", "--help"], &["--link", "--help"]] {
+        let (code, stdout, stderr) = run_server_cli(args).await;
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{args:?}");
+        for command in [
+            "--link [HOST_ID]",
+            "health",
+            "requests",
+            "project",
+            "capability sign",
+            "key fingerprint",
+        ] {
+            assert!(
+                stdout.contains(&format!("\n  {command}")),
+                "{args:?} {command}: {stdout}"
+            );
+        }
+    }
+    let (code, stdout, stderr) = run_server_cli(&["--unknown"]).await;
+    assert_eq!((code, stdout.as_str()), (Some(1), ""));
+    assert!(
+        stderr.starts_with("pi server: Usage: pi server [COMMAND]\n"),
+        "{stderr}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn capability_and_key_print_their_usage() {
+    for args in [
+        &["capability", "--help"][..],
+        &["capability", "sign", "-h"],
+        &["key", "--help"],
+    ] {
+        let (code, stdout, stderr) = run_server_cli(args).await;
+        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{args:?}");
+        assert!(
+            stdout.starts_with("Usage: pi server capability sign"),
+            "{args:?}: {stdout}"
+        );
+        assert!(stdout.contains("pi server key fingerprint"), "{args:?}: {stdout}");
+    }
+}

@@ -26,11 +26,16 @@ const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 const SIGN_USAGE: &str =
     "Usage: pi server capability sign --verifier <niri|browser|enpass|deploy> --op <key>=<value>...";
+const KEY_USAGE: &str = "       pi server key fingerprint";
 
 /// Runs `pi server key …` and `pi server capability …`; `None` for other server arguments.
 pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     if !matches!(args.get(1).map(String::as_str), Some("key" | "capability")) {
         return None;
+    }
+    if matches!(args.last().map(String::as_str), Some("--help" | "-h")) {
+        crate::main_runner::write_stdout(format!("{SIGN_USAGE}\n{KEY_USAGE}\n"));
+        return Some(Ok(()));
     }
     let name = match socket_path() {
         Ok(path) => path,
@@ -42,7 +47,7 @@ pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
             Ok((verifier, op)) => request_token(&name, &verifier, op).await,
             Err(usage) => Err(usage),
         },
-        ["server", "key" | "capability", ..] => Err(format!("{SIGN_USAGE}\n       pi server key fingerprint")),
+        ["server", "key" | "capability", ..] => Err(format!("{SIGN_USAGE}\n{KEY_USAGE}")),
         _ => return None,
     };
     Some(

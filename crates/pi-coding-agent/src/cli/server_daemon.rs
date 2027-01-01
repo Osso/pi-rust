@@ -119,6 +119,20 @@ struct ServerSettings {
     push: Option<ServiceAccount>,
 }
 
+const USAGE: &str = "Usage: pi server [COMMAND]
+
+Without a command: run the server of this user in the foreground.
+
+  --stdio                 Connect stdin and stdout to the running server
+  --link [HOST_ID]        The same for a link from another host
+  health                  Check that the server answers
+  requests <command>      User requests of this project (Linux)
+  project <command>       Stop or resume the workers of a project (Linux)
+  capability sign ...     Sign a capability token (Linux)
+  key fingerprint         Print the fingerprint of the signing key (Linux)
+
+`pi server <command> --help` shows the options of a command.";
+
 /// Handles the `server` command before normal CLI startup.
 ///
 /// Daemon startup calls `find_bind_worker` to locate an executable that dispatches
@@ -154,12 +168,19 @@ pub async fn handle_server_command(
     }
 }
 
+fn print_usage() -> Result<(), JsString> {
+    crate::main_runner::write_stdout(format!("{USAGE}\n"));
+    Ok(())
+}
+
 async fn run_server_mode(
     args: &[String],
     find_bind_worker: impl FnOnce() -> io::Result<PathBuf>,
 ) -> Result<(), JsString> {
     match args.get(1).map(String::as_str) {
         None if args.len() == 1 => run_server(find_bind_worker).await,
+        Some("--help" | "-h") if args.len() == 2 => print_usage(),
+        Some("--stdio" | "--link") if args.len() == 3 && matches!(args[2].as_str(), "--help" | "-h") => print_usage(),
         Some(mode @ ("--stdio" | "--link")) if args.len() == 2 || (mode == "--link" && args.len() == 3) => {
             match socket_path() {
                 Ok(path) => run_stdio_connector(&path, args.get(2).map(String::as_str)).await,
@@ -170,7 +191,7 @@ async fn run_server_mode(
             .await
             .map(|text| crate::main_runner::write_stdout(format!("{text}\n")))
             .map_err(JsString::from),
-        _ => Err(JsString::from("Usage: pi server [--stdio|--link [HOST_ID]|health]")),
+        _ => Err(JsString::from(USAGE)),
     }
 }
 
