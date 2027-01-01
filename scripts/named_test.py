@@ -10,6 +10,7 @@ Exit 2: a NAME has no test program or more than one.
 """
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 LOG = Path("/tmp/claude/cargo.out")
 TAIL_LINES = 60
+MAX_SUGGESTIONS = 10
 
 
 class SelectionError(Exception):
@@ -60,6 +62,24 @@ def select(name, targets):
     return ["-p", owner, "--test", target, *([test_filter] if test_filter else [])]
 
 
+def suggest(name, listing):
+    """Full names of the listed tests that NAME probably means."""
+    tests = re.findall(r"^(\S+): test$", listing, re.M)
+    wanted = name.rpartition("::")[2]
+    containing = [test for test in tests if wanted in test]
+    by_last_part = {test.rpartition("::")[2]: test for test in tests}
+    close = [by_last_part[part] for part in difflib.get_close_matches(wanted, by_last_part)]
+    return (containing or close)[:MAX_SUGGESTIONS]
+
+
+def list_tests(program_arguments):
+    """The `--list` output of a test program that is already built."""
+    return subprocess.run(
+        ["cargo", "test", *program_arguments, "--", "--list"],
+        cwd=ROOT, env={**os.environ, "CARGO_INCREMENTAL": "1"}, capture_output=True, text=True, check=True,
+    ).stdout
+
+
 def run(name, arguments, log):
     """Runs one NAME and prints its result; True when at least one test ran and all passed."""
     environment = {**os.environ, "CARGO_INCREMENTAL": "1"}
@@ -75,6 +95,8 @@ def run(name, arguments, log):
         print("\n".join(result.stdout.splitlines()[-TAIL_LINES:]))
     elif not passed:
         print(f"NO TEST MATCHED {name} ({' '.join(arguments)})")
+        program_arguments = arguments[:3] if "--lib" in arguments else arguments[:4]
+        print("\n".join(["Tests with a similar name:", *(suggest(name, list_tests(program_arguments)) or ["none"])]))
     else:
         print("\n".join([f"ok {name}: {passed} passed ({' '.join(arguments)})", *warnings]))
     return result.returncode == 0 and passed > 0

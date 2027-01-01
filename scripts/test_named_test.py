@@ -44,5 +44,18 @@ class SelectTest(unittest.TestCase):
                 self.select(name)
 
 
+class SuggestTest(unittest.TestCase):
+    LISTING = "core::grants::closing_a_child_revokes: test\ncore::part_1::opens_a_file: test\n\n2 tests, 0 benchmarks\n"
+
+    def test_a_missing_module_is_found_by_the_test_name(self):
+        self.assertEqual(named_test.suggest("core::closing_a_child", self.LISTING), ["core::grants::closing_a_child_revokes"])
+
+    def test_a_misspelled_name_finds_the_close_test(self):
+        self.assertEqual(named_test.suggest("core::open_a_file", self.LISTING), ["core::part_1::opens_a_file"])
+
+    def test_an_unrelated_name_finds_nothing(self):
+        self.assertEqual(named_test.suggest("core::zzz", self.LISTING), [])
+
+
 if __name__ == "__main__":
     unittest.main()
