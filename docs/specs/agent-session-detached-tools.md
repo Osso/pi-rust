@@ -27,6 +27,13 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 - [x] (2026-12-28) The result of a call that moved to the background says that a message with the result arrives when the job ends, and that the agent must not poll it. Reason: in one week, agents on agent-server polled the logs of such jobs in 1,413 calls (103 hours). Test: `bash_tool`, detached output.
 - [x] (2026-12-28) The notice also shows the last output of a completed or failed job (since 2026-12-31 at most 100 lines and 4,000 bytes, before 5 lines and 1,000 bytes; a longer output starts with `[The start is missing here.]`; secret values replaced): `Last output:` and the lines, after the `Error:` or `Summary:` line. A Pyrun job shows its console text and its value. The recorded error message itself does not change. `wait_agent` names the job ID and shows the same text. Reason: the agent needs no second call to read the result. Tests: `detached_pyrun_runner_process::pi_binary::a_failed_pyrun_job_notice_shows_the_evaluation_error_once`, `detached_bash_runner::part_1`, `session_control_db::part_5`.
 
+### Pi firewall diagnostics on aso (req-5cdab53c)
+
+- [ ] At settlement, append a Pi firewall diagnostic to the result of a Bash or Pyrun command that ran on aso in a persisted session. This applies to foreground and background commands, including commands that ran in a remote tool session on aso. For a remote call, include the diagnostic in the result delivered to the caller.
+- [ ] Read `$XDG_RUNTIME_DIR/appfw/refusals/<root UUID>.jsonl` on aso. The appfw user service writes this file. Use the UUID of the command's session root, not the UUID of the remote tool session. Match only records in the command's run interval that identify its runner PID directly or list it as an ancestor.
+- [ ] Append one diagnostic per matching kind: `WARP access` and `Local network`. Each diagnostic names the corresponding switch in the session's Pi Desktop right-click menu. Attribute the refusal to the Pi firewall, not to login or pi server. An ordinary connection refusal without a matching Pi firewall record adds no diagnostic.
+- [ ] Treat the records as diagnostic hints only. Do not change the command's outcome, enable a switch, or change any grants.
+
 ## How it works
 
 - [Traceability and branch proof](../porting/traceability/agent-session-detached-tools.md).

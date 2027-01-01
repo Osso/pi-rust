@@ -27,6 +27,8 @@ One `pyrun_eval` call is one Python process: it starts, evaluates, returns its r
 - [x] The evaluation and its descendants attest to their Pi session through the live worker or the recorded detached runner (`tool_sessions::pyrun_is_attested_to_its_session`).
 - [x] On Linux, a process that outlives its Pyrun or Bash call keeps its session: the call's runner adopts it and stays until the last such process ends. The result of the call does not wait for it. The runner collects an adopted process as soon as it ends, also while the call runs; otherwise a program that waits for its end hangs (2026-12-31, `main_process::part_3::an_adopted_process_that_ends_during_the_call_disappears`). Pyrun itself ends the processes of `.spawn()` with their call, so this applies to processes that leave its process group, for example with `setsid`. After the runner itself is killed, such a process is unknown to pi server (`main_process::part_3::a_process_that_outlives_its_call_stays_below_the_session_process`).
 
+Persisted Pyrun calls on aso follow the shared [Pi firewall diagnostic contract](agent-session-detached-tools.md#pi-firewall-diagnostics-on-aso-req-5cdab53c).
+
 ### Runner and bridge protocol
 
 - [x] Preserve omitted fields, explicit JSON `null`, JavaScript number formatting and final-result key order across runner messages.

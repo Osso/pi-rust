@@ -14,5 +14,7 @@ A per-session flag that lets an agent's tool processes reach destinations that a
 ### Attestation
 - [x] The `@pi-attest-<uid>` `known` reply for an `active` process carries `"warpAccess": <bool>`, the effective flag of the attested session. The `rootRef` reply carries `"warpAccess": <bool>` (the root session's own flag on this host; `false` for a foreign root) when its state is `active`, next to `localNetwork`. The field is omitted otherwise; a reader treats a missing field as off. Test: `server_attest::tests::attestation_reports_the_effective_local_network_and_warp_access_flags`.
 
+For command results that report a refusal, see [Pi firewall diagnostics on aso](agent-session-detached-tools.md#pi-firewall-diagnostics-on-aso-req-5cdab53c). These diagnostics do not change WARP access.
+
 ### Enforcement
 - [ ] aso (Maintenance, appfw): for a process attested to an active pi session, destinations routed through `CloudflareWARP` are allowed only when the rootRef `active` reply has `warpAccess: true`. Outside this repo.
