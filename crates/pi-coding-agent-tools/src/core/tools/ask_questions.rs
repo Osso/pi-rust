@@ -127,7 +127,7 @@ fn question_schema() -> SchemaValue {
 }
 
 fn questions_array_schema() -> SchemaValue {
-    serde_json::json!({"type":"array","minItems":1,"maxItems":4,"description":"Questions to ask the user (1-4 questions).","items":question_schema()})
+    serde_json::json!({"type":"array","minItems":1,"maxItems":4,"description":"Questions to ask the user (1-4 questions). They get one common reply: ask decisions that do not depend on each other in separate calls.","items":question_schema()})
 }
 
 fn question_metadata_schema() -> SchemaValue {
