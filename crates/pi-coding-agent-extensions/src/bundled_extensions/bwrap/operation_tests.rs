@@ -171,6 +171,46 @@ async fn core_ops_bwrap_ls_and_find_preserve_runner_failure() {
     }
 }
 
+fn user_skill_command(path: &JsString) -> SlashCommandInfo {
+    SlashCommandInfo {
+        name: "example-skill".into(),
+        description: None,
+        source: SlashCommandSource::Skill,
+        source_info: SourceInfo {
+            path: path.clone(),
+            source: "skill".into(),
+            scope: SourceScope::User,
+            origin: SourceOrigin::TopLevel,
+            base_dir: None,
+        },
+    }
+}
+
+/// A hard link stands for a second mount of the skills folder.
+#[tokio::test]
+async fn registered_user_skill_is_readable_under_another_path_of_its_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| JsString::from(directory.path().join(name).to_str().unwrap());
+    std::fs::create_dir(directory.path().join("home")).unwrap();
+    std::fs::write(directory.path().join("registered.md"), "skill content").unwrap();
+    std::fs::hard_link(
+        directory.path().join("registered.md"),
+        directory.path().join("second.md"),
+    )
+    .unwrap();
+    let commands = [user_skill_command(&path("registered.md"))];
+
+    let skill = find_external_user_skill(&commands, &path("second.md"), &path("home"))
+        .unwrap()
+        .expect("the skill is registered under its other path");
+    let mut payload = sandbox_read_path_payload(&path("second.md"), Some(&skill));
+    payload.insert("workspace".into(), Value::String(path("home")));
+    assert_eq!(
+        run_operation_json("readText", &Value::Object(payload)).await.unwrap(),
+        json!({"text": "skill content"})
+    );
+}
+
 #[tokio::test]
 async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let directory = tempfile::tempdir().unwrap();
@@ -189,18 +229,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let requested_skill_path = user_skill_dir.join("SKILL.md");
     let requested_skill_path = JsString::from(requested_skill_path.to_str().unwrap());
     let workspace = JsString::from(workspace.to_str().unwrap());
-    let commands = vec![SlashCommandInfo {
-        name: "example-skill".into(),
-        description: None,
-        source: SlashCommandSource::Skill,
-        source_info: SourceInfo {
-            path: requested_skill_path.clone(),
-            source: "skill".into(),
-            scope: SourceScope::User,
-            origin: SourceOrigin::TopLevel,
-            base_dir: None,
-        },
-    }];
+    let commands = vec![user_skill_command(&requested_skill_path)];
 
     let skill = find_external_user_skill(&commands, &requested_skill_path, &workspace)
         .unwrap()
@@ -236,22 +265,6 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     payload["workspace"] = Value::String(workspace.clone());
     assert_eq!(
         run_operation_json("readText", &payload).await.unwrap(),
-        json!({"text": "registered skill content"})
-    );
-
-    // A hard link stands for a second mount of the skills folder.
-    let second_path = directory.path().join("SKILL-second-path.md");
-    std::fs::hard_link(real_skill_path.to_utf8().unwrap(), &second_path).unwrap();
-    let second_path = JsString::from(second_path.to_str().unwrap());
-    let skill = find_external_user_skill(&commands, &second_path, &workspace)
-        .unwrap()
-        .expect("the skill is registered under its other path");
-    let mut second_payload = sandbox_read_path_payload(&second_path, Some(&skill));
-    second_payload.insert("workspace".into(), Value::String(workspace.clone()));
-    assert_eq!(
-        run_operation_json("readText", &Value::Object(second_payload))
-            .await
-            .unwrap(),
         json!({"text": "registered skill content"})
     );
 
