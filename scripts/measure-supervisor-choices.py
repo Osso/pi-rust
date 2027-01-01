@@ -16,7 +16,9 @@ CHOICE_SCORES = (
     "offered_prediction_for_custom_answer",
     "custom_prediction_for_offered_answer",
 )
-HUMAN_OUTCOMES = ("offered", "custom", "abstention", "no_options", "multi_select", "invalid")
+# The answer text that leaves the choice to the agent: it agrees with each option, so it is not scored.
+DELEGATION = "Choose the best answer based on the available evidence and proceed."
+HUMAN_OUTCOMES = ("offered", "custom", "delegated", "abstention", "no_options", "multi_select", "invalid")
 REQUEST_OUTCOMES = ("no_response", "excluded", "invalid_response", "invalid_payload", "original", "revised")
 UNAVAILABLE = object()
 
@@ -94,6 +96,8 @@ def human_choice(answers, text, labels):
         return "abstention", None
     if answer in labels:
         return "offered", labels.index(answer) + 1
+    if answer.strip() == DELEGATION:
+        return "delegated", None
     return "custom", 0
 
 
@@ -206,7 +210,7 @@ def main():
             "requests. The revised cohort has a revisedAt marker. Coverage counts questions with "
             "an offered or custom answer and a valid choice for each method. The matched set only "
             "counts questions covered by both. Missing or blank single-select answers are "
-            "abstentions. A stored 0 predicts custom, null abstains, and 1–4 select an offered "
+            "abstentions. An answer that leaves the choice to the agent is counted as delegated, not scored. A stored 0 predicts custom, null abstains, and 1–4 select an offered "
             "label. The baseline uses one label ending in (Recommended). The counts do not "
             "measure approval or harmfulness."
         ),

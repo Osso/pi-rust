@@ -127,10 +127,13 @@ class SupervisorChoices(unittest.TestCase):
         mixed = [question(0), question(1), question(2, None), question(3, multiSelect=True)]
         bad_answers = [question(4), question(5, (A, A)), question(6), question(7)]
         one = [question(8)]
+        delegated = [question(9)]
+        delegation = "Choose the best answer based on the available evidence and proceed."
         with closing(sqlite3.connect(self.path)) as db, db:
             create_table(db)
             insert(db, mixed, response(mixed, [" ", None, "PRIVATE text", f"{A}, {B}"]), [1, None, None, None])
             insert(db, bad_answers, response(bad_answers, [17, A, A, A]), [1, 1, True, 3])
+            insert(db, delegated, response(delegated, [delegation]), [1])
             for prediction in ([None], None, [1, 2], "PRIVATE malformed prediction"):
                 insert(db, one, response(one, [A]), prediction)
             insert(db, one, {"kind": "answer", "answeredBy": "user"}, None)
@@ -143,11 +146,11 @@ class SupervisorChoices(unittest.TestCase):
         report = self.read_report()
         self.assertEqual(report["requests"], {
             "no_response": 1, "excluded": 0, "invalid_response": 2,
-            "invalid_payload": 1, "original": 6, "revised": 0,
+            "invalid_payload": 1, "original": 7, "revised": 0,
         })
         original = report["original"]
         self.assertEqual(original["human"], {
-            "offered": 6, "custom": 0, "abstention": 2, "no_options": 1,
+            "offered": 6, "custom": 0, "delegated": 1, "abstention": 2, "no_options": 1,
             "multi_select": 1, "invalid": 2,
         })
         self.assertEqual(original["prediction"]["invalid"], 4)
