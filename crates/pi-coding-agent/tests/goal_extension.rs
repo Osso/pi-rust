@@ -27,8 +27,8 @@ use pi_coding_agent::bundled_extensions::goal::install_goal_extension;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::types::{
     AgentEndEvent, AgentStartEvent, CustomMessagePayload, ExtensionEvent, ExtensionStatus, ExtensionUiContext,
-    HandlerError, InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, UserMessageContent,
-    UserMessageDelivery,
+    HandlerError, InputAcceptedEvent, InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent,
+    UserMessageContent, UserMessageDelivery,
 };
 use pi_coding_agent::core::extensions::{
     ExtensionActions, ExtensionContextActions, ExtensionRunner, create_extension_runtime, load_extension_from_factory,
@@ -435,6 +435,11 @@ impl Harness {
         self.runner
             .emit_input(&JsString::from(text), None, InputSource::Interactive, None)
             .await;
+        let mut event = ExtensionEvent::InputAccepted(InputAcceptedEvent {
+            text: text.into(),
+            source: InputSource::Interactive,
+        });
+        self.runner.emit(&mut event).await;
     }
 
     async fn run_end_turn(&self, reason: &str, is_error: bool) {

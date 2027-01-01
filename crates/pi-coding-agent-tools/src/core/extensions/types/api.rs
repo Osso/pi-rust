@@ -169,7 +169,7 @@ macro_rules! extension_handlers {
         }
 
         impl ExtensionHandlers {
-            fn event_lists(&self) -> [(&'static str, bool); 39] {
+            fn event_lists(&self) -> [(&'static str, bool); 40] {
                 [$((stringify!($field), self.$field.is_empty()),)*]
             }
         }
@@ -216,6 +216,7 @@ extension_handlers! {
     tool_result: Vec<HandlerHandle<ToolResultEvent, ToolResultEventResult>>,
     user_bash: Vec<HandlerHandle<UserBashEvent, UserBashEventResult>>,
     input: Vec<HandlerHandle<InputEvent, InputEventResult>>,
+    input_accepted: Vec<HandlerHandle<InputAcceptedEvent, ()>>,
 }
 
 impl ExtensionHandlers {

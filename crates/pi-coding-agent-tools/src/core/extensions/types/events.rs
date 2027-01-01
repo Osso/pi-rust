@@ -501,6 +501,14 @@ pub struct InputEvent {
     pub streaming_behavior: Option<StreamingBehavior>,
 }
 
+/// The original user input, after the session admits it to a run or a queue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputAcceptedEvent {
+    pub text: JsString,
+    pub source: InputSource,
+}
+
 /// Built-in tool names plus custom tool names.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ToolName {
@@ -690,6 +698,7 @@ extension_events! {
     ThinkingLevelSelect(ThinkingLevelSelectEvent) => "thinking_level_select",
     UserBash(UserBashEvent) => "user_bash",
     Input(InputEvent) => "input",
+    InputAccepted(InputAcceptedEvent) => "input_accepted",
     ToolCall(ToolCallEvent) => "tool_call",
     ToolResult(ToolResultEvent) => "tool_result",
 }

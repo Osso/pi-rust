@@ -238,4 +238,8 @@ impl ExtensionApi {
     pub fn on_input(&self, handler: impl Handler<InputEvent, InputEventResult> + 'static) -> Result<(), String> {
         self.push_handler(|handlers| &mut handlers.input, handler)
     }
+
+    pub fn on_input_accepted(&self, handler: impl Handler<InputAcceptedEvent, ()> + 'static) -> Result<(), String> {
+        self.push_handler(|handlers| &mut handlers.input_accepted, handler)
+    }
 }

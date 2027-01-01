@@ -345,6 +345,9 @@ impl ExtensionRunner {
             ExtensionEvent::ThinkingLevelSelect(event) => {
                 dispatch_void!(self, event, ctx, thinking_level_select)
             }
+            ExtensionEvent::InputAccepted(event) => {
+                dispatch_void!(self, event, ctx, input_accepted)
+            }
             // Events with dedicated emit methods are not handled here.
             _ => {}
         }

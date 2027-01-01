@@ -14,6 +14,143 @@ use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn rejected_steers_and_follow_up_leave_no_goal_evidence_after_disk_recovery() {
+    use pi_ai::providers::faux::{FauxAssistantMessageOptions, faux_assistant_message, faux_provider};
+    use pi_ai::request::BoxFuture;
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::bundled_extensions::goal::goal_types::GoalExtensionOptions;
+    use pi_coding_agent::core::auth_storage::AuthStorage;
+    use pi_coding_agent::core::extensions::types::{
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError, InputEvent,
+        InputEventResult,
+    };
+    use pi_coding_agent::core::model_registry::ModelRegistry;
+    use pi_coding_agent::core::resource_loader::InlineExtension;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionManager};
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+    use tokio::sync::Notify;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let faux = faux_provider(Default::default());
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory([(
+        "faux",
+        serde_json::json!({"type": "api_key", "key": "test-key"}),
+    )]))
+    .unwrap();
+    crate::shared_scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let started = Arc::new(Notify::new());
+    let resume = Arc::new(Notify::new());
+    let inline = |factory| InlineExtension::Factory {
+        extension_path: None,
+        factory,
+    };
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model: faux.get_model(None),
+        model_registry: Some(registry),
+        session_manager: Some(SessionManager::create(&cwd, Some(&cwd), None).unwrap()),
+        no_supervisor: Some(true),
+        extension_factories: vec![
+            inline(goal_extension_factory(GoalExtensionOptions::default())),
+            inline(Arc::new({
+                let started = started.clone();
+                let resume = resume.clone();
+                move |api| {
+                    let started = started.clone();
+                    let resume = resume.clone();
+                    api.on_before_agent_start(move |event: BeforeAgentStartEvent, _ctx: ExtensionContext| {
+                        let started = started.clone();
+                        let resume = resume.clone();
+                        Box::pin(async move {
+                            if event.prompt == "Start the run" {
+                                started.notify_one();
+                                resume.notified().await;
+                            }
+                            Ok(None)
+                        })
+                            as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+                    })
+                    .unwrap();
+                    api.on_input(|event: InputEvent, _ctx: ExtensionContext| {
+                        Box::pin(async move {
+                            Ok((event.text == "Raw follow-up").then(|| InputEventResult::Transform {
+                                text: "Transformed follow-up".into(),
+                                images: None,
+                            }))
+                        }) as BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>>
+                    })
+                    .unwrap();
+                    Box::pin(async { Ok(()) })
+                }
+            })),
+        ],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    session.bind_extensions(Default::default()).await.unwrap();
+    faux.set_responses(vec![
+        faux_assistant_message("OK", FauxAssistantMessageOptions::default())
+            .into();
+        3
+    ]);
+
+    let transcript = session.session_file().unwrap();
+    let path = dir.path().join(transcript.to_utf8().unwrap());
+    let backup = dir.path().join("transcript.before-enospc");
+    let probe = async {
+        started.notified().await;
+        assert!(session.is_streaming());
+        fs::rename(&path, &backup).unwrap();
+        symlink("/dev/full", &path).unwrap();
+        for text in ["Rejected steer 1", "Rejected steer 2", "Rejected steer 3"] {
+            let error = session.steer(text, None).await.unwrap_err();
+            assert!(error.message().contains("ENOSPC"), "{error}");
+        }
+        let error = session.follow_up("Rejected follow-up", None).await.unwrap_err();
+        assert!(error.message().contains("ENOSPC"), "{error}");
+        assert_eq!(session.pending_message_count(), 0);
+        fs::rename(&backup, &path).unwrap();
+
+        session.steer("Accepted steer", None).await.unwrap();
+        session.follow_up("Raw follow-up", None).await.unwrap();
+        assert_eq!(session.get_follow_up_messages(), ["Transformed follow-up"]);
+        resume.notify_one();
+    };
+    let (prompt, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(session.prompt("Start the run", Default::default()), probe)
+    })
+    .await
+    .expect("the active run and the disk recovery probe finish");
+    prompt.unwrap();
+    session.dispose();
+
+    let reopened = SessionManager::open_read_only(&transcript, None).unwrap();
+    let evidence: Vec<_> = reopened
+        .get_entries()
+        .iter()
+        .filter_map(|entry| {
+            let known = entry.known();
+            let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
+                return None;
+            };
+            (custom.custom_type == USER_MESSAGE_ENTRY).then(|| custom.data.clone().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        evidence,
+        [json!("Start the run"), json!("Accepted steer"), json!("Raw follow-up")]
+    );
+}
+
 /// A controller as a new Pi process creates it: it knows only what the session has stored.
 fn start_controller(manager: &SharedSessionManager, payloads: &Arc<Mutex<Vec<Value>>>) -> GoalReviewEvidenceController {
     let recorded = payloads.clone();

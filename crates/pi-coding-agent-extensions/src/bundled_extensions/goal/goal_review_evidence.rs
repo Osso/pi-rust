@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::core::extensions::types::{
-    BoxFuture, ExtensionContext, HandlerError, InputEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
+    BoxFuture, ExtensionContext, HandlerError, InputAcceptedEvent, InputSource, RuntimeMailboxEvent, ToolResultEvent,
 };
 use crate::core::readonly_session_manager::ReadonlySessionManager;
 use crate::core::tools::ask_questions::{OpenQuestionRequest, read_queued_question_answers, snapshot_open_questions};
@@ -100,18 +100,6 @@ fn append_evidence(ctx: &ExtensionContext, evidence: GoalReviewEvidenceEvent) ->
         &Goal {
             review_evidence: Some(review_evidence),
             ..goal
-        },
-    )
-}
-
-fn append_input_evidence(event: &InputEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-    if event.source == InputSource::Extension || event.text.is_empty() {
-        return Ok(());
-    }
-    append_evidence(
-        ctx,
-        GoalReviewEvidenceEvent::User {
-            text: event.text.clone(),
         },
     )
 }
@@ -316,11 +304,17 @@ pub fn create_goal_review_evidence_controller(
 }
 
 impl GoalReviewEvidenceController {
-    pub fn append_input(&self, event: &InputEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-        if event.source != InputSource::Extension && !event.text.is_empty() {
-            self.record_user_message(ctx, event.text.clone())?;
+    pub fn append_input(&self, event: &InputAcceptedEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+        if event.source == InputSource::Extension || event.text.is_empty() {
+            return Ok(());
         }
-        append_input_evidence(event, ctx)
+        self.record_user_message(ctx, event.text.clone())?;
+        append_evidence(
+            ctx,
+            GoalReviewEvidenceEvent::User {
+                text: event.text.clone(),
+            },
+        )
     }
 
     pub fn append_tool_result(&self, event: &ToolResultEvent, ctx: &ExtensionContext) -> Result<(), HandlerError> {

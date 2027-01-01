@@ -434,6 +434,18 @@ impl AgentSession {
             .await
     }
 
+    pub(super) async fn emit_accepted_input(&self, text: &JsString, source: Option<InputSource>) {
+        let runner = self.extension_runner();
+        if !runner.has_handlers("input_accepted") {
+            return;
+        }
+        let mut event = ExtensionEvent::InputAccepted(crate::core::extensions::types::InputAcceptedEvent {
+            text: text.clone(),
+            source: extension_input_source(source),
+        });
+        runner.emit(&mut event).await;
+    }
+
     pub(super) async fn emit_before_agent_start(
         &self,
         text: &JsString,

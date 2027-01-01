@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
     AgentEndEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, CustomMessageContent,
-    CustomMessagePayload, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent,
-    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, ToolResultEventResult,
+    CustomMessagePayload, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, InputAcceptedEvent,
+    InputEvent, InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, ToolResultEventResult,
 };
 use crate::core::session_manager::read_session_header;
 use pi_agent_core::AgentToolResult;
@@ -384,11 +384,9 @@ fn register_session_goal_handlers(
             Ok(None)
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
-    let evidence_for_input = evidence.clone();
     let clear_for_input = Arc::clone(&runtime.clear_goal_schedules);
     let clear_for_goal_input = Arc::clone(&runtime.clear_goal_turn_schedules);
     pi.on_input(move |event: InputEvent, ctx: ExtensionContext| {
-        let evidence = evidence_for_input.clone();
         let is_goal_retry = event.source == InputSource::Extension && event.text == GENERIC_GOAL_CONTINUATION;
         let clear = if is_goal_retry {
             Arc::clone(&clear_for_goal_input)
@@ -399,7 +397,6 @@ fn register_session_goal_handlers(
             if let Ok(session) = ctx.session_manager() {
                 clear(&session.get_session_id());
             }
-            evidence.append_input(&event, &ctx)?;
             Ok(None)
         }) as BoxFuture<'static, Result<Option<crate::core::extensions::types::InputEventResult>, HandlerError>>
     })?;
@@ -431,6 +428,14 @@ fn handoff_checkpoint(
 }
 
 fn register_goal_evidence_events(pi: &ExtensionApi, evidence: &GoalReviewEvidenceController) -> Result<(), String> {
+    let evidence_for_input = evidence.clone();
+    pi.on_input_accepted(move |event: InputAcceptedEvent, ctx: ExtensionContext| {
+        let evidence = evidence_for_input.clone();
+        Box::pin(async move {
+            evidence.append_input(&event, &ctx)?;
+            Ok(None)
+        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })?;
     let evidence_for_mailbox = evidence.clone();
     pi.on_runtime_mailbox(
         move |event: crate::core::extensions::types::RuntimeMailboxEvent, ctx: ExtensionContext| {

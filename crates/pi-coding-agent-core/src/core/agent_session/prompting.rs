@@ -62,7 +62,7 @@ impl AgentSession {
                 }
                 self.reopen_deferred_steered_terminals();
                 drop(guard);
-                let result = self.run_prepared_prompt(prompt).await;
+                let result = self.run_prepared_prompt(prompt, text).await;
                 self.complete_runtime_mailbox_steering_turn()?;
                 result
             }
@@ -108,24 +108,26 @@ impl AgentSession {
             ));
         }
         let input = self.prepare_prompt_input(text, options).await?;
-        let Some((text, images)) = input else {
+        let Some((expanded, images)) = input else {
             if let Some(batch) = mailbox_messages {
                 self.accept_runtime_mailbox_messages(batch, None)?;
             }
             return Ok(None);
         };
-        if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
+        if self.queue_prompt_if_streaming(&expanded, images.as_deref(), options, mailbox_messages)? {
+            self.emit_accepted_input(text, options.source).await;
             return Ok(None);
         }
         self.prepare_prompt_turn().await?;
-        if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
+        if self.queue_prompt_if_streaming(&expanded, images.as_deref(), options, mailbox_messages)? {
+            self.emit_accepted_input(text, options.source).await;
             return Ok(None);
         }
         self.record_base_system_prompt()?;
-        let messages = self.build_prompt_messages(&text, images.as_deref(), options);
+        let messages = self.build_prompt_messages(&expanded, images.as_deref(), options);
         Ok(Some(PreparedPrompt {
             messages,
-            text,
+            text: expanded,
             images,
             source: options.source,
         }))
@@ -407,20 +409,24 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
         source: InputSource,
     ) -> Result<(), AgentSessionError> {
+        let text = text.into();
         let Some((expanded, images)) = self
-            .prepare_queued_input(&text.into(), images, StreamingBehavior::Steer, source)
+            .prepare_queued_input(&text, images, StreamingBehavior::Steer, source)
             .await?
         else {
             return Ok(());
         };
         let message = create_user_message(expanded, &images, Some(source));
         let guard = self.inner.turn_start_lock.lock().await;
-        if self.is_streaming() {
-            self.accept_queued_message(message, StreamingBehavior::Steer)?;
+        let streaming = self.is_streaming();
+        if !streaming {
+            self.validate_model_authentication()?;
+        }
+        self.accept_queued_message(message, StreamingBehavior::Steer)?;
+        self.emit_accepted_input(&text, Some(source)).await;
+        if streaming {
             return Ok(());
         }
-        self.validate_model_authentication()?;
-        self.accept_queued_message(message, StreamingBehavior::Steer)?;
         let start_messages = self.apply_continuation_before_agent_start().await?;
         let session = self.clone();
         let mut continuation = Box::pin(async move {
@@ -454,12 +460,14 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
         source: InputSource,
     ) -> Result<(), AgentSessionError> {
+        let text = text.into();
         if let Some((expanded, images)) = self
-            .prepare_queued_input(&text.into(), images, StreamingBehavior::FollowUp, source)
+            .prepare_queued_input(&text, images, StreamingBehavior::FollowUp, source)
             .await?
         {
             let message = create_user_message(expanded, &images, Some(source));
             self.accept_queued_message(message, StreamingBehavior::FollowUp)?;
+            self.emit_accepted_input(&text, Some(source)).await;
         }
         Ok(())
     }
