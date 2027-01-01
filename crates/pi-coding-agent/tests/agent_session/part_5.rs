@@ -115,6 +115,28 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
         .drain_runtime_coordination()
         .await
         .expect("initialize cursor");
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let stream_entered = Arc::clone(&entered);
+    let stream_release = Arc::clone(&release);
+    fixture.faux.set_responses(vec![
+        pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+            let entered = Arc::clone(&stream_entered);
+            let release = Arc::clone(&stream_release);
+            Box::pin(async move {
+                entered.notify_one();
+                release.notified().await;
+                Ok(faux_assistant_message(
+                    "first reply",
+                    FauxAssistantMessageOptions::default(),
+                ))
+            })
+        })),
+        faux_assistant_message("channel ack", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    let session = fixture.session.clone();
+    let turn = tokio::spawn(async move { session.prompt("start", PromptOptions::default()).await });
+    entered.notified().await;
     post_shared_channel_message(
         &control_db_path,
         &PostSharedChannelMessageInput {
@@ -126,20 +148,20 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
         },
     )
     .expect("post channel message");
-    fixture.faux.set_responses(vec![
-        faux_assistant_message("channel ack", FauxAssistantMessageOptions::default()).into(),
-    ]);
     fixture
         .session
         .drain_runtime_coordination()
         .await
         .expect("drain shared channel");
+    let queued = fixture.session.queue_update();
+    release.notify_one();
+    turn.await.unwrap().unwrap();
 
     let messages = fixture.session.messages();
     let custom = messages
         .iter()
         .find_map(|message| match message {
-            AgentMessage::Custom(object) => Some(object.clone()),
+            AgentMessage::Custom(object) => Some(object),
             _ => None,
         })
         .expect("shared channel custom message");
@@ -157,6 +179,12 @@ async fn shared_channel_delivery_formats_and_queues_messages_after_the_initial_c
     assert!(content.contains("- session: other-session"), "{content_utf8}");
     assert!(content.contains("hello channel"), "{content_utf8}");
     assert_eq!(custom.get("display").and_then(JsValue::as_bool), Some(true));
+    let timestamp = custom
+        .get("timestamp")
+        .and_then(JsValue::as_f64)
+        .expect("channel timestamp");
+    assert_eq!(queued.follow_up, vec![content]);
+    assert_eq!(queued.follow_up_sent_at_ms, vec![Some(timestamp as i64)]);
 }
 
 #[tokio::test]

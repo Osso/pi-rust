@@ -119,6 +119,7 @@ impl AgentSession {
         };
         let preview = QueuedMessagePreview {
             text: user_message_text(&user.content),
+            sent_at_ms: timestamp_millis(user.timestamp),
             input_source: user.input_source,
             custom_type: None,
         };

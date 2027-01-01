@@ -236,6 +236,9 @@ pub enum OpenedSessionWork {
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessagePreview {
     pub text: JsString,
+    /// Original message time for the queue update, when it fits in milliseconds.
+    #[serde(skip_serializing)]
+    pub sent_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_source: Option<InputSource>,
     #[serde(skip_serializing_if = "Option::is_none")]

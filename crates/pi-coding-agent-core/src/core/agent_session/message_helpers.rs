@@ -367,6 +367,12 @@ pub(super) fn append_custom_agent_message(
         .map(Some)
 }
 pub(super) fn parse_timestamp_millis(text: &JsString) -> Option<i64> {
-    let millis = pi_js_compat::date::date_parse_utf16(text.units());
-    millis.is_finite().then_some(millis as i64)
+    timestamp_millis(pi_js_compat::date::date_parse_utf16(text.units()))
+}
+
+pub(super) fn timestamp_millis(timestamp: f64) -> Option<i64> {
+    let lower_bound = i64::MIN as f64;
+    (lower_bound..-lower_bound)
+        .contains(&timestamp)
+        .then_some(timestamp as i64)
 }

@@ -79,12 +79,16 @@ pub struct AgentSettledEvent {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct QueueUpdateEvent {
     #[serde(rename = "type")]
     pub event_type: &'static str,
     pub steering: Vec<JsString>,
-    #[serde(rename = "followUp")]
     pub follow_up: Vec<JsString>,
+    /// Original Unix times in milliseconds, in the same order as `steering`.
+    pub steering_sent_at_ms: Vec<Option<i64>>,
+    /// Original Unix times in milliseconds, in the same order as `follow_up`.
+    pub follow_up_sent_at_ms: Vec<Option<i64>>,
 }
 
 #[derive(Debug, Clone, Serialize)]

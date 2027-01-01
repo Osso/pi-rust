@@ -22,6 +22,7 @@ impl InteractiveMode {
         for message in self.compaction_queued_messages.borrow().iter() {
             let preview = QueuedMessagePreview {
                 text: message.text.clone(),
+                sent_at_ms: None,
                 input_source: None,
                 custom_type: None,
             };

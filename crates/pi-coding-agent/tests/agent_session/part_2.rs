@@ -338,6 +338,91 @@ async fn queued_previews_keep_input_provenance_and_are_non_consuming_snapshots()
 }
 
 #[tokio::test]
+async fn queue_update_keeps_duplicate_timestamps_after_restore_and_relocation() {
+    use pi_coding_agent::core::agent_session::OpenedSessionWork;
+    use pi_coding_agent::core::session_history::QUEUED_MESSAGE_ENTRY;
+
+    let saved = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let session_id = saved.session.session_id();
+    {
+        let mut manager = saved.session.session_manager();
+        for (behavior, timestamp) in [
+            ("steer", 300.0),
+            ("followUp", 400.0),
+            ("steer", 100.0),
+            ("followUp", 1e20),
+        ] {
+            let data = pi_js_compat::js_json!({
+                "sessionId": session_id,
+                "behavior": behavior,
+                "message": {"role": "user", "content": "repeat", "timestamp": timestamp},
+            });
+            manager
+                .append_custom_entry(&QUEUED_MESSAGE_ENTRY.into(), Some(data))
+                .unwrap();
+        }
+        manager.persist_for_recovery().unwrap();
+    }
+    let path = saved.session.session_file().unwrap();
+    saved.session.dispose();
+    let restored = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            session_manager: Some(SessionManager::open(&path, None, None).unwrap()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        restored.session.take_opened_session_work(),
+        Some(OpenedSessionWork::InterruptedTurn)
+    );
+    let expected = json!({
+        "type": "queue_update", "steering": ["repeat", "repeat"], "followUp": ["repeat", "repeat"],
+        "steeringSentAtMs": [300, 100], "followUpSentAtMs": [400, null],
+    });
+    assert_eq!(serde_json::to_value(restored.session.queue_update()).unwrap(), expected);
+
+    let replacement = fixture().await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let capture = Arc::clone(&events);
+    replacement.session.subscribe(Arc::new(move |event| {
+        if matches!(event, AgentSessionEvent::QueueUpdate(_)) {
+            capture.lock().unwrap().push(serde_json::to_value(event).unwrap());
+        }
+    }));
+    replacement
+        .session
+        .add_waiting_messages(restored.session.take_waiting_messages());
+    assert_eq!(
+        serde_json::to_value(replacement.session.queue_update()).unwrap(),
+        expected
+    );
+    assert_eq!(*events.lock().unwrap(), vec![expected]);
+    assert_eq!(
+        serde_json::to_value(restored.session.queue_update()).unwrap(),
+        json!({
+            "type": "queue_update", "steering": [], "followUp": [], "steeringSentAtMs": [], "followUpSentAtMs": [],
+        })
+    );
+    restored.session.dispose();
+    replacement.session.dispose();
+}
+
+#[tokio::test]
 async fn prompt_while_streaming_requires_streaming_behavior() {
     let fixture = fixture().await;
     let gate = Arc::new(tokio::sync::Notify::new());

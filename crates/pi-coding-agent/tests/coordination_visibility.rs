@@ -11,6 +11,7 @@ fn raw_envelope_units_match_without_projection() {
     let raw = JsString::from("From:\n- agent: ") + JsString::from_utf16(vec![0xd800]) + "\n\nMessage:\n";
     let preview = QueuedMessagePreview {
         text: raw.clone(),
+        sent_at_ms: None,
         input_source: Some(InputSource::Extension),
         custom_type: None,
     };

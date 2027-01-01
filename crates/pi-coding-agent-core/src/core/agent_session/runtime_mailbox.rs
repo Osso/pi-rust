@@ -842,14 +842,15 @@ impl AgentSession {
         options: DrainCoordinationOptions,
         on_accepted: &(dyn Fn() + Send + Sync),
     ) -> Result<bool, AgentSessionError> {
+        let shared_channel = JsString::from("shared_channel");
+        let message = create_custom_message(
+            &shared_channel,
+            CustomMessageContent::Text(prompt.clone()),
+            true,
+            None,
+            crate::utils::iso_time::now_iso_string(),
+        );
         if options.trigger_if_idle && !self.is_streaming() {
-            let message = create_custom_message(
-                &"shared_channel".into(),
-                CustomMessageContent::Text(prompt.to_owned()),
-                true,
-                None,
-                crate::utils::iso_time::now_iso_string(),
-            );
             Box::pin(self.deliver_custom_message(
                 message,
                 Some(true),
@@ -861,17 +862,12 @@ impl AgentSession {
         }
         lock(&self.inner.follow_up_messages).push(QueuedMessagePreview {
             text: prompt.clone(),
+            sent_at_ms: message.timestamp().and_then(timestamp_millis),
             input_source: None,
-            custom_type: Some("shared_channel".into()),
+            custom_type: Some(shared_channel),
         });
         self.emit_queue_update();
-        self.inner.agent.follow_up(create_custom_message(
-            &"shared_channel".into(),
-            CustomMessageContent::Text(prompt.to_owned()),
-            true,
-            None,
-            crate::utils::iso_time::now_iso_string(),
-        ));
+        self.inner.agent.follow_up(message);
         Ok(true)
     }
 }

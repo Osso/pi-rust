@@ -1,5 +1,12 @@
 use super::*;
 
+fn queue_update_entries(previews: &[QueuedMessagePreview]) -> (Vec<JsString>, Vec<Option<i64>>) {
+    previews
+        .iter()
+        .map(|preview| (preview.text.clone(), preview.sent_at_ms))
+        .unzip()
+}
+
 fn read_runtime_process_identity() -> crate::core::runtime_process::ProcessIdentity {
     // Parse this during session construction; a failure propagates.
     let instance_id = crate::core::session_control_db::get_runtime_process_instance_id()
@@ -102,12 +109,21 @@ impl AgentSession {
         }
     }
 
-    pub(super) fn emit_queue_update(&self) {
-        self.emit(&AgentSessionEvent::QueueUpdate(QueueUpdateEvent {
+    /// Takes a non-consuming snapshot of the queued text and its matching send times.
+    pub fn queue_update(&self) -> QueueUpdateEvent {
+        let (steering, steering_sent_at_ms) = queue_update_entries(&lock(&self.inner.steering_messages));
+        let (follow_up, follow_up_sent_at_ms) = queue_update_entries(&lock(&self.inner.follow_up_messages));
+        QueueUpdateEvent {
             event_type: "queue_update",
-            steering: self.get_steering_messages(),
-            follow_up: self.get_follow_up_messages(),
-        }));
+            steering,
+            follow_up,
+            steering_sent_at_ms,
+            follow_up_sent_at_ms,
+        }
+    }
+
+    pub(super) fn emit_queue_update(&self) {
+        self.emit(&AgentSessionEvent::QueueUpdate(self.queue_update()));
     }
 
     /// Aborts the current operation, then submits preserved user input.
