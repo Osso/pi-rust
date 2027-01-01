@@ -37,6 +37,7 @@ use crate::core::session_control_db::{
 use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
 use crate::utils::child_process::ChildSignal;
 
+use super::detached_output::refusal_notes;
 use super::detached_runner::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, claim_foreground_bridge_request,
     launch_detached_pyrun_runner, read_detached_pyrun_activation, read_detached_pyrun_launch_manifest,
@@ -348,6 +349,11 @@ fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
     terminate_foreground_runner(state.runner_pid, ChildSignal::TERM).map_err(HandlerError::new)
 }
 
+struct ForegroundPyrunResult {
+    result: CanonicalPyrunEvalResult,
+    refusal_notes: Option<JsString>,
+}
+
 struct ForegroundProgress<'a> {
     reporter: &'a PyrunProgressReporter,
     has_truncated_progress: bool,
@@ -356,7 +362,7 @@ struct ForegroundProgress<'a> {
 fn settle_foreground_evaluation(
     runner: &LaunchedRunner,
     records: &[Value],
-    result: Option<&CanonicalPyrunEvalResult>,
+    result: Option<&ForegroundPyrunResult>,
     detached: bool,
     has_unread_bytes: bool,
     progress: &ForegroundProgress<'_>,
@@ -364,13 +370,9 @@ fn settle_foreground_evaluation(
     if detached {
         return Ok(None);
     }
-    if let Some(error) = records
-        .iter()
-        .find(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("error")))
-        .and_then(|record| record.get("error").and_then(Value::as_string))
-    {
+    if let Some(error) = foreground_artifact_error(records) {
         write_private(&runner.foreground_completion_path, b"failed\n").map_err(HandlerError::new)?;
-        return Err(HandlerError::new(error));
+        return Err(error);
     }
     let Some(result) = result else {
         if !has_unread_bytes
@@ -382,10 +384,22 @@ fn settle_foreground_evaluation(
     };
     write_private(&runner.foreground_completion_path, b"completed\n").map_err(HandlerError::new)?;
     Ok(Some(format_durable_pyrun_result(
-        result.clone(),
+        result.result.clone(),
         progress.reporter,
         progress.has_truncated_progress,
+        result.refusal_notes.as_ref(),
     )))
+}
+
+fn foreground_artifact_error(records: &[Value]) -> Option<HandlerError> {
+    let record = records
+        .iter()
+        .find(|record| record["kind"].as_string().is_some_and(|kind| kind == "error"))?;
+    let mut message = record.get("error")?.as_string()?.clone();
+    if let Some(notes) = refusal_notes(record) {
+        message.push_str(notes);
+    }
+    Some(HandlerError::new(message))
 }
 
 fn read_foreground_pyrun_runner_error(
@@ -519,7 +533,7 @@ fn read_pyrun_progress(
     output_cursor: &mut JsonLineCursor,
     progress: &mut super::detached_progress::ArtifactProgressAccumulator,
     has_truncated_progress: &mut bool,
-    result: &mut Option<CanonicalPyrunEvalResult>,
+    result: &mut Option<ForegroundPyrunResult>,
 ) -> Result<JsonLineReadResult, HandlerError> {
     let artifact_read = read_json_line_chunk(
         &runner.artifacts.output_path,
@@ -531,8 +545,11 @@ fn read_pyrun_progress(
     *has_truncated_progress |= records
         .iter()
         .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")));
-    if let Some(consumed) = progress.consume(records)? {
-        *result = Some(js_json::from_value(&consumed).map_err(|error| HandlerError::new(error.to_string()))?);
+    if let Some(terminal) = progress.consume(records)? {
+        *result = Some(ForegroundPyrunResult {
+            result: js_json::from_value(&terminal["result"]).map_err(|error| HandlerError::new(error.to_string()))?,
+            refusal_notes: refusal_notes(terminal).cloned(),
+        });
     }
     Ok(artifact_read)
 }
@@ -603,8 +620,14 @@ async fn finish_restored_evaluation(
             progress,
             truncated,
             result,
+            refusal_notes,
         } => {
-            return Ok(format_durable_pyrun_result(*result, &progress, truncated));
+            return Ok(format_durable_pyrun_result(
+                *result,
+                &progress,
+                truncated,
+                refusal_notes.as_ref(),
+            ));
         }
         RestoredRunner::Lost(progress, output_path) => {
             return Ok(format_lost_pyrun_runtime(&input.params, &progress, &output_path));
@@ -655,6 +678,9 @@ async fn launch_new_pyrun_runner(
 
 #[cfg(test)]
 mod js_value_tests;
+
+#[cfg(test)]
+mod refusal_notes_tests;
 
 #[cfg(test)]
 mod utf8_tests;

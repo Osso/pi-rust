@@ -42,12 +42,20 @@ pub(super) fn format_durable_pyrun_result(
     result: CanonicalPyrunEvalResult,
     reporter: &PyrunProgressReporter,
     has_truncated_progress: bool,
+    refusal_notes: Option<&JsString>,
 ) -> AgentToolResult {
-    if has_truncated_progress {
+    let mut formatted = if has_truncated_progress {
         format_canonical_pyrun_eval_result(result)
     } else {
         format_streamed_pyrun_eval_result(result, reporter)
+    };
+    // Append after the value or error so that a tail cap keeps the diagnostics.
+    if let Some(notes) = refusal_notes
+        && let Some(TextOrImageContent::Text(text)) = formatted.content.last_mut()
+    {
+        text.text.push_str(notes);
     }
+    formatted
 }
 
 pub(super) fn format_lost_pyrun_runtime(

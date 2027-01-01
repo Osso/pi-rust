@@ -19,6 +19,11 @@ const OUTPUT_BYTE_LIMIT: usize = 50 * 1024 * 1024;
 const HEAD_BYTE_LIMIT: usize = OUTPUT_BYTE_LIMIT / 2;
 const CONSOLE_TAIL_BYTE_LIMIT: usize = 8 * 1024;
 const TRUNCATION_MARKER_BYTE_RESERVE: usize = 256;
+const REFUSAL_NOTES_FIELD: &str = "refusalNotes";
+
+pub(super) fn refusal_notes(terminal: &JsValue) -> Option<&JsString> {
+    terminal.get(REFUSAL_NOTES_FIELD).and_then(JsValue::as_string)
+}
 
 /// Append-only head while running; the bounded tail is committed on settlement.
 pub struct PyrunArtifactWriter {
@@ -48,10 +53,18 @@ impl PyrunArtifactWriter {
         }
     }
 
-    /// The last lines the evaluation printed, or of its value.
-    pub fn last_output(&self, result: Option<&CanonicalPyrunEvalResult>) -> Option<JsString> {
+    /// The last lines the evaluation printed, or of its value, followed by firewall diagnostics.
+    pub fn last_output(&self, result: Option<&CanonicalPyrunEvalResult>, refusal_notes: &JsString) -> Option<JsString> {
         let value = result.and_then(format_result_value).unwrap_or_default();
-        last_output_lines(&self.secrets.mask_text(&(self.console_tail.clone() + &value)))
+        let tail = last_output_lines(&self.secrets.mask_text(&(self.console_tail.clone() + &value)));
+        if refusal_notes.is_empty() {
+            return tail;
+        }
+        let notes = self.secrets.mask_text(refusal_notes);
+        Some(match tail {
+            Some(tail) => tail + &notes,
+            None => notes.trim_start(),
+        })
     }
 
     pub fn append_progress(&mut self, update: &CanonicalPyrunProgressUpdate) -> Result<(), JsString> {
@@ -71,8 +84,12 @@ impl PyrunArtifactWriter {
         Ok(())
     }
 
-    pub fn finish(&mut self, record: &JsValue) -> Result<(), JsString> {
-        let terminal = self.encode_masked_record(record.clone());
+    pub fn finish(&mut self, mut record: JsValue, refusal_notes: &JsString) -> Result<(), JsString> {
+        // Keep the runner's result object intact and reserve space for diagnostics with the terminal.
+        if !refusal_notes.is_empty() {
+            record[REFUSAL_NOTES_FIELD] = JsValue::String(refusal_notes.clone());
+        }
+        let terminal = self.encode_masked_record(record);
         let remaining = OUTPUT_BYTE_LIMIT as i128 - self.head_bytes as i128 - terminal.len() as i128;
         if self.omitted_records > 0 || self.tail_bytes as i128 > remaining {
             self.drop_oldest_tail_records((remaining - TRUNCATION_MARKER_BYTE_RESERVE as i128).max(0) as usize);

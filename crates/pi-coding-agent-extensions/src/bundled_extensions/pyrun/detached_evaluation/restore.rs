@@ -108,7 +108,45 @@ fn restore_terminal(replay: Replay, record: Value) -> Result<RestoredRunner, Han
         progress: replay.progress,
         truncated: replay.truncated && is_result,
         result: Box::new(result),
+        refusal_notes: refusal_notes(&record).cloned(),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn pyrun_refusal_notes_survive_restored_errors_and_old_records_still_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = JsString::from(dir.path().join("output.log").to_str().unwrap());
+    let notes = JsString::from("\nWARP access is off for this session.");
+    for expected_notes in [&notes, &JsString::default()] {
+        std::fs::write(js_json::encode_node_utf8(&path), b"").unwrap();
+        super::super::detached_output::PyrunArtifactWriter::new(path.clone())
+            .finish(
+                json!({"kind":"error", "error":"Runner closed its output"}),
+                expected_notes,
+            )
+            .unwrap();
+        let mut replay = replay_artifact(&path).unwrap();
+        let terminal = replay.terminal.take().unwrap();
+        let RestoredRunner::Terminal {
+            progress,
+            truncated,
+            result,
+            refusal_notes,
+        } = restore_terminal(replay, terminal).unwrap()
+        else {
+            panic!("expected a restored terminal result");
+        };
+        let formatted = format_durable_pyrun_result(*result, &progress, truncated, refusal_notes.as_ref());
+        let [TextOrImageContent::Text(text)] = formatted.content.as_slice() else {
+            panic!("expected one text result");
+        };
+        assert_eq!(formatted.is_error, Some(true));
+        assert_eq!(
+            text.text,
+            JsString::from("Error: Runner closed its output") + expected_notes
+        );
+    }
 }
 
 pub(super) enum RestoredRunner {
@@ -117,6 +155,7 @@ pub(super) enum RestoredRunner {
         progress: PyrunProgressReporter,
         truncated: bool,
         result: Box<CanonicalPyrunEvalResult>,
+        refusal_notes: Option<JsString>,
     },
     Lost(PyrunProgressReporter, JsString),
     /// The call already detached: its live runner belongs to a background job.

@@ -2,7 +2,7 @@
 
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use crate::utils::paths::{node_dirname, node_extname, node_join};
 use pi_js_compat::abort::{AbortController, AbortSignal};
@@ -21,7 +21,9 @@ use crate::core::detached_job_control::{
     DetachedJobCancelCommand, DetachedJobResponseCommand, DetachedJobRuntimeCommand, DetachedJobStatusCommand,
     claim_detached_job_runtime_commands, enqueue_detached_job_status_response,
 };
-use crate::core::detached_job_runner::{DetachedJobArtifacts, DetachedJobOutcome, create_detached_job_terminal_input};
+use crate::core::detached_job_runner::{
+    DetachedJobArtifacts, DetachedJobOutcome, create_detached_job_terminal_input, read_runner_refusal_notes,
+};
 use crate::core::extensions::types::BoxFuture;
 use crate::core::runtime_process::{ProcessIdentity, read_process_identity_liveness};
 use crate::core::session_control_db::{
@@ -213,8 +215,10 @@ async fn run_detached_pyrun_settlement(
     let output = Arc::new(Mutex::new(super::detached_output::PyrunArtifactWriter::new(
         manifest.data.artifacts.output_path.clone(),
     )));
+    let started = SystemTime::now();
     let settlement = wait_for_detached_pyrun_settlement(manifest, runner, output.clone()).await?;
-    append_pyrun_settlement_record(&output, &settlement)?;
+    let refusal_notes = read_runner_refusal_notes(&manifest.data.control_db_path, started);
+    append_pyrun_settlement_record(&output, &settlement, &refusal_notes)?;
     let identity = match settlement.identity.clone() {
         Some(identity) => Some(identity),
         None => wait_for_pyrun_ownership_decision(manifest).await?,
@@ -225,7 +229,7 @@ async fn run_detached_pyrun_settlement(
     let last_output = output
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .last_output(settlement.result.as_ref());
+        .last_output(settlement.result.as_ref(), &refusal_notes);
     finalize_detached_pyrun_settlement(manifest, settlement, last_output, identity)
         .await
         .map(Some)
@@ -606,6 +610,7 @@ pub(crate) fn claim_foreground_bridge_request(directory: &JsString, request_id: 
 fn append_pyrun_settlement_record(
     output: &Mutex<super::detached_output::PyrunArtifactWriter>,
     settlement: &PyrunSettlement,
+    refusal_notes: &JsString,
 ) -> Result<(), JsString> {
     let record = match (&settlement.result, &settlement.error) {
         (Some(result), _) => pi_js_compat::js_json!({"kind": "result", "result": result}),
@@ -617,7 +622,7 @@ fn append_pyrun_settlement_record(
     output
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .finish(&record)
+        .finish(record, refusal_notes)
 }
 
 async fn wait_for_pyrun_ownership_decision(

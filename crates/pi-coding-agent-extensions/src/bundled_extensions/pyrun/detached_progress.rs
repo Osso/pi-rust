@@ -85,8 +85,8 @@ impl ArtifactProgressAccumulator {
         }
     }
 
-    pub fn consume(&mut self, records: &[JsValue]) -> Result<Option<JsValue>, HandlerError> {
-        let mut result = None;
+    pub fn consume<'a>(&mut self, records: &'a [JsValue]) -> Result<Option<&'a JsValue>, HandlerError> {
+        let mut terminal = None;
         for record in records {
             if record["kind"].as_string().is_some_and(|kind| kind == "progress") {
                 self.consume_progress(CanonicalPyrunProgressUpdate {
@@ -97,12 +97,12 @@ impl ArtifactProgressAccumulator {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .flush(&self.report)?;
-                if record["kind"].as_string().is_some_and(|kind| kind == "result") {
-                    result = record.get("result").cloned().or(result);
+                if record["kind"].as_string().is_some_and(|kind| kind == "result") && record.get("result").is_some() {
+                    terminal = Some(record);
                 }
             }
         }
-        Ok(result)
+        Ok(terminal)
     }
 
     pub fn close(&mut self) {

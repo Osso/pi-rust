@@ -36,7 +36,7 @@ pub(super) struct ForegroundObserver<'a> {
     output_cursor: JsonLineCursor,
     pub(super) progress: super::super::detached_progress::ArtifactProgressAccumulator,
     has_truncated_progress: bool,
-    result: Option<CanonicalPyrunEvalResult>,
+    result: Option<ForegroundPyrunResult>,
     next_liveness: std::time::Instant,
 }
 
