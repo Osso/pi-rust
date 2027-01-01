@@ -6,6 +6,7 @@ The structured `supervisor_response` tool returns a Supervisor decision or answe
 
 ### Schema and execution
 - [x] Expose the supported response kinds and optional reason, advisory answer, and question-answer map. Do not offer a `set` or `pause` decision, or an `objective` or `instructions` field.
+- [ ] Accept optional `predictions` metadata for a question escalation. Give one integer per question in request order: `1`–`4` for an offered option position, `0` for custom text, or `-1` to abstain. Omitted metadata or an array of the wrong length supplies no predictions. Ignore invalid slots and slots for questions without options or with multiple selection. The metadata does not change the decision or appear in the reply to the asking session.
 - [ ] During goal review, the gate must reject invalid `supervisor_response` arguments and request correction in the same turn. It must not accept the invalid response as a decision or use a fallback. A valid decision remains final.
 - [x] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
 - [x] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.
