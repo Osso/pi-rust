@@ -267,7 +267,7 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     #[cfg(target_os = "linux")]
     let capability = super::server_capability::launch(&path, &state, &host_id);
     #[cfg(target_os = "linux")]
-    let _user_requests = super::server_user_requests::launch(&path);
+    let _user_requests = super::server_user_requests::launch(&path, &state);
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let stopping = std::time::Instant::now();
     // Before the workers end: a later sign request waits for the next server instead of finding no session.

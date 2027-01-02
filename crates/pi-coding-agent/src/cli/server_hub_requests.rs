@@ -408,6 +408,19 @@ impl LinkRequestHandler {
         }
         let state = Arc::clone(&self.state);
         let client = Arc::clone(&self.client);
+        #[cfg(target_os = "linux")]
+        if frame["type"] == JsValue::String(super::server_user_requests::COMMAND.into()) {
+            let host = self.spoke_host_id.clone();
+            tokio::spawn(async move {
+                let context = CommandContext {
+                    frame: &frame,
+                    client: &client,
+                    state: &state,
+                };
+                super::server_user_requests::answer_link(&context, &host).await;
+            });
+            return;
+        }
         tokio::spawn(async move { handle_command(frame, client, &state).await });
     }
 
@@ -427,6 +440,10 @@ impl LinkRequestHandler {
             return false;
         }
         if command == "move_session_receive" {
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if command == super::server_user_requests::COMMAND {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);

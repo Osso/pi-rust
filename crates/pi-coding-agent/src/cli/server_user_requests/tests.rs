@@ -45,7 +45,7 @@ fn serve_alpha(tracker: Tracker) -> (tempfile::TempDir, Relay, std::path::PathBu
     let settings = r#"{"trackerProjects":{"alpha":["engine"],"beta":["other"]}}"#;
     std::fs::write(agent_dir.join("settings.json"), settings).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let relay = bind(dir.path(), tracker).unwrap();
+    let relay = bind(dir.path(), tracker, Arc::new(|| None)).unwrap();
     let socket = dir.path().join(SOCKET);
     (dir, relay, socket)
 }
@@ -139,4 +139,74 @@ async fn a_process_without_a_project_is_refused() {
     let error = call(&socket, &json!({"action":"list"})).await.unwrap_err();
     assert!(error.contains("Only a managed project"), "{error}");
     assert!(calls.lock().unwrap().is_empty());
+}
+
+/// A linked server without managed projects, whose hub knows the link as `host`.
+fn serve_linked(tracker: Tracker, host: &'static str) -> (tempfile::TempDir, Relay, std::path::PathBuf) {
+    let agent_dir = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap());
+    let settings = r#"{"trackerHosts":{"kernel":"alpha"},"trackerProjects":{"alpha":["engine"]}}"#;
+    std::fs::write(agent_dir.join("settings.json"), settings).unwrap();
+    let hub = HubRequest::new(move |frame| {
+        let tracker = Arc::clone(&tracker);
+        Box::pin(async move {
+            assert_eq!(frame["type"], JsValue::String(COMMAND.into()));
+            let request = frame["request"].as_string().unwrap().to_utf8_lossy();
+            let reply = match answer_host(&tracker, host, &request).await {
+                Ok(data) => json!({"success":true,"data":data}),
+                Err(message) => json!({"success":false,"error":{"code":"user_requests_failed","message":message}}),
+            };
+            parse_lossless(reply.to_string()).unwrap()
+        })
+    });
+    let unused: Tracker = Arc::new(|_, _| panic!("the linked server has no tracker"));
+    let dir = tempfile::tempdir().unwrap();
+    let relay = bind(dir.path(), unused, Arc::new(move || Some(hub.clone()))).unwrap();
+    let socket = dir.path().join(SOCKET);
+    (dir, relay, socket)
+}
+
+#[tokio::test]
+async fn a_linked_host_reaches_only_the_project_that_the_hub_gives_it() {
+    if !run_with_project_mapping() {
+        return;
+    }
+    let (tracker, calls) = tracker(0);
+    let (_dir, _relay, socket) = serve_linked(tracker, "kernel");
+    let listed = call(&socket, &json!({"action":"list"})).await.unwrap();
+    assert_eq!(
+        listed,
+        json!([{"id":"req-a","project":"alpha","title":"A"},{"id":"req-e","project":"engine","title":"E"}])
+    );
+    let foreign = json!({"action":"update","id":"req-b","evidence":"x"});
+    let error = call(&socket, &foreign).await.unwrap_err();
+    assert_eq!(error, "No request req-b in: alpha, engine");
+    let created = json!({"action":"create","title":"t","description":"d"});
+    call(&socket, &created).await.unwrap();
+    let body = calls.lock().unwrap().last().unwrap().1.clone().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"project":"alpha","title":"t","description":"d"})
+    );
+}
+
+#[tokio::test]
+async fn a_change_on_a_closed_link_has_an_unknown_outcome() {
+    if !run_with_project_mapping() {
+        return;
+    }
+    let closed = HubRequest::new(|_| {
+        Box::pin(async {
+            let reply =
+                r#"{"success":false,"error":{"code":"machine_offline","message":"The link to the hub closed"}}"#;
+            parse_lossless(reply).unwrap()
+        })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let _relay = bind(dir.path(), tracker(0).0, Arc::new(move || Some(closed.clone()))).unwrap();
+    let socket = dir.path().join(SOCKET);
+    let error = call(&socket, &json!({"action":"list"})).await.unwrap_err();
+    assert_eq!(error, "The link to the hub closed");
+    let created = json!({"action":"create","title":"t","description":"d"});
+    let error = call(&socket, &created).await.unwrap_err();
+    assert!(error.contains("It is not known if the change was stored"), "{error}");
 }

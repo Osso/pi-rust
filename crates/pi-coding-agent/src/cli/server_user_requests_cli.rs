@@ -1,6 +1,6 @@
-//! `pi server requests`: the user's stored requests of this managed project.
+//! `pi server requests`: the user's stored requests of this managed project or linked host.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pi_coding_agent_extensions::user_requests::{SANDBOX_DIR, SOCKET, call, is_open, summary_line};
 use pi_js_compat::js_json::JsString;
@@ -33,12 +33,24 @@ const UPDATE_OPTIONS: [OptionField; 3] = [
 /// Runs `pi server requests …`; `None` for other server arguments.
 pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     let args = args.strip_prefix(&["server".to_owned(), "requests".to_owned()])?;
-    let output = answer(args, &Path::new(SANDBOX_DIR).join(SOCKET)).await;
+    let output = match socket_path() {
+        Ok(socket) => answer(args, &socket).await,
+        Err(error) => Err(error),
+    };
     Some(
         output
             .map(|text| crate::main_runner::write_stdout(format!("{text}\n")))
             .map_err(JsString::from),
     )
+}
+
+fn socket_path() -> Result<PathBuf, String> {
+    if crate::config::is_project_worker() {
+        return Ok(Path::new(SANDBOX_DIR).join(SOCKET));
+    }
+    pi_coding_agent_base::server_wire::socket_path()
+        .map(|path| path.with_file_name("project-models").join(SOCKET))
+        .map_err(|error| error.to_string())
 }
 
 async fn answer(args: &[String], socket: &Path) -> Result<String, String> {

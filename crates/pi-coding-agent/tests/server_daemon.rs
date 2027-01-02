@@ -210,6 +210,7 @@ impl RealDaemonFixture {
             .env(pi_coding_agent::config::env_state_dir(), self.path("state"))
             .env("HOME", self.path("home"))
             .env("PI_KB_DIR", self.path("kb"))
+            .env("PI_PROJECTS_MAPPING", self.path("projects"))
             .env("PI_OFFLINE", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
