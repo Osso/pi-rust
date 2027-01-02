@@ -77,13 +77,6 @@ fn clipboard_error(error: impl ToString) -> ClipboardError {
     ClipboardError::new(error.to_string())
 }
 
-/// Return the first clipboard loaded by the supplied resolution roots.
-pub fn load_clipboard_native(
-    loaders: &[&dyn Fn() -> Option<Box<dyn ClipboardModule>>],
-) -> Option<Box<dyn ClipboardModule>> {
-    loaders.iter().find_map(|loader| loader())
-}
-
 /// Whether a display is available for clipboard access.
 pub fn display_available(is_linux: bool, display: Option<&str>, wayland_display: Option<&str>) -> bool {
     !is_linux || non_empty(display) || non_empty(wayland_display)

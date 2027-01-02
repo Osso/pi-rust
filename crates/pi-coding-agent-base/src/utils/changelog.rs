@@ -217,11 +217,6 @@ fn pin_local_target(target: &str, tag: &str) -> String {
 }
 
 /// Rewrites inline changelog links to tag-pinned GitHub URLs.
-pub fn normalize_changelog_links(markdown: &str, version: &str) -> String {
-    normalize_changelog_links_for_entry(markdown, version)
-}
-
-/// Same as [`normalize_changelog_links`] for a parsed entry.
 pub fn normalize_changelog_links_for_entry(markdown: &str, version: &str) -> String {
     let tag = normalize_tag(version);
     static INLINE_LINK: LazyLock<Regex> = LazyLock::new(|| {
