@@ -67,20 +67,14 @@ fn read_detached_cancellation_authority(
     }))
 }
 
-fn read_authoritative_agent_snapshots(store: &MultiAgentStore) -> Result<Vec<AgentSnapshot>, HandlerError> {
+fn read_authoritative_active_agents(store: &MultiAgentStore) -> Result<Vec<AgentSnapshot>, HandlerError> {
     let Some(persistence) = store.get_persistence_target() else {
-        return Ok(store.list_agents());
+        let mut agents = store.list_agents();
+        agents.retain(|agent| is_active_lifecycle(agent.lifecycle));
+        return Ok(agents);
     };
-    let Some(state) = read_multi_agent_state(&persistence.control_db_path, &persistence.session_path)
-        .map_err(|error| HandlerError::new(error.message()))?
-    else {
-        return Ok(Vec::new());
-    };
-    state
-        .agents
-        .iter()
-        .map(|agent| pi_js_compat::js_json::from_value(agent).map_err(|error| HandlerError::new(error.to_string())))
-        .collect()
+    read_active_multi_agent_agents(&persistence.control_db_path, &persistence.session_path)
+        .map_err(|error| HandlerError::new(error.message()))
 }
 
 pub fn read_detached_runtime_agent_ids(
@@ -88,10 +82,10 @@ pub fn read_detached_runtime_agent_ids(
     agent_ids: &[JsString],
 ) -> Result<HashSet<JsString>, HandlerError> {
     let candidates: HashSet<_> = agent_ids.iter().collect();
-    Ok(read_authoritative_agent_snapshots(store)?
+    Ok(read_authoritative_active_agents(store)?
         .into_iter()
         .filter(|agent| candidates.contains(&agent.id))
-        .filter(|agent| is_active_lifecycle(agent.lifecycle) && is_detached_runtime_agent(agent))
+        .filter(is_detached_runtime_agent)
         .map(|agent| agent.id)
         .collect())
 }
@@ -100,12 +94,8 @@ pub fn read_running_background_jobs(
     store: &MultiAgentStore,
     parent_agent_id: &JsString,
 ) -> Result<Vec<AgentSnapshot>, HandlerError> {
-    let mut agents = read_authoritative_agent_snapshots(store)?;
-    agents.retain(|agent| {
-        agent.parent_id.as_ref() == Some(parent_agent_id)
-            && is_active_lifecycle(agent.lifecycle)
-            && is_detached_runtime_agent(agent)
-    });
+    let mut agents = read_authoritative_active_agents(store)?;
+    agents.retain(|agent| agent.parent_id.as_ref() == Some(parent_agent_id) && is_detached_runtime_agent(agent));
     Ok(agents)
 }
 

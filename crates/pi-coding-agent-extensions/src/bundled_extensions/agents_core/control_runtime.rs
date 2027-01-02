@@ -20,7 +20,7 @@ use crate::core::multi_agent_store::{
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, MultiAgentRuntimeOwnership, RuntimeMailboxAddress,
     RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
-    read_multi_agent_runtime_ownership, read_multi_agent_state, read_runtime_identity_liveness,
+    read_active_multi_agent_agents, read_multi_agent_runtime_ownership, read_runtime_identity_liveness,
 };
 
 use super::acp_session::{ACP_STEERING_ERROR, is_acp_agent};

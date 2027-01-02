@@ -195,9 +195,12 @@ pub fn read_active_multi_agent_agents(
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
         let mut statement = db.prepare(
-            "SELECT agent_id, data FROM multi_agent_agents
-             WHERE session_path = ?
-               AND (NOT json_valid(data) OR json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted'))
+            "SELECT agent_id, data, rowid FROM multi_agent_agents
+             WHERE session_path = ?1 AND json_valid(data)
+               AND json_extract(data, '$.lifecycle') NOT IN ('completed','failed','aborted')
+             UNION ALL
+             SELECT agent_id, data, rowid FROM multi_agent_agents
+             WHERE session_path = ?1 AND NOT json_valid(data)
              ORDER BY rowid",
         )?;
         let rows = statement

@@ -202,6 +202,10 @@ const CREATE_SCHEMA_SQL: &str = "
 		ON multi_agent_agents(session_path)
 		WHERE json_valid(data) AND json_extract(data, '$.lifecycle') NOT IN ('completed','failed','aborted');
 
+		CREATE INDEX IF NOT EXISTS multi_agent_agents_malformed_session_idx
+		ON multi_agent_agents(session_path)
+		WHERE NOT json_valid(data);
+
 		CREATE INDEX IF NOT EXISTS multi_agent_agents_parent_idx
 		ON multi_agent_agents(session_path, json_extract(data, '$.parentId'))
 		WHERE json_valid(data);
