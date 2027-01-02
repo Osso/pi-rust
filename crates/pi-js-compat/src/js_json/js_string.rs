@@ -402,9 +402,10 @@ impl From<&str> for JsString {
 
 /// Length of the prefix before the first `special` unit, tested in blocks that the compiler vectorizes.
 pub(super) fn prefix_before(units: &[u16], special: impl Fn(u16) -> bool) -> usize {
-    let blocks = units.chunks_exact(16);
+    let (blocks, _) = units.as_chunks::<16>();
     let whole = 16
         * blocks
+            .iter()
             .take_while(|block| !block.iter().fold(false, |found, unit| found | special(*unit)))
             .count();
     let rest = &units[whole..];

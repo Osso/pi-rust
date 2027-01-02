@@ -156,7 +156,7 @@ fn write_characters(output: &mut String, units: &[u16]) {
 
 /// ASCII that JSON writes as it is.
 fn is_plain(unit: u16) -> bool {
-    (unit >= 0x20) & (unit < 0x7f) & (unit != 0x22) & (unit != 0x5c)
+    (0x20..0x7f).contains(&unit) & (unit != 0x22) & (unit != 0x5c)
 }
 
 fn push_ascii(output: &mut String, units: &[u16]) {
