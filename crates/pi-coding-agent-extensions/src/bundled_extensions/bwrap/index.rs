@@ -26,6 +26,7 @@ use crate::core::extensions::types::{
     BoxFuture, ExtensionApi, ExtensionContext, HandlerError, NotifyType, SlashCommandInfo, SlashCommandSource,
     ToolDefinition, UserBashEvent, UserBashEventResult,
 };
+use crate::core::multi_agent_store::MultiAgentStore;
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::source_info::SourceScope;
 use crate::core::tools::bash::create_bash_tool_definition;
@@ -146,11 +147,13 @@ fn find_readable_external_file(
 }
 
 /// Where the background jobs of this session have their folders: `bash` uses the agent directory, Pyrun the
-/// directory of the session file.
-fn session_job_directories(ctx: &ExtensionContext) -> Result<Vec<JsString>, HandlerError> {
-    let Some(session_file) = ctx.session_manager()?.get_session_file() else {
+/// directory of the session file. The jobs of sub-agents are in the folders of the main session, whose file
+/// the store names.
+fn session_job_directories(store: Option<&MultiAgentStore>) -> Result<Vec<JsString>, HandlerError> {
+    let Some(target) = store.and_then(MultiAgentStore::get_persistence_target) else {
         return Ok(Vec::new());
     };
+    let session_file = target.session_path;
     let agent_directory = crate::config::get_agent_dir().map_err(|error| HandlerError::new(error.to_string()))?;
     [agent_directory, node_dirname(&session_file)]
         .iter()

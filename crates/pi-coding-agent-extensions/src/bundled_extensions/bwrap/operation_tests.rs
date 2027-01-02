@@ -2,6 +2,7 @@ use super::super::worker::run_operation_json;
 use super::sandbox_operations::mime_type_for_path;
 use super::worker_invocation::{build_sandbox_worker_invocation, run_json_in_sandbox};
 use super::*;
+use crate::core::multi_agent_store::SessionPersistence;
 use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
 use crate::core::source_info::{SourceInfo, SourceOrigin, SourceScope};
 use std::os::unix::fs::symlink;
@@ -211,35 +212,50 @@ async fn registered_user_skill_is_readable_under_another_path_of_its_file() {
     );
 }
 
+struct MainSession(JsString);
+
+impl SessionPersistence for MainSession {
+    fn metadata_control_db_path(&self) -> Option<JsString> {
+        Some("control.sqlite".into())
+    }
+
+    fn session_file(&self) -> Option<JsString> {
+        Some(self.0.clone())
+    }
+}
+
+/// A sub-agent has its own session file, but its jobs are in the folders of the main session.
 #[test]
 fn only_the_logs_of_jobs_of_this_session_are_readable() {
     let directory = tempfile::tempdir().unwrap();
     let path = |name: &str| JsString::from(directory.path().join(name).to_str().unwrap());
     for name in [
         "workspace",
-        "agent/detached-jobs/own/bash_1",
-        "agent/detached-jobs/other/bash_2",
+        "sessions/detached-jobs/main/job_1",
+        "sessions/detached-jobs/other/job_2",
     ] {
         std::fs::create_dir_all(directory.path().join(name)).unwrap();
     }
     for name in [
-        "own/bash_1/output.log",
-        "own/bash_1/launch.json",
-        "other/bash_2/output.log",
+        "main/job_1/output.log",
+        "main/job_1/launch.json",
+        "other/job_2/output.log",
     ] {
-        std::fs::write(directory.path().join("agent/detached-jobs").join(name), "text").unwrap();
+        std::fs::write(directory.path().join("sessions/detached-jobs").join(name), "text").unwrap();
     }
-    let jobs = [detached_job_artifact_root(&path("agent"), &path("sessions/own.jsonl")).unwrap()];
+    let store = MultiAgentStore::new(Default::default());
+    store.set_persistence_session_manager(Some(&MainSession(path("sessions/main.jsonl"))));
+    let jobs = session_job_directories(Some(&store)).unwrap();
     let readable = |name: &str| {
-        let file = path(&format!("agent/detached-jobs/{name}"));
+        let file = path(&format!("sessions/detached-jobs/{name}"));
         find_readable_external_file(&[], &jobs, &file, &path("workspace"))
             .unwrap()
             .is_some()
     };
-    assert!(readable("own/bash_1/output.log"));
-    assert!(!readable("own/bash_1/launch.json"));
-    assert!(!readable("own/bash_3/output.log"));
-    assert!(!readable("other/bash_2/output.log"));
+    assert!(readable("main/job_1/output.log"));
+    assert!(!readable("main/job_1/launch.json"));
+    assert!(!readable("main/job_3/output.log"));
+    assert!(!readable("other/job_2/output.log"));
 }
 
 #[tokio::test]

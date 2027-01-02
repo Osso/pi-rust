@@ -56,7 +56,12 @@ fn create_sandboxed_read_tool_definition(
     let external_file = if let Some(path) = tool_params.get("path").and_then(Value::as_string) {
         let requested_path = resolve_to_cwd(path, cwd).map_err(|error| HandlerError::new(error.message().clone()))?;
         let commands = extension_api.get_commands()?;
-        find_readable_external_file(&commands, &session_job_directories(ctx)?, &requested_path, cwd)?
+        find_readable_external_file(
+            &commands,
+            &session_job_directories(ctx.multi_agent_store()?.as_deref())?,
+            &requested_path,
+            cwd,
+        )?
     } else {
         None
     };
