@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::utils::paths::{node_basename, node_extname, node_join};
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{self, JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use sha2::{Digest, Sha256};
 
 use crate::core::detached_bash_runner::{DetachedBashLaunchManifestData, write_detached_bash_launch_manifest};
