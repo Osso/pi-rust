@@ -23,7 +23,7 @@ pub(super) fn read_at(file: &mut File, start: u64, bytes: &mut [u8]) -> io::Resu
     file.read_exact(bytes)
 }
 
-pub(super) struct Frames<'a> {
+pub(in crate::core::session_history) struct Frames<'a> {
     file: &'a mut File,
     position: u64,
     frame: Vec<u8>,
@@ -43,7 +43,7 @@ impl<'a> Frames<'a> {
         }
     }
 
-    pub(super) fn next_line(&mut self) -> io::Result<Option<(FileRange, &[u8])>> {
+    pub(in crate::core::session_history) fn next_line(&mut self) -> io::Result<Option<(FileRange, &[u8])>> {
         if self.end == 0 {
             if self.position == 0 {
                 return if self.covered == 0 {

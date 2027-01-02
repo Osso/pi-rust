@@ -6,8 +6,7 @@ mod reduce;
 
 use super::search_copy_path::copy_path;
 use super::{EntryFilter, FileRange, READ_BUFFER_SIZE, ReverseLines, chain_link};
-pub(super) use frames::Frames;
-use frames::{invalid, read_at, read_u64, write_frames};
+use frames::{Frames, invalid, read_at, read_u64, write_frames};
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

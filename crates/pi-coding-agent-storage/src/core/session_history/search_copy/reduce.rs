@@ -148,8 +148,11 @@ fn write_block(output: &mut Vec<u8>, raw: &RawValue, start: usize) -> Option<()>
             write_field(output, b"name", block.name);
             write_field(output, b"arguments", Some(arguments));
         }
-        // The tag tells the line filter to decode the generated summary from the transcript.
-        "\"anthropicHostedTool\"" => output.extend_from_slice(b"{\"type\":\"anthropicHostedTool\""),
+        // Keep the provider's exact bytes and the tag for its generated summary.
+        "\"anthropicHostedTool\"" => {
+            output.extend_from_slice(raw.get().as_bytes());
+            return Some(());
+        }
         _ => return None,
     }
     output.push(b'}');
