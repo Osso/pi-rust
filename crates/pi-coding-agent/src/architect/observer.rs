@@ -29,9 +29,6 @@ pub struct ArchitectSessionSnapshot {
     pub name: Option<JsString>,
 }
 
-/// Channel message carrying one architect request.
-pub type ArchitectChannelMessage = ArchitectRequest;
-
 /// Reason a bounded observation was produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

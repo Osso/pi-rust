@@ -10,12 +10,11 @@ pub use main::{
     block_architect_restricted_tool, complete_sent_architect_request, create_architect_console_server,
     create_architect_console_snapshot, create_architect_multi_agent_store, create_architect_settings_manager,
     create_architect_stop_handler, run_architect_cycle, run_architect_service, run_architect_service_loop,
-    wait_for_architect_interval,
 };
 pub use observer::{
-    ARCHITECT_SESSION_ID as OBSERVER_ARCHITECT_SESSION_ID, ArchitectChannelMessage, ArchitectObservation,
-    ArchitectObservationReason, ArchitectObserver, ArchitectObserverState, ArchitectSessionSnapshot, ArchitectSnapshot,
-    ArchitectSnapshotReader, create_architect_observation, read_architect_snapshot, snapshot_architect_sessions,
+    ARCHITECT_SESSION_ID as OBSERVER_ARCHITECT_SESSION_ID, ArchitectObservation, ArchitectObservationReason,
+    ArchitectObserver, ArchitectObserverState, ArchitectSessionSnapshot, ArchitectSnapshot, ArchitectSnapshotReader,
+    create_architect_observation, read_architect_snapshot, snapshot_architect_sessions,
 };
 pub use project_spec::{
     architect_project_spec_tool_definition, read_project_spec, register_architect_project_spec_tool,

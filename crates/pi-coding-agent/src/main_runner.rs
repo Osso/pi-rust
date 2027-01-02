@@ -330,40 +330,6 @@ fn model_fallback_diagnostic(fallback_message: Option<&JsString>) -> Option<Agen
 }
 
 // =============================================================================
-// Abort helpers
-// =============================================================================
-
-/// `AbortSignal.timeout(ms)` as a cancellation token. The timer is aborted when
-/// the returned guard is dropped.
-pub struct TimeoutSignal {
-    signal: AbortSignal,
-    timer: tokio::task::JoinHandle<()>,
-}
-
-impl TimeoutSignal {
-    pub fn new(timeout_ms: u64) -> Self {
-        let controller = pi_js_compat::abort::AbortController::new();
-        let signal = controller.signal();
-        let timer_signal = controller;
-        let timer = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(timeout_ms)).await;
-            timer_signal.abort(None);
-        });
-        Self { signal, timer }
-    }
-
-    pub fn token(&self) -> AbortSignal {
-        self.signal.clone()
-    }
-}
-
-impl Drop for TimeoutSignal {
-    fn drop(&mut self) {
-        self.timer.abort();
-    }
-}
-
-// =============================================================================
 // Initial message
 // =============================================================================
 

@@ -522,19 +522,6 @@ pub enum RpcSessionScope {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RpcSessionSummary {
-    pub path: JsString,
-    pub id: JsString,
-    pub cwd: JsString,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<JsString>,
-    pub modified: JsString,
-    pub message_count: usize,
-    pub first_message: JsString,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RpcSessionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,

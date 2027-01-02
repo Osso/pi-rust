@@ -286,14 +286,6 @@ pub fn create_architect_stop_handler(
     }
 }
 
-/// `waitForArchitectInterval`.
-pub async fn wait_for_architect_interval(signal: &AbortSignal) {
-    tokio::select! {
-        () = tokio::time::sleep(Duration::from_millis(OBSERVER_INTERVAL_MS)) => {}
-        _ = signal.wait() => {}
-    }
-}
-
 /// Console server surface used by the service loop.
 pub trait ArchitectConsoleServer {
     fn start(&self) -> BoxFuture<'static, Result<(), JsString>>;
