@@ -480,7 +480,7 @@ impl AgentSession {
                 reason,
                 will_retry,
                 continue_after_compaction,
-                &abort,
+                &controller_abort,
             )
             .await;
         self.complete_auto_compaction(&controller_abort, should_continue)
@@ -589,13 +589,14 @@ impl AgentSession {
         reason: &str,
         will_retry: bool,
         continue_after_compaction: bool,
-        abort: &AbortSignal,
+        controller_abort: &AbortController,
     ) -> bool {
         match result {
             Ok((compaction_result, _)) => {
                 self.clear_compaction_failure();
                 self.emit_session_compact_event(&compaction_result.summary, from_extension, reason, will_retry)
                     .await;
+                self.clear_auto_compaction_controller(controller_abort);
                 self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: reason.to_owned(),
@@ -614,10 +615,11 @@ impl AgentSession {
                 }
             }
             Err(error) => {
-                let aborted = abort.aborted();
+                let aborted = controller_abort.signal().aborted();
                 if !aborted {
                     self.record_compaction_failure(error.message());
                 }
+                self.clear_auto_compaction_controller(controller_abort);
                 self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
                     event_type: "compaction_end",
                     reason: reason.to_owned(),
@@ -642,6 +644,7 @@ impl AgentSession {
         reason: &str,
         controller_abort: &AbortController,
     ) -> Result<bool, AgentSessionError> {
+        self.clear_auto_compaction_controller(controller_abort);
         self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
             event_type: "compaction_end",
             reason: reason.to_owned(),
@@ -658,7 +661,6 @@ impl AgentSession {
         controller: &AbortController,
         should_continue: bool,
     ) -> Result<bool, AgentSessionError> {
-        self.clear_auto_compaction_controller(controller);
         // A turn interrupt carries an error; a plain compaction cancellation only skips the summary.
         match controller.signal().reason() {
             Some(AbortReason::Error(interruption)) => Err(interruption.into()),

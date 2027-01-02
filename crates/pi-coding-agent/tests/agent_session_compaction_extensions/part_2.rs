@@ -557,3 +557,55 @@ async fn background_dispatch_rechecks_model_after_hook_before_provider_request()
     );
     env.session.dispose();
 }
+
+/// The reasons of all ended compactions of one prompt and one manual compaction, each with
+/// `is_compacting()` as a listener of `compaction_end` reads it.
+async fn compacting_state_at_compaction_ends(enabled: bool, cancel: bool) -> Vec<(String, bool)> {
+    let env = env_with(
+        json!({"enabled": enabled, "keepRecentMessages": 1, "reserveTokens": 99_900}),
+        Some(Arc::new(move |_: &SessionBeforeCompactEvent| {
+            cancel.then_some(SessionBeforeCompactResult { cancel: Some(true) })
+        })),
+        Some(Arc::new(move |event: &CompactionEvent| {
+            enabled.then(|| CompactionEventResult {
+                cancel: None,
+                compaction: Some(extension_result("summary", &event.preparation)),
+            })
+        })),
+    )
+    .await;
+    env.faux.set_responses(vec![
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    let ends = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&ends);
+    let session = env.session.clone();
+    env.session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        if let AgentSessionEvent::CompactionEnd(end) = event {
+            sink.lock().unwrap().push((end.reason.clone(), session.is_compacting()));
+        }
+    }));
+
+    env.session.prompt("go", Default::default()).await.expect("prompt");
+    // Its result does not matter: a refused compaction also ends with the event.
+    let _ = env.session.compact(None).await;
+    env.session.dispose();
+    std::mem::take(&mut *ends.lock().unwrap())
+}
+
+#[tokio::test]
+async fn a_client_that_reads_the_state_on_compaction_end_sees_no_running_compaction() {
+    for (enabled, cancel) in [(true, false), (false, false), (true, true)] {
+        let ends = compacting_state_at_compaction_ends(enabled, cancel).await;
+        for reason in ["threshold", "manual"] {
+            assert!(
+                ends.iter().any(|(ended, _)| ended == reason),
+                "{enabled} {cancel} {ends:?}"
+            );
+        }
+        assert!(
+            ends.iter().all(|(_, compacting)| !compacting),
+            "{enabled} {cancel} {ends:?}"
+        );
+    }
+}

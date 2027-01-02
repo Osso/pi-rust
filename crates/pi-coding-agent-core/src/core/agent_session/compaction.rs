@@ -186,6 +186,12 @@ impl AgentSession {
         if !aborted {
             self.record_compaction_failure(error.message());
         }
+        {
+            let mut controller = lock(&self.inner.compaction_abort_controller);
+            if controller.as_ref() == Some(controller_abort) {
+                *controller = None;
+            }
+        }
         self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
             event_type: "compaction_end",
             reason: "manual".to_owned(),
@@ -194,10 +200,6 @@ impl AgentSession {
             will_retry: false,
             error_message: (!aborted).then(|| JsString::from("Compaction failed: ") + error.message()),
         })));
-        let mut controller = lock(&self.inner.compaction_abort_controller);
-        if controller.as_ref() == Some(controller_abort) {
-            *controller = None;
-        }
     }
 
     /// Runs the interrupted turn again. The flag is false when a stop arrived after the summary.

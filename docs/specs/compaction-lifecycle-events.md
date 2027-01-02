@@ -5,6 +5,7 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 ## What it must do
 
 - [x] Await `session_compact` after saving/rebuilding context, before `compaction_end` and operation settlement.
+- [x] (2027-01-02) Before every `compaction_end` the session stops reporting that it compacts, so a client that reads the state on this event gets `isCompacting: false`.
 - [x] Expose the saved entry, extension origin, reason and retry flag.
 - [x] Preserve the tagged compaction entry in serialized extension events and accept/re-emit frozen event records.
 - [x] Install the auto-compaction controller before `compaction_start`, so a listener can cancel immediately; do not call the provider or append an entry, and report an aborted `compaction_end` without an error.
