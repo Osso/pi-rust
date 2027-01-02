@@ -1,5 +1,6 @@
 //! Iterative `JSON.stringify` output, with optional indentation.
 
+use super::js_string::prefix_before;
 use super::*;
 
 /// Iterative so a deeply nested value cannot exhaust the stack; output matches `JSON.stringify`.
@@ -117,7 +118,21 @@ fn schedule_entry<'a>(
 
 pub(super) fn write_string(output: &mut String, text: &JsString) {
     output.push('"');
-    for character in char::decode_utf16(text.units().iter().copied()) {
+    let mut rest = text.units();
+    while !rest.is_empty() {
+        let plain = prefix_before(rest, |unit| !is_plain(unit));
+        push_ascii(output, &rest[..plain]);
+        rest = &rest[plain..];
+        // Escapes and other scripts come in groups: write them one by one up to the next plain text.
+        let other = rest.iter().position(|unit| is_plain(*unit)).unwrap_or(rest.len());
+        write_characters(output, &rest[..other]);
+        rest = &rest[other..];
+    }
+    output.push('"');
+}
+
+fn write_characters(output: &mut String, units: &[u16]) {
+    for character in char::decode_utf16(units.iter().copied()) {
         let character = match character {
             Ok(character) => character,
             Err(error) => {
@@ -137,5 +152,19 @@ pub(super) fn write_string(output: &mut String, text: &JsString) {
             _ => output.push(character),
         }
     }
-    output.push('"');
+}
+
+/// ASCII that JSON writes as it is.
+fn is_plain(unit: u16) -> bool {
+    (unit >= 0x20) & (unit < 0x7f) & (unit != 0x22) & (unit != 0x5c)
+}
+
+fn push_ascii(output: &mut String, units: &[u16]) {
+    for block in units.chunks(256) {
+        let mut bytes = [0; 256];
+        for (byte, unit) in bytes.iter_mut().zip(block) {
+            *byte = *unit as u8;
+        }
+        output.push_str(std::str::from_utf8(&bytes[..block.len()]).expect("plain units are ASCII"));
+    }
 }

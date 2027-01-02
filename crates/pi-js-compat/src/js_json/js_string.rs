@@ -232,7 +232,7 @@ impl JsString {
 
     /// Checked UTF-8 boundary; lone surrogates are rejected.
     pub fn to_utf8(&self) -> Result<String, std::string::FromUtf16Error> {
-        String::from_utf16(&self.0)
+        ascii_to_utf8(&self.0).map_or_else(|| String::from_utf16(&self.0), Ok)
     }
 
     /// Explicit Node UTF-8 encoding boundary, replacing lone surrogates with U+FFFD.
@@ -388,15 +388,42 @@ impl From<char> for JsString {
 
 impl From<&str> for JsString {
     fn from(text: &str) -> Self {
-        Self::from_utf16(text.encode_utf16().collect())
+        // Reserved up front and widened as a block for ASCII: most texts are ASCII, and `encode_utf16`
+        // alone grows the buffer several times.
+        let mut units = Vec::with_capacity(text.len());
+        if text.is_ascii() {
+            units.extend(text.bytes().map(u16::from));
+        } else {
+            units.extend(text.encode_utf16());
+        }
+        Self::from_utf16(units)
     }
+}
+
+/// Length of the prefix before the first `special` unit, tested in blocks that the compiler vectorizes.
+pub(super) fn prefix_before(units: &[u16], special: impl Fn(u16) -> bool) -> usize {
+    let blocks = units.chunks_exact(16);
+    let whole = 16
+        * blocks
+            .take_while(|block| !block.iter().fold(false, |found, unit| found | special(*unit)))
+            .count();
+    let rest = &units[whole..];
+    whole + rest.iter().position(|unit| special(*unit)).unwrap_or(rest.len())
+}
+
+/// Narrows the units as a block if all are ASCII.
+fn ascii_to_utf8(units: &[u16]) -> Option<String> {
+    if units.iter().fold(0, |seen, unit| seen | unit) > 0x7f {
+        return None;
+    }
+    String::from_utf8(units.iter().map(|unit| *unit as u8).collect()).ok()
 }
 
 /// Node encodes a JS string to a UTF-8 stream, path, argument or environment
 /// value by replacing unmatched surrogate units with U+FFFD. Use only at that
 /// external boundary; JSON serialization must use the lossless writer instead.
 pub fn encode_node_utf8(text: &JsString) -> String {
-    String::from_utf16_lossy(text.units())
+    ascii_to_utf8(text.units()).unwrap_or_else(|| String::from_utf16_lossy(text.units()))
 }
 
 /// Encode enough trailing UTF-16 units to inspect the final `max_bytes` of Node's UTF-8 output.
@@ -430,6 +457,42 @@ impl rusqlite::types::FromSql for JsString {
             rusqlite::types::ValueRef::Text(bytes) => Ok(JsString::from(String::from_utf8_lossy(bytes).as_ref())),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
+    }
+}
+
+#[cfg(test)]
+mod conversion_tests {
+    use super::JsString;
+    use crate::js_json::{JsValue, parse_lossless, stringify_lossless};
+
+    /// Each special text at each place around the block borders of the fast paths.
+    #[test]
+    fn block_conversion_equals_conversion_by_character() {
+        for special in ["", "é", "😀", "\"", "\\", "\n", "\u{1}", "\u{7f}", "\"\\\n"] {
+            for before in [0, 1, 15, 16, 17, 255, 256, 257] {
+                for after in [0, 1, 16, 300] {
+                    let text = "a".repeat(before) + special + &"b".repeat(after);
+                    let js = JsString::from(text.as_str());
+                    assert_eq!(js.units(), text.encode_utf16().collect::<Vec<_>>());
+                    assert_eq!(js.to_utf8_lossy(), text);
+                    assert_eq!(js.to_utf8().unwrap(), text);
+                    let json = stringify_lossless(&JsValue::String(js.clone()));
+                    assert_eq!(json, serde_json::to_string(&text).unwrap());
+                    assert_eq!(parse_lossless(json.as_str()).unwrap(), JsValue::String(js));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unpaired_surrogate_after_plain_text_is_replaced_or_escaped() {
+        let mut units: Vec<u16> = "a".repeat(20).encode_utf16().collect();
+        units.push(0xd800);
+        let text = JsString::from_utf16(units);
+        assert_eq!(text.to_utf8_lossy(), "a".repeat(20) + "\u{fffd}");
+        assert!(text.to_utf8().is_err());
+        let json = stringify_lossless(&JsValue::String(text));
+        assert_eq!(json, format!("\"{}\\ud800\"", "a".repeat(20)));
     }
 }
 
