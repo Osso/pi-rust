@@ -159,7 +159,8 @@ for line in sys.stdin:
             print(json.dumps({'type':'agent_updated','agent':active}),flush=True)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
     if req['type'] == 'get_agents' and sys.argv[4] == 'busy-restore' and not settle.exists():
-        while not settle.exists():
+        # The test deletes `root` at its end, also without `settle`.
+        while root.exists() and not settle.exists():
             time.sleep(0.02)
         if goal.exists():
             status = dict(type='extension_ui_request',method='setStatus',statusKey='goal')
