@@ -1,9 +1,9 @@
 # Slice 1: agent core API repin
 
-Verified 2026-10-21 against immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,types,node,index}.ts`.
+Verified 2026-10-21 against immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,types,index}.ts`.
 Initial implementation revision: `f6ff6d9f`; callback-setter assertions strengthened at `65ba541c`. Verifier corrections are recorded below at `56ae8b4f`, integrated with master at `f1340ea5`.
 
-Module-by-module comparison: [loop](agent-loop.md), [Agent](agent.md), [types](agent-types.md), [node](agent-node.md), [index](agent-index.md). Requirements: [core API spec](../../specs/agent-core-api.md).
+Module-by-module comparison: [loop](agent-loop.md), [Agent](agent.md), [types](agent-types.md), [index](agent-index.md). Requirements: [core API spec](../../specs/agent-core-api.md).
 
 ## Native public prompt input (2026-10-22)
 
@@ -53,7 +53,6 @@ Logs: `coding-consumers.log`, `coding-consumer-differentials.log`, `coding-examp
 
 The earlier slice-1 unclassified gaps are superseded by explicit approvals and Q9 implementations. [Agent](agent.md) records the built-in live-state setter audit; [types](agent-types.md) maps native UTF-16/arbitrary JSON/owned records; [loop](agent-loop.md) records native iterator-return semantics. Native text and arbitrary JSON are not excluded.
 
-Root and node forwarding now have external public compile+filesystem proof; [index](agent-index.md). These six API rows are complete with their explicit approved gaps. Separate harness/session/compaction runtime rows remain open; this does not turn historical consumer failures into all-green acceptance.
 
 ## Verifier correction proof — 2026-10-21
 

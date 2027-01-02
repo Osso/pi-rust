@@ -24,14 +24,8 @@ Static literal audit found 221 distinct source-like paths, 46 absent. Two are no
 
 | Missing source/fixture path | First consumer |
 |---|---|
-| `agent/src/harness/agent-harness.ts` | `crates/pi-agent-core/tests/differential_agent_harness.rs:28` |
-| `agent/src/harness/telemetry.ts` | `crates/pi-agent-core/tests/differential_agent_harness.rs:29` |
-| `agent/src/harness/session/index.ts` | `crates/pi-agent-core/tests/differential_agent_harness.rs:30` |
-| `telemetry/src/index.ts` | `crates/pi-agent-core/tests/differential_agent_harness.rs:33` |
 | `agent/src/harness/events.ts` | `crates/pi-agent-core/tests/differential_harness_core/support.rs:115` |
 | `agent/src/harness/reducer.ts` | `crates/pi-agent-core/tests/differential_harness_core/support.rs:120` |
-| `agent/src/harness/session/jsonl/codec.ts` | `crates/pi-agent-core/tests/differential_session_codec_numbers.rs:56` |
-| `agent/src/harness/session/testing/index.ts` | `crates/pi-agent-core/tests/differential_session_conformance.rs:28` |
 | `agent/src/harness/utils/shell-output.ts` | `crates/pi-agent-core/tests/differential_truncate/mod.rs:38` |
 | `agent/src/index.ts` | `crates/pi-agent-core/tests/differential_truncate/mod.rs:39` |
 | `agent/src/harness/tools/image.ts` | `crates/pi-agent-core/tests/differential_truncate/mod.rs:43` |

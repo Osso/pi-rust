@@ -2279,11 +2279,8 @@ dependencies = [
  "indexmap",
  "pi-ai",
  "pi-js-compat",
- "rustix 1.1.5",
  "serde",
  "serde_json",
- "serde_yaml_ng",
- "tempfile",
  "tokio",
 ]
 

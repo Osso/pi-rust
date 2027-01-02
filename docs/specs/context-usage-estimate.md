@@ -34,4 +34,4 @@ This specification covers the module-local `ContextUsageEstimate` interface from
 
 ## Out of scope
 
-`estimateContextTokens`, `calculateContextTokens`, `getLastAssistantUsageInfo`, message and usage models, token estimation, compaction preparation/orchestration, constructors, serialization, production validation/normalization, integer narrowing, package or harness-root exports, `DEFAULT_COMPACTION_SETTINGS`, dependencies, and unrelated compaction APIs remain deferred. Invalid JavaScript runtime values and lone UTF-16 surrogate strings remain outside the typed Rust boundary.
+`estimateContextTokens`, `calculateContextTokens`, `getLastAssistantUsageInfo`, message and usage models, token estimation, compaction preparation/orchestration, constructors, serialization, production validation/normalization, integer narrowing, `DEFAULT_COMPACTION_SETTINGS`, dependencies, and unrelated compaction APIs remain deferred. Invalid JavaScript runtime values and lone UTF-16 surrogate strings remain outside the typed Rust boundary.

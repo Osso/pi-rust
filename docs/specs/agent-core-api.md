@@ -1,6 +1,6 @@
 # Agent core API
 
-Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,node,index}.ts`.
+Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`. `Agent::restored_pending_tool_calls` returns just the unanswered calls in the same order. Selecting calls for child recovery must not copy earlier messages or unrelated text in the final assistant message.
 - `Agent::last_user_timestamp` returns the timestamp of the last user message in transcript order, or `None` if there is no user message. Blocked-turn mailbox wakes use this lookup without copying message payloads.
@@ -42,9 +42,8 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
   Test: `agent_loop::restarts_unfinished_tool_call_before_requesting_the_model`.
 - [x] If failure occurs between turns, pair the failure's `turn_end` with a `turn_start`.
   Test: `agent::abort_after_a_tool_batch_starts_a_paired_failure_turn`.
-- [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning`, with root import in `public_entrypoints`.
+- [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skills::rebases_nested_ignore_patterns_and_escaped_literal_directory_names`, with root import in `public_entrypoints`.
 - [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
-
 
 ## Re-pin e731bb033 contract delta
 
@@ -56,4 +55,4 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
 - [x] `clear_steering_queue` and `clear_follow_up_queue` return the removed messages in queue order. Test: `agent_continue_queue::clear_individual_queues_returns_removed_messages`.
 - [x] Steering after an assistant response end queues input without aborting the completed request; on abort, emit the failure message end before the deferred model request end. Tests: `agent::steering_after_response_end_does_not_abort_the_completed_request`, `agent::preserves_streamed_partial_on_abort_without_duplicate_start`.
 
-Scope excludes shared content/details losslessness. Other old-only harness/session/telemetry/tools/search exports await their owning slices. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).
+Scope excludes shared content/details losslessness. Proof status and remaining differences: [slice-1 traceability](../porting/traceability/agent-core-api-repin.md).

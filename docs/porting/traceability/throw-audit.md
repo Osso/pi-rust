@@ -92,7 +92,6 @@ handler still prints `<Error>: <message>` and exits 1.
 | `pi-coding-agent/modes/interactive/components/config_selector.rs:881` | n/a | Variant converted immediately above. |
 | `pi-coding-agent/utils/management_http.rs:70` | n/a | Retry loop returns on every terminal attempt. |
 | `pi-ai/providers/faux.rs:1008`, `utils/event_stream.rs:206` | n/a | Enum states excluded by the preceding check. |
-| `pi-agent-core/harness/session/state.rs:489` | n/a | `ForkOptions::Tree` never selects a branch target. |
 | `pi-tui/tui.rs:1419` | n/a | `OverlayFocusRestoreState::Inactive` excluded by the preceding check. |
 
 ## Discrepancies

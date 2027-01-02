@@ -62,7 +62,7 @@ The frozen startup path replaces the interactive view-selection callback with `i
 
 ## Re-pin `50383689c` — remote sub-agent startup
 
-`create_session_manager` applies `Args.subagent_of` only to a new persisted session. A nonempty reference sets `NewSessionOptions.parent_session` and `is_subagent`; the parsed `--name` becomes `subagent_name`. Resume, in-memory sessions, and other startup paths keep their existing options. The `server_remote` mixed-engine tests exercise this through a real RPC worker process; reciprocal header and metadata proof is in [session storage](session-jsonl-storage.md) and [remote child](remote-child-session.md).
+`create_session_manager` applies `Args.subagent_of` only to a new persisted session. A nonempty reference sets `NewSessionOptions.parent_session` and `is_subagent`; the parsed `--name` becomes `subagent_name`. Resume, in-memory sessions, and other startup paths keep their existing options. The `server_remote` mixed-engine tests exercise this through a real RPC worker process; reciprocal header and metadata proof is in session storage and [remote child](remote-child-session.md).
 
 ## Common pin `0da55c1d3` — optional first-party factories
 

@@ -15,7 +15,7 @@ RED evidence: `/tmp/pi-rust-repin-lossless-interactive/native-error-red.log` (un
 
 [Contract](../../specs/node-tmpdir.md). Node v26.11.1 `lib/os.js::tmpdir()` delegates POSIX lookup to `getTempDir`; actual-runtime probes confirm one final slash is removed (`///` → `//`, not `/`). The shared query reads existing `process_env` and preserves native strings. Eleven Node comparisons include the initial compile RED for the missing authority. Frozen spill histories independently prove the old native getter ignored environment mutations/TMP/TEMP.
 
-Only four consumers are cleared here: executor, accumulator, harness temporary directories/files (`harness/env/nodejs.ts:548`) and wrapper spill paths (`tool-definition-wrapper.ts:21`). Interactive/clipboard/editor routes remain separately owned.
+This trace covers the executor, accumulator, and wrapper spill paths (`tool-definition-wrapper.ts:21`). Interactive/clipboard/editor routes remain separately owned.
 
 ### Tmpdir checkpoint eabd39b5
 

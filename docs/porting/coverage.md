@@ -15,28 +15,28 @@ Level is the old import-graph depth where available, not recomputed for changed 
 |---|---:|---:|---|---|---|
 | `agent-core/src/agent-loop.ts` | 949 | 6 | done | `crates/pi-agent-core/src/agent/agent_loop.rs`, `agent/{steering_interruption,tool_result_cap}.rs` | Re-pin e731bb033: restored-batch termination, abort-safe steering polls, continuation reminder wording and block-index interruption replay; 51 focused loop tests and 3 source-differential tests pass. Re-pin 258073c32: restored-tool continuation emits its next turn; aborted batches emit results for all calls; `afterToolCall.details: null` is retained; iterator-return failures settle before assistant-message finalization; an abort during close rejects before finalization; steering ends a completed thinking/text block with the frozen note; tool text caps use 11,264 bytes/2,010 lines and details use 1 MiB. 48 targeted loop tests and current-pin differential pass. [Map](traceability/agent-loop.md). |
 | `agent-core/src/agent.ts` | 680 | 7 | done | `crates/pi-agent-core/src/agent/agent.rs` | Re-pin e731bb033: start-message batches follow restored tools and clean up on terminal early return; queue clears return removed messages; response-end steering and aborted request-end ordering match. 40 Agent and 7 queue tests pass. Re-pin 258073c32: steering waits for a thinking/text block unless a tool call is active; request-local abort preserves completed blocks; queue clearing returns steering then follow-up messages; `continue({processQueuedMessagesFirst:true})` can start an empty transcript; failures after a closed turn emit a paired turn start/end. 39 Agent tests pass. [Map](traceability/agent.md). |
-| `agent-core/src/harness/agent-harness.ts` | 1037 | — | done | `crates/pi-agent-core/src/harness/agent_harness.rs`, `agent_harness/{runtime,navigation}.rs`, `stream_options.rs` | Re-pin 258073c32: turn/queue failures flush deferred writes; navigation persists option labels; compact/navigation flush listener writes before idle. `suite_core agent_harness` passes 12 tests, including the current-pin navigation/settings matrix; failure-boundary proof passes separately. [Map](traceability/agent-core-agent-harness.md). |
-| `agent-core/src/harness/compaction/branch-summarization.ts` | 259 | 12 | done | `crates/pi-agent-core/src/harness/compaction/branch_summarization.rs` | Re-pin 258073c32: branch-wide file tracking includes stored compaction/summary details before budget selection; output cap is 4096 further limited by a positive model cap; length stops report the incomplete-summary failure. Frozen branch differential and 15 focused tests pass; 11 additional tree/path cases remain covered. Type-only `Model<Api>` tightening has no runtime counterpart in provider-neutral Rust `Model`. [Map](traceability/branch-summarization.md). |
-| `agent-core/src/harness/compaction/compaction.ts` | 787 | 7 | done | `crates/pi-agent-core/src/harness/compaction/mod.rs` | Re-pin 258073c32: settings use `keepRecentMessages: 20`; cut points count recent context messages, skip hidden bash executions, and stop backtracking at message boundaries; stale post-compaction usage is re-estimated; previous summaries and file details carry forward; summary length stops fail explicitly. Core frozen differential and 69 focused compaction/branch-summary suite tests pass. Branch-summary behavior is documented separately. [Map](traceability/compaction.md). |
-| `agent-core/src/harness/compaction/utils.ts` | 182 | 5 | done | `crates/pi-agent-core/src/harness/compaction/utils.rs` | Re-pin 258073c32: summary file lists use `String` conversion; tool arguments cap at 1,000 UTF-16 units and result text uses pair-safe `sliceHead`; length failures use the frozen reason. Frozen utility differential covers raw UTF-16 and truncation boundaries. [Map](traceability/compaction-utils.md). |
-| `agent-core/src/harness/env/nodejs.ts` | 569 | 6 | done | `crates/pi-agent-core/src/harness/env/nodejs.rs`, `env/nodejs/read_lines.rs` | Whole POSIX/common-pin branch matrix,19frozen env groups,45readline vectors, private discovery/process/file-error matrices, raw/default/custom abort causes and16unguarded legacy-shell stdin cases. Windows-platform branches are explicit approved gaps. [Map](traceability/harness-nodejs-env.md). |
+| `agent-core/src/harness/agent-harness.ts` | 1037 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/compaction/branch-summarization.ts` | 259 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/compaction/compaction.ts` | 787 | — | retained in part | `crates/pi-agent-core/src/harness/compaction/mod.rs` | Context token estimates and the summarization system prompt remain; the coding agent owns planning and generation. [Map](traceability/compaction.md). |
+| `agent-core/src/harness/compaction/utils.ts` | 182 | — | retained in part | `crates/pi-agent-core/src/harness/compaction/utils.rs` | Shared formatting, truncation, and summary failure reasons remain. [Map](traceability/compaction-utils.md). |
+| `agent-core/src/harness/env/nodejs.ts` | 569 | — | removed | — | Unused agent harness code. |
 | `agent-core/src/harness/messages.ts` | 184 | 5 | done | `crates/pi-agent-core/src/harness/messages.rs` | Whole common-pin comparison; three grouped native frozen differentials cover12 builder/date/details+16 JS numeric/cancel cases and raw role conversion. Existing scalar role/marker/value tests retained. [Map](traceability/messages.md). |
-| `agent-core/src/harness/prompt-templates.ts` | 275 | 6 | done | `crates/pi-agent-core/src/harness/prompt_templates.rs` | Prompt argument quoting, empty tokens, literal replacement tokens, and one-pass substitution; 12 helper + 8 loader tests and current-pin loader/utility differentials. Approved YAML wording/escape deviations. [Map](traceability/agent-core-prompt-templates.md). |
-| `agent-core/src/harness/session/jsonl-repo.ts` | 179 | — | done | `crates/pi-agent-core/src/harness/session/jsonl/repo.rs` | Re-pin 258073c32: after scanning the encoded directory, nonempty cwd lists filter loaded metadata by exact cwd; `/my-project` and `/my/project` collision cases match frozen. Six inventory queries and the repository differential pass; existing invalid-header/date-order and filesystem failure matrices remain green. [Map](traceability/agent-core-session-jsonl-repo.md). |
-| `agent-core/src/harness/session/jsonl-storage.ts` | 302 | — | done | `crates/pi-agent-core/src/harness/session/jsonl/storage.rs` | Re-pin 258073c32: reopening records missing final LF; entry and leaf appends insert one separator, and failed appends preserve it for retry. Frozen fault differential proves live/reopened state and exact bytes. Existing v3 validation, numeric projection, and filesystem failure matrices remain green. [Map](traceability/agent-core-session-jsonl-storage.md). |
-| `agent-core/src/harness/session/memory-repo.ts` | 50 | — | done | `crates/pi-agent-core/src/harness/session/memory.rs` | Native explicit+automatic-ID create/list/open/delete/fork/replacement frozen orchestrations GREEN, exact IDs/metadata/order and errors. [Map](traceability/agent-core-session-memory-repo.md). |
-| `agent-core/src/harness/session/memory-storage.ts` | 131 | — | done | `crates/pi-agent-core/src/harness/session/memory.rs` | Full storage/leaf/label/path/ID matrix; invalid-leaf recovery and duplicate log/index paths; bounded self/two-node cycle source bug characterization retained. Owned getters approved. [Map](traceability/agent-core-session-memory-storage.md). |
-| `agent-core/src/harness/session/repo-utils.ts` | 51 | — | done | `crates/pi-agent-core/src/harness/session/repo_utils.rs` | Frozen fork before/at/current/missing/empty selection plus explicit/automatic-ID orchestration in both repos GREEN. [Map](traceability/agent-core-session-repo-utils.md). |
-| `agent-core/src/harness/session/session.ts` | 272 | — | done | `crates/pi-agent-core/src/harness/session/facade.rs`, `context.rs` | Re-pin 258073c32: indexed compaction-context loops use `slice()` in TypeScript; existing Rust range iteration has the same dense-input behavior. Current-pin storage/facade/context differential passes 3/3; sparse holes are an approved adversarial-input gap. [Map](traceability/agent-core-session-session.md). |
+| `agent-core/src/harness/prompt-templates.ts` | 275 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/jsonl-repo.ts` | 179 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/jsonl-storage.ts` | 302 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/memory-repo.ts` | 50 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/memory-storage.ts` | 131 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/repo-utils.ts` | 51 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/session/session.ts` | 272 | — | removed | — | Unused agent harness code. |
 | `agent-core/src/harness/session/uuid.ts` | 69 | 0 | done | `crates/pi-agent-core/src/harness/session/uuid.rs` | Re-pin 258073c32 adds indexed-access guards for fixed `Uint8Array` slots; no runtime delta for the 16-byte buffer. Four UUID unit tests and four `suite_core uuid` cases, including the 200-ID frozen oracle, pass. GAP: absent-globalThis.crypto Math.random path has no native realm; unsupported environment per parent classification 2026-10-22. No weak fallback. [Map](traceability/uuid.md). |
-| `agent-core/src/harness/skills.ts` | 359 | 6 | done | `crates/pi-agent-core/src/harness/skills.rs` | 15 loader + 8 formatting tests; nested ignore rebasing preserves anchoring, negation, escapes, and literal prefixes; BOM file and root `prefix_ignore_pattern` tests; current-pin loader differential. Approved YAML wording/escape deviations. [Map](traceability/agent-core-skills.md). |
-| `agent-core/src/harness/system-prompt.ts` | 34 | 6 | done | `crates/pi-agent-core/src/harness/system_prompt.rs` | Exact formatting/filter/escaping proved by 8 shared tests and common-pin differential. Native metadata/output. [Map](traceability/agent-core-system-prompt.md). |
-| `agent-core/src/harness/types.ts` | 846 | — | done | `crates/pi-agent-core/src/harness/types.rs`, `agent_harness_types.rs`, `session/types.rs` | Complete native record/trait/result/error map; Ok/Err/?/.ok() replace result helpers; all toError callers typed, with evidence. Re-pin 258073c32: seven `Model<Api>` fields map to concrete Rust `Model.api: Api` (`Api = String`); `keepRecentMessages` maps to `keep_recent_messages`. Exact public-index type proof covers all changed fields. Public root-forward RED/GREEN and runtime-specific matrices. [Map](traceability/agent-core-harness-types.md). |
-| `agent-core/src/harness/utils/frontmatter.ts` | 23 | — | done | `crates/pi-agent-core/src/harness/frontmatter.rs` | BOM removal, CR/LF normalization, whole-line delimiters, YAML parse/null behavior; covered by 8 prompt-template + 15 skill loader tests and current-pin loader differential. YAML wording/lone-surrogate gaps remain approved. [Map](traceability/agent-core-frontmatter.md). |
-| `agent-core/src/harness/utils/shell-output.ts` | 148 | — | done | `crates/pi-agent-core/src/harness/utils/shell_output.rs` | Re-pin 258073c32 preserves enough rolling chunks for tail truncation after a large chunk and short suffix. New chunk-boundary RED/GREEN test; seven capture tests and 13-case frozen differential pass. Complete result/error, spill-file, callback and error-precedence coverage; native UTF-16 sanitization. [Map](traceability/agent-core-shell-output.md). |
+| `agent-core/src/harness/skills.ts` | 359 | — | retained in part | `crates/pi-agent-core/src/harness/skills.rs` | Shared ignore rules remain. [Map](traceability/agent-core-skills.md). |
+| `agent-core/src/harness/system-prompt.ts` | 34 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/types.ts` | 846 | — | retained in part | `crates/pi-agent-core/src/harness/types.rs` | Agent execution types remain. [Map](traceability/agent-core-harness-types.md). |
+| `agent-core/src/harness/utils/frontmatter.ts` | 23 | — | removed | — | Unused agent harness code. |
+| `agent-core/src/harness/utils/shell-output.ts` | 148 | — | removed | — | Unused agent harness code. |
 | `agent-core/src/harness/utils/truncate.ts` | 369 | 0 | done | `crates/pi-agent-core/src/harness/utils/truncate.rs` | Final LF is excluded from line/fit-byte limits; empty input has zero lines; exported `sliceHead` and `truncateLine` preserve valid surrogate pairs. 20 focused tests, current-pin differential, and existing native-unit/number matrices. [Map](traceability/agent-core-truncate.md). |
 | `agent-core/src/index.ts` | 46 | — | done | `crates/pi-agent-core/src/lib.rs`, `agent/mod.rs` | Re-pin exports `STEERING_INTERRUPTION_NOTE` and `is_tool_result_text_too_large`; root wildcard forwarding also exposes `prefix_ignore_pattern` and `slice_head`. External root imports are tested. [Map](traceability/agent-index.md). |
-| `agent-core/src/node.ts` | 2 | 14 | done | `crates/pi-agent-core/src/node.rs` | Exact root+NodeExecutionEnv forwarding; public-entrypoint filesystem behavior GREEN. Runtime env gaps remain in its own row. [Map](traceability/agent-node.md). |
+| `agent-core/src/node.ts` | 2 | — | removed | — | Unused Node execution environment entry. |
 | `agent-core/src/proxy.ts` | 405 | — | removed | — | Unused agent proxy client. |
 | `agent-core/src/steering-interruption.ts` | 32 | — | done | `crates/pi-agent-core/src/agent/steering_interruption.rs` | Re-pin e731bb033: `interrupted_content_after_block` keeps content through the ended block index, rejects a tool call in that prefix, and appends the note. Three helper tests and Agent steering tests pass. [Map](traceability/steering-interruption.md). |
 | `agent-core/src/tool-result-cap.ts` | 77 | — | done | `crates/pi-agent-core/src/agent/tool_result_cap.rs` | Node-UTF8 text cap plus independent 1 MiB serialized-details cap; `isToolResultTextTooLarge` exported from crate root. Byte/line/UTF-16/details boundary tests pass. [Map](traceability/tool-result-cap.md). |
@@ -954,25 +954,25 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `coding-agent/src/supervisor/main.ts` | done | Removed: no frozen counterpart (2026-10-21) |
 | `coding-agent/src/utils/deprecation.ts` | done | `crates/pi-coding-agent-base/src/utils/deprecation.rs` |
 | `agent/scripts/generate-telemetry-docs.ts` | gap | — |
-| `agent/src/harness/agent-harness.ts` | done | `crates/pi-agent-core/src/harness/agent_harness.rs` |
+| `agent/src/harness/agent-harness.ts` | removed | — |
 | `agent/src/harness/events.ts` | done | `crates/pi-agent-core/src/harness/events.rs` |
 | `agent/src/harness/reducer.ts` | done | `crates/pi-agent-core/src/harness/reducer.rs` |
 | `agent/src/harness/result.ts` | done | Rust idioms |
-| `agent/src/harness/session/context.ts` | done | `crates/pi-agent-core/src/harness/session/context.rs` |
-| `agent/src/harness/session/index.ts` | done | `crates/pi-agent-core/src/harness/session/mod.rs` |
-| `agent/src/harness/session/jsonl.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/mod.rs` |
-| `agent/src/harness/session/jsonl/codec.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/codec.rs` |
-| `agent/src/harness/session/jsonl/errors.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/errors.rs` |
-| `agent/src/harness/session/jsonl/repo.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/repo.rs` |
-| `agent/src/harness/session/jsonl/storage.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/storage.rs` |
-| `agent/src/harness/session/jsonl/types.ts` | done | `crates/pi-agent-core/src/harness/session/jsonl/types.rs` |
-| `agent/src/harness/session/memory.ts` | done | `crates/pi-agent-core/src/harness/session/memory.rs` |
-| `agent/src/harness/session/session.ts` | done | `crates/pi-agent-core/src/harness/session/facade.rs` |
-| `agent/src/harness/session/state.ts` | done | `crates/pi-agent-core/src/harness/session/state.rs` |
-| `agent/src/harness/session/testing/conformance.ts` | done | `crates/pi-agent-core/src/harness/session/testing/{conformance,cases}.rs` |
-| `agent/src/harness/session/testing/index.ts` | done | `crates/pi-agent-core/src/harness/session/testing/mod.rs` |
-| `agent/src/harness/session/testing/types.ts` | done | `crates/pi-agent-core/src/harness/session/testing/types.rs` |
-| `agent/src/harness/session/types.ts` | done | `crates/pi-agent-core/src/harness/session/types.rs` |
+| `agent/src/harness/session/context.ts` | removed | — |
+| `agent/src/harness/session/index.ts` | removed | — |
+| `agent/src/harness/session/jsonl.ts` | removed | — |
+| `agent/src/harness/session/jsonl/codec.ts` | removed | — |
+| `agent/src/harness/session/jsonl/errors.ts` | removed | — |
+| `agent/src/harness/session/jsonl/repo.ts` | removed | — |
+| `agent/src/harness/session/jsonl/storage.ts` | removed | — |
+| `agent/src/harness/session/jsonl/types.ts` | removed | — |
+| `agent/src/harness/session/memory.ts` | removed | — |
+| `agent/src/harness/session/session.ts` | removed | — |
+| `agent/src/harness/session/state.ts` | removed | — |
+| `agent/src/harness/session/testing/conformance.ts` | removed | — |
+| `agent/src/harness/session/testing/index.ts` | removed | — |
+| `agent/src/harness/session/testing/types.ts` | removed | — |
+| `agent/src/harness/session/types.ts` | removed | — |
 | `agent/src/harness/telemetry.ts` | done | `crates/pi-agent-core/src/harness/telemetry.rs` |
 | `agent/src/harness/tools/bash.ts` | done | `crates/pi-agent-core/src/harness/tools/bash.rs` |
 | `agent/src/harness/tools/edit-diff.ts` | done | `crates/pi-agent-core/src/harness/tools/edit_diff.rs`, `jsdiff.rs` |
@@ -985,7 +985,7 @@ Level is the old import-graph depth where available, not recomputed for changed 
 | `agent/src/harness/tools/tool-context.ts` | done | `crates/pi-agent-core/src/harness/tools/tool_context.rs` |
 | `agent/src/harness/tools/write.ts` | done | `crates/pi-agent-core/src/harness/tools/write.rs` |
 | `agent/src/harness/types.ts` | done | `crates/pi-agent-core/src/harness/types.rs` |
-| `agent/src/harness/utils/shell-output.ts` | done | `crates/pi-agent-core/src/harness/utils/shell_output.rs` |
+| `agent/src/harness/utils/shell-output.ts` | removed | — |
 | `agent/src/index.ts` | done | `crates/pi-agent-core/src/lib.rs` |
 | `agent/src/search/index.ts` | done | `crates/pi-agent-core/src/search/index.rs` |
 | `agent/src/search/scanning.ts` | done | `crates/pi-agent-core/src/search/scanning.rs` |

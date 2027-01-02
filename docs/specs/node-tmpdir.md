@@ -7,7 +7,7 @@ Port Node v26.11.1 `os.tmpdir()` for frozen `node:os` consumers. Reference: `lib
 - [x] Read the shared process environment with priority `TMPDIR || TMP || TEMP || '/tmp'`; empty values do not win.
 - [x] Strip exactly one final slash from non-root values, preserving `/`, relative paths, backslashes and Unicode text.
 - [x] Executor and output-accumulator spill paths use this authority and observe environment mutations; accumulator defaults are queried at first spill and remain fixed after close.
-- [x] The two additionally assigned consumers query this authority: harness temporary directories/files (frozen `harness/env/nodejs.ts:548`) and wrapper full-output paths (frozen `tool-definition-wrapper.ts:21`).
+- [x] The tool wrapper queries this authority for full-output spill paths.
 - [x] Assigned interactive/clipboard consumers query the same authority at use time: PowerShell staging, clipboard-image staging, share export and the inline external editor lifecycle.
 
 ## How it works
@@ -19,14 +19,12 @@ Port Node v26.11.1 `os.tmpdir()` for frozen `node:os` consumers. Reference: `lib
 - `crates/pi-js-compat/src/node_os.rs`: shared POSIX query.
 - `crates/pi-coding-agent-tools/src/core/bash_executor.rs`: executor spill-path consumer.
 - `crates/pi-coding-agent-tool-support/src/core/tools/output_accumulator.rs`: accumulator spill-path consumer.
-- `crates/pi-agent-core/src/harness/env/nodejs/fs_ops.rs`: temporary-directory/file base (`create_temp_dir`).
 - `crates/pi-coding-agent-tools/src/core/tools/tool_definition_wrapper.rs`: full-output spill base.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/bash_executor_spill.rs::executor_spill_uses_mutable_tmpdir_priority` — asserts spill root and full bytes under mutated environment.
 - `crates/pi-coding-agent/tests/output_accumulator.rs::accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close` — asserts lazy root selection and path stability after close.
-- `crates/pi-agent-core/tests/node_env.rs::harness_temporary_paths_read_environment_at_use_time` — checks directory and file roots and file bytes after environment mutation.
 - `crates/pi-coding-agent/tests/lossless_tool_output_spill.rs::wrapper_spill_reads_mutable_tmpdir_priority` — asserts reported spill path, root and full bytes.
 
 - `crates/pi-js-compat/tests/node_tmpdir.rs`: eleven environment cases with fixed expected paths (values recorded from Node v26), including `/`, `//`, `///`, relative, Unicode and backslash values.

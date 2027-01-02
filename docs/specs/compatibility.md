@@ -24,23 +24,15 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 - [x] Editor wrapping emits an indivisible grapheme wider than the available width intact on its own overflowing line, then continues wrapping.
 - [x] Classify truncation limits as typed non-negative integers and single-line truncation as Unicode-scalar-safe, approved August 12, 2026.
 - [x] Preserve the shell sanitizer's explicit code-point ranges rather than applying broad Unicode control categories.
-- [x] Preserve exact filesystem/execution error-code literals, names, messages, constructor ordering, optional path, and typed causes over the Rust-representable boundary.
-- [x] Map typed-error constructors, public fields, mutation, and error-chain behavior to focused Rust tests.
-- [x] Preserve distinct compaction and branch-summary code literals, names, messages, constructor ordering, public mutation, and typed causes in focused Rust tests.
-- [x] Preserve exact `FileKind` literals and the mutable `FileInfo` field contract with direct `f64` storage and focused bit-preservation proof.
-- [x] Preserve focused `Skill`, `PromptTemplate`, and concrete `AgentHarnessResources` fields, optional states, public mutation, order, duplicates, and `Debug` behavior.
-- [x] In both frontmatter parsers, after a complete opening delimiter line, close at the first complete `---` line after at least one intervening line. If none exists, accept an immediate `---` line as an empty block. Delimiter lines allow only spaces or tabs after `---`. See [agent-core proof](../porting/traceability/agent-core-frontmatter.md) and [coding-agent proof](../porting/traceability/frontmatter.md).
+- [x] In the coding-agent frontmatter parser, after a complete opening delimiter line, close at the first complete `---` line after at least one intervening line. If none exists, accept an immediate `---` line as an empty block. Delimiter lines allow only spaces or tabs after `---`. See the [coding-agent proof](../porting/traceability/frontmatter.md).
 - [x] Preserve focused image MIME detection and standard Base64 behavior through `crates/pi-coding-agent/tests/mime.rs` and `crates/pi-js-compat/tests/base64.rs`.
 - [x] Preserve the focused edit-diff line-ending and BOM helper contract in `crates/pi-coding-agent/tests/agent_core_edit_line_endings.rs`.
 - [x] Preserve exact compaction file-operation section formatting through `crates/pi-agent-core/tests/file_operations.rs`.
 - [x] Preserve exact public summary marker constants through `crates/pi-agent-core/tests/summary_markers.rs`.
 - [x] Preserve the focused value-only `BashExecutionMessage` role, mutable fields, optionality, unrestricted binary64 values, and module/root exports from `messages.ts:19-29`.
 - [x] Preserve the focused value-only `BranchSummaryMessage` role, mutable fields, unrestricted timestamp binary64 values, and module/root exports from `messages.ts:40-45`.
-- [x] Preserve mutable `CompactionSettings`, strict `shouldCompact` threshold behavior, unrestricted binary64 arithmetic, and module/root exports from `compaction.ts:152-159,251-254`.
 - [x] Preserve module-local `SUMMARIZATION_SYSTEM_PROMPT` from `compaction.ts:489-491` as an exact 310-byte ASCII Rust const with no harness-root/package export.
-- [x] Preserve module-local mutable `CutPointResult` fields and unrestricted binary64 values from `compaction.ts:450-457`; the package index exports `findCutPoint` but omits `type CutPointResult`, so Rust remains without a harness-root/package export.
-- [x] Preserve module-local mutable `ContextUsageEstimate` fields and unrestricted binary64 values from `compaction.ts:200-208`; the package index exports `estimateContextTokens` but omits `type ContextUsageEstimate`, so Rust remains without a harness-root/package export; producer/runtime-construction and public-index exports remain excluded.
-- [x] Preserve module-local mutable `CompactionDetails` fields from `compaction.ts:30-35`; the package index omits the interface, so Rust remains module-only.
+- [x] Preserve module-local mutable `ContextUsageEstimate` fields and unrestricted binary64 values from `compaction.ts:200-208`; the package index exports `estimateContextTokens` but omits `type ContextUsageEstimate`, and Rust exposes the record through `harness::compaction` and `harness`.
 - [x] Preserve the closed `QueueMode` value from `types.ts:44-50`, exact `all`/`one-at-a-time` literals, and harness-root export through focused behavioral tests. Runtime constructors, parsing, validation, and queue behavior remain excluded.
 - [x] Preserve the closed `ToolExecutionMode` value from `types.ts:34-42`, exact `sequential`/`parallel` literals, and harness-root export through focused behavioral tests. Runtime constructors, parsing, validation, invalid runtime inputs, scheduling, execution, and event ordering remain excluded.
 - [x] Preserve the agent-harness `ThinkingLevel` value from `types.ts:293-298`, exact eight literals including `ultra`, and harness-root export through focused behavioral tests. Parsing, validation, provider/model behavior, defaults, and protocol integration remain excluded.
@@ -53,7 +45,6 @@ The [direct-provider removal decision](retired-direct-providers.md) is an approv
 - [x] Preserve coding-agent truncation constants from `core/tools/truncate.ts:11-13` through direct `pi_coding_agent::core::tools::truncate` paths, with only `DEFAULT_MAX_LINES`/`DEFAULT_MAX_BYTES` re-exported by tools/package indexes and `GREP_MAX_LINE_LENGTH` direct-module-only. `usize` remains the approved typed non-negative limit boundary; truncation types/functions and algorithms remain excluded.
 - [x] Preserve direct-module `isValidThinkingLevel(level: string): level is ThinkingLevel` from `packages/coding-agent/src/cli/args.ts:67-70` as `pi_coding_agent::cli::args::is_valid_thinking_level(&str) -> bool` over the exact eight agent-harness literals; the package index exports only `Args`/`parseArgs`, so no package or crate-root validator export is claimed. The TypeScript caller-narrowing predicate is documented as a language-boundary discrepancy; no parser/`Option` substitute is added. `Mode`, `Args`, `parseArgs`, diagnostics, help, dispatch, public table export, parser/enum conversion, provider/model/default behavior, protocol, and unrelated APIs remain excluded.
 - [x] Preserve package-exported `MAX_PERSISTED_TOOL_RESULT_CONTENT_BYTES` and `TOOL_RESULT_TRUNCATION_MARKER` from `packages/coding-agent/src/core/session-tool-output.ts:19-20` through `pi_coding_agent::core::session_tool_output` and crate-root exports; the `usize` byte-limit mapping is a narrow exact-literal exception and does not generalize unrestricted JavaScript `number` fields. Focused production is 1/0.
-- [x] `DEFAULT_COMPACTION_SETTINGS` now carries the 258073c32 values `enabled: true`, `reserveTokens: 16384`, and `keepRecentMessages: 20`. The Rust `const` does not model the JavaScript package export's shared mutable identity. The old probe's `keepRecentTokens` result is pre-repin and is not current evidence; Shared mutable identity is covered by the owned-values rule (approved 2026-10-22): frozen built-in consumers (`agent-harness.ts:704` `prepareCompaction`) only read it.
 - [x] Preserve focused `PromptTemplateDiagnosticCode`, `PromptTemplateDiagnosticType`, and mutable `PromptTemplateDiagnostic` values and module/root exports from `prompt-templates.ts:4-16`.
 - [x] Preserve pure config-value command classification and environment-reference parsing.
 - [x] Preserve config-value missing/configured status and environment truthiness.
@@ -112,16 +103,11 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 - `crates/pi-coding-agent/tests/defaults.rs`
 - `crates/pi-coding-agent/tests/skill_block.rs`
 - `crates/pi-agent-core/tests/truncate.rs`
-- `crates/pi-agent-core/tests/harness_errors.rs`
-- `crates/pi-agent-core/tests/compaction_errors.rs`
 - `crates/pi-agent-core/tests/context_usage_estimate.rs`
 - `crates/pi-agent-core/tests/queue_mode.rs`
 - `crates/pi-agent-core/tests/tool_execution_mode.rs`
 - `crates/pi-agent-core/tests/thinking_level.rs`
-- `crates/pi-agent-core/tests/file_info.rs`
-- `crates/pi-agent-core/tests/resources.rs`
-- `crates/pi-agent-core/tests/sanitize_binary_output.rs`
-- `crates/pi-agent-core/tests/prompt_template_diagnostic.rs`
+- `crates/pi-coding-agent/tests/shell.rs::sanitize_binary_output_drops_control_and_format_characters`
 
 ## Known gaps (current cycle)
 
@@ -135,10 +121,8 @@ This slice does not claim all `Intl` options, arbitrary calendar ranges, or exha
 - JavaScript error property descriptors, own-property ordering, JSON serialization, stack contents, and prototype/`instanceof` identity.
 - Any cause representation beyond the approved `Option<Box<dyn std::error::Error + 'static>>` typed Rust boundary.
 - Compaction and branch-summary orchestration, model calls, retries, token budgets, abort execution, provider integration, and session mutation.
-- Skill filesystem loading, prompt-template filesystem loading/YAML parsing, validation, lookup, invocation integration, model visibility, and harness resource-copy behavior; completed pure Skill and prompt-template formatting remain separate bounded slices.
 - Image decoding, file I/O, data URLs, compression, provider integration, and protocol `ImageContent` behavior outside the typed schema contract.
 - Fuzzy matching, edit application, diff generation, file I/O, and edit-tool orchestration beyond the focused line-ending/BOM helpers.
-- Rust generic resource subtype parameters; the pinned public-index proof demonstrates the TypeScript capability, while the approved Rust boundary uses concrete `Skill`, `PromptTemplate`, and `AgentHarnessResources` values.
 - Positive integer-valued JavaScript schema values above `u64::MAX` for typed integer fields, approved August 12, 2026.
 - Exact JavaScript allocation exception identity. Approved Rust behavior returns `FrameDecodeError::Allocation` and terminally fails the decoder.
 - Generic public CBOR or JavaScript-number value models; typed schema fields use their actual Rust numeric types.

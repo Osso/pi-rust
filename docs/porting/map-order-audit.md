@@ -108,23 +108,11 @@ call-site type fixes required by the public type changes.
 
 | Site (file:line) | TS counterpart | Observable? | Action | Test |
 | --- | --- | --- | --- | --- |
-| `src/harness/types.rs:91` `AgentHarnessStreamOptions.headers` | `harness/types.ts` `headers?: Record<string,string>` | yes (public option; merged into request headers) | `IndexMap` | `harness_stream_options::stream_options_keep_absent_and_explicit_values_distinct` |
-| `src/harness/types.rs:116,117` header/metadata patches | `harness/types.ts` `Record` patches (`undefined` deletes) | yes (public option; patch order) | `IndexMap` | `harness_stream_options::stream_option_patch_distinguishes_unchanged_clear_and_set` |
-| `src/harness/types.rs:517` `ShellExecOptions.env` | `harness/types.ts` `env?: Record<string,string>` | no (process environment is unordered) | keep `HashMap` | `bash_execution_message`, `harness_env` |
-| `src/harness/session/types.rs:311` `resumeData` | `harness/session/types.ts` `resumeData?: { [id]: JsonValue }` | yes (serialized into session JSONL) | `IndexMap` | `session_jsonl::resume_data_serializes_in_source_key_order` |
-| `src/harness/session/memory.rs:216,238` `sessions` | `harness/session/memory.ts` `sessions` Map; `list()` uses `values()` | yes (session listing order) | `IndexMap`, `shift_remove` on delete | `session_memory::lists_sessions_in_creation_order` |
 | `src/harness/reducer.rs:275` deferred-handle validation | `harness/reducer.ts` `validateDeferredHandles(entriesById.values())` | yes (first error message) | iterate ordered `&[Entry]` | `harness_reducer` 16-entry non-alphabetical case (also in `differential_harness_core`); reverting to `HashMap` iteration reports `xi-deferred` |
 | `src/harness/reducer.rs:1,276,277,278,279,280,286,320,348,378,399,426,508,520,521,535,538,542,574,586,597,630,650,668,725,729,751,769,809,879,915,916,1006,1040,1109,1130,1189,1190,1260,1261,1282,1285,1286,1309` entries-by-id, starts, attempts, queue maps, invocation sets | `harness/reducer.ts` corresponding `Map`/`Set`s | no (lookups; ordered results are built from `Vec`/sequence sorts) | lookup-only `HashMap`/`HashSet` | `harness_reducer`, `differential_harness_core` |
 | `src/harness/events.rs:112,150` listener registry | `harness/events.ts` `listeners` Map of Sets | no (emit uses `get`; removal scans all buckets) | lookup-only `HashMap` | `harness_events` |
-| `src/harness/session/state.rs:52,54,56,61,74,76,78,83,515` used ids, entries-by-id, open ops by lane, lanes, labels | `harness/session/state.ts` | no (lookups; lane/open-operation order is the ordered `Vec`) | lookup-only `HashMap`/`HashSet` | `session_memory` state tests |
-| `src/harness/session/context.rs:42` entry projectors | `harness/session/context.ts` projector map | no (lookup by entry type) | lookup-only `HashMap` | `session_context` |
-| `src/harness/session/jsonl/repo.rs:259,281` active create destinations | `harness/session/jsonl/repo.ts` `Set` | no (membership) | lookup-only `HashSet` | `session_jsonl` |
-| `src/harness/agent_harness.rs:985` entry projectors | `harness/agent-harness.ts` projector map | no (lookup by entry type) | lookup-only `BTreeMap` | `agent_harness` |
-| `src/harness/compaction/branch_summarization.rs:146` old branch path | `harness/compaction/branch-summarization.ts` `Set` | no (membership) | lookup-only `BTreeSet` | `branch_summarization` |
 | `src/harness/tools/file_mutation_queue.rs:17` queue entries | `harness/tools/file-mutation-queue.ts` map | no (keyed lock lookup) | lookup-only `HashMap` | file-mutation tests |
 | `src/harness/tools/bash.rs:28,239` env | `harness/tools/bash.ts` env record | no (process environment) | keep `HashMap` | `bash_execution_message` |
-| `src/harness/utils/shell_output.rs:30` env | `harness/utils/shell-output.ts` env record | no (process environment) | keep `HashMap` | `shell_output_capture` |
-| `src/harness/env/nodejs.rs:36,44,45,54,762,763,765,771` shell env / child pids | `harness/env/nodejs.ts` | no (env lookups, pid membership) | keep `HashMap`/`HashSet` | `harness_env` |
 | `src/agent/agent_loop.rs:242,250` completed/pending tool ids | `agent/agent-loop.ts` `Set`s | no (membership) | lookup-only `BTreeSet` | `agent_loop` |
 | `src/jsdiff.rs:82,101` best path | jsdiff internal map | no (diagonal lookup) | lookup-only `HashMap` | `differential_*` diff tests |
 | `src/search/scanning.rs:332,421` seen session ids | `search/scanning.ts` `Set` | no (membership) | lookup-only `HashSet` | `session_search` |
@@ -154,9 +142,6 @@ No `indexmap` dependency was needed in `pi-tui`.
 - `pi_ai::models`: `ModelsRefreshResult.errors`, `ProviderApi::Map`.
 - `pi_ai::model_catalog`: `ModelGroups`, `ModelCatalog`.
 - `pi_ai::api` options/headers listed above.
-- `pi_agent_core::harness::types`: `AgentHarnessStreamOptions.headers`,
-  `AgentHarnessStreamOptionsPatch.headers/metadata`.
-- `pi_agent_core::harness::session::types`: `resume_data`.
 - `pi_server::protocol` and `pi_coding_agent` test call sites were updated for
   the `IndexMap` key type and source-order error join.
 

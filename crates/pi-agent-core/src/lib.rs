@@ -5,7 +5,6 @@
 
 pub mod agent;
 pub mod harness;
-pub mod node;
 
 pub use harness::session::uuid::uuidv7;
 
@@ -15,19 +14,8 @@ pub use agent::{
     PrepareNextTurnSignalHook, PromptInput, STEERING_INTERRUPTION_NOTE, agent_loop, agent_loop_continue,
     is_tool_result_text_too_large, restored_pending_tool_message, run_agent_loop, run_agent_loop_continue,
 };
-pub use harness::agent_harness::*;
-pub use harness::compaction::{
-    BranchPreparation, BranchSummaryDetails, BranchSummaryResult, CollectEntriesResult, CompactResult,
-    CompactionPreparation, CompactionSettings, DEFAULT_COMPACTION_SETTINGS, FileOperations,
-    GenerateBranchSummaryOptions, calculate_context_tokens, collect_entries_for_branch_summary, compact,
-    estimate_context_tokens, estimate_tokens, find_cut_point, find_turn_start_index, generate_branch_summary,
-    generate_summary, get_last_assistant_usage, prepare_branch_entries, prepare_compaction, serialize_conversation,
-    should_compact,
-};
+pub use harness::compaction::{calculate_context_tokens, estimate_context_tokens, estimate_tokens};
 pub use harness::messages::*;
-pub use harness::prompt_templates::*;
-pub use harness::session::*;
 pub use harness::skills::*;
-pub use harness::system_prompt::*;
 pub use harness::types::*;
 pub use harness::utils::*;

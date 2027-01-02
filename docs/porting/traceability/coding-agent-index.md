@@ -43,7 +43,6 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 | `calculateContextTokens` | `calculate_context_tokens` | `crate::core::compaction::calculate_context_tokens` |  |
 | `collectEntriesForBranchSummary` | `collect_entries_for_branch_summary` | `crate::core::compaction::branch_summarization::collect_entries_for_branch_summary` |  |
 | `compact` | `compact` | `crate::core::compaction::compact` |  |
-| `DEFAULT_COMPACTION_SETTINGS` | `DEFAULT_COMPACTION_SETTINGS` | `pi_agent_core::harness::compaction::DEFAULT_COMPACTION_SETTINGS` |  |
 | `estimateTokens` | `estimate_tokens` | `crate::core::compaction::estimate_tokens` |  |
 | `FileOperations` | `FileOperations` | `crate::core::compaction::FileOperations` |  |
 | `findCutPoint` | `find_cut_point` | `crate::core::compaction::find_cut_point` |  |
@@ -212,7 +211,6 @@ TypeScript-only narrowing/schema/base interfaces map to the existing native repr
 | `createReferencesTool` | `create_references_tool` | `crate::core::tools::code_index::create_references_tool` |  |
 | `createSymbolTool` | `create_symbol_tool` | `crate::core::tools::code_index::create_symbol_tool` |  |
 | `createWriteTool` | `create_write_tool` | `crate::core::tools::write::create_write_tool` |  |
-| `PromptTemplate` | `PromptTemplate` | `pi_agent_core::harness::types::PromptTemplate` |  |
 | `BranchSummaryEntry` | `BranchSummaryEntry` | `crate::core::session_manager::BranchSummaryEntry` |  |
 | `buildContextEntries` | `build_context_entries` | `crate::core::session_manager::build_context_entries` |  |
 | `buildSessionContext` | `build_session_context` | `crate::core::session_manager::build_session_context` |  |

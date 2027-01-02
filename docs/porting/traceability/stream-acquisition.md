@@ -1,6 +1,6 @@
 # Rejectable stream acquisition
 
-Reference: common-pin `agent-core/src/types.ts` StreamFn; `agent-loop.ts` stream acquisition; `harness/agent-harness.ts:555–605`; coding `compaction/compaction.ts:697–708`, `compaction/branch-summarization.ts:349–353`.
+Reference: common-pin `agent-core/src/types.ts` StreamFn; `agent-loop.ts` stream acquisition; coding `compaction/compaction.ts:697–708`, `compaction/branch-summarization.ts:349–353`.
 
 ## Contract and implementation
 
@@ -22,5 +22,3 @@ This bounded correction leaves existing coding summary-usage fields unchanged; i
 | SDK and agent-session consumers | 11 SDK +9 compaction-extension +14 branch-summary tests; real settings rejection and real successful model paths |
 
 Artifacts `/tmp/pi-rust-repin-delta-agent-core/`: `stream-core-green.log` (31 Agent +43 loop +2 grouped differentials +3 stream-option records +10 native provider-error tests), `summary-acquisition-green2.log`, `stream-coding-development.log`, `stream-coding-green.log`, `stream-workspace-callers2.jsonl` (core+coding all-targets compilation: zero errors/warnings; later test-only edits compiled by focused tests).
-
-Working harness must still catch rejected acquisition and emit its own exact failure content `[{ type: "text", text: "" }]`. This is not yet implemented; the low-level migration removes the prior inability to express that boundary.

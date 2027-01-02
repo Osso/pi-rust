@@ -16,15 +16,12 @@ pi-ai = { version = "=0.0.0", path = "../pi-ai" }
 pi-js-compat = { version = "=0.0.0", path = "../pi-js-compat" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
-tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
-rustix = { version = "=1.1.5", features = ["process"] }
-indexmap = { version = "=2.14.2", features = ["serde"] }
-serde_yaml_ng = "=0.10.0"
+tokio = { version = "=1.53.3", features = ["macros", "rt", "sync", "time"] }
+indexmap = "=2.14.2"
 
 [dev-dependencies]
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
-tempfile = "=3.27.0"
-tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "test-util", "time"] }
+tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true
@@ -44,11 +41,3 @@ path = "tests/suite_session.rs"
 [[test]]
 name = "suite_tools"
 path = "tests/suite_tools.rs"
-
-[[test]]
-name = "node_env"
-path = "tests/node_env.rs"
-
-[[test]]
-name = "process_env_reads"
-path = "tests/process_env_reads.rs"

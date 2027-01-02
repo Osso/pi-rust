@@ -62,7 +62,6 @@ Search artifacts: `/tmp/pi-rust-repin-delta-ai/js-value-from-value-{production-c
 | --- | --- |
 | ModelWire and ModelProperties | Confirmed bug: optional Infinity became None; shared root proof above, no per-field workaround |
 | auth/types.rs AuthEvent::DeviceCode | intervalSeconds/expiresInSeconds explicitly decode Option<f64>; same old accidental null collapse, now original numbers reach those fields |
-| harness/session/types.rs and jsonl/storage.rs aliases | Typed messages/records may now retain nonfinite floating fields instead of a decode failure filtered by ok(); no source rule requested the old JSON projection |
 | Settings, RPC, IPC, provider/auth and tool/manifest decoders | No documented intentional nonfinite→null policy found; f64 fields retain numbers and integer fields reject invalid numbers instead of receiving invented null |
 | serde_json::Value-typed destinations | Their own JSON-only representation remains a separate limitation; this change does not claim those consumers are native arbitrary-JSON authorities |
 

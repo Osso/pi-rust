@@ -1,48 +1,12 @@
 use std::sync::Arc;
 
 use pi_agent_core::agent::{AgentContext, AgentError, AgentLoopConfig, AgentMessage, StreamFn, agent_loop};
-use pi_agent_core::harness::compaction::{GenerateSummaryOptions, generate_summary};
-use pi_ai::models::{CreateModelsOptions, MutableModels, create_models};
-use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxResponseStep, RegisterFauxProviderOptions, faux_assistant_message, faux_provider,
-};
 use pi_ai::types::{AssistantMessage, Model, StopReason};
 use pi_ai::utils::event_stream::{StreamFailure, create_assistant_message_event_stream};
 use pi_js_compat::js_json::{JsString, JsValue, parse_lossless};
 
 fn raw_error() -> JsString {
     JsString::from("overloaded ") + JsString::from_utf16(vec![0xd800, 0x21, 0xdfff])
-}
-
-#[tokio::test]
-async fn failed_compaction_keeps_provider_units_and_exact_prefix() {
-    let faux = faux_provider(RegisterFauxProviderOptions::default());
-    let model = faux.get_model(None).unwrap();
-    let models = create_models(CreateModelsOptions::default());
-    models.set_provider(Arc::clone(&faux.provider));
-    for (reason, prefix) in [(StopReason::Error, "Summarization failed: "), (StopReason::Aborted, "")] {
-        faux.set_responses(vec![FauxResponseStep::message(faux_assistant_message(
-            "",
-            FauxAssistantMessageOptions {
-                stop_reason: Some(reason),
-                error_message: Some(raw_error()),
-                ..Default::default()
-            },
-        ))]);
-        let error = generate_summary(&GenerateSummaryOptions {
-            current_messages: &[],
-            models: &models,
-            model: &model,
-            reserve_tokens: 100.0,
-            signal: None,
-            custom_instructions: None,
-            previous_summary: None,
-            thinking_level: None,
-        })
-        .await
-        .unwrap_err();
-        assert_eq!(error.message, JsString::from(prefix) + raw_error());
-    }
 }
 
 #[tokio::test]
@@ -103,61 +67,6 @@ async fn agent_failure_keeps_state_listener_and_persisted_message_native() {
     let wire = serde_json::to_string(agent.messages().last().unwrap()).unwrap();
     let restored: AgentMessage = serde_json::from_str(&wire).unwrap();
     assert_eq!(restored.as_assistant().unwrap().error_message, Some(raw_error()));
-}
-
-#[tokio::test]
-async fn branch_failures_preserve_raw_error_and_source_defaults() {
-    use pi_agent_core::harness::compaction::branch_summarization::{
-        GenerateBranchSummaryOptions, generate_branch_summary,
-    };
-    use pi_agent_core::harness::session::{KnownSessionEntry, SessionTreeEntry, SessionTreeEntryBase};
-    let faux = faux_provider(RegisterFauxProviderOptions::default());
-    let model = faux.get_model(None).unwrap();
-    let models = create_models(CreateModelsOptions::default());
-    models.set_provider(Arc::clone(&faux.provider));
-    let user: AgentMessage = serde_json::from_str(r#"{"role":"user","content":"branch","timestamp":0}"#).unwrap();
-    let entries = [SessionTreeEntry::from_known(KnownSessionEntry::Message {
-        base: SessionTreeEntryBase {
-            id: "entry".into(),
-            parent_id: None,
-            timestamp: "1970-01-01T00:00:00.000Z".into(),
-        },
-        message: user,
-    })];
-    for (reason, detail, expected) in [
-        (
-            StopReason::Error,
-            Some(raw_error()),
-            JsString::from("Branch summary failed: ") + raw_error(),
-        ),
-        (StopReason::Aborted, Some(raw_error()), raw_error()),
-        (StopReason::Error, None, "Branch summary failed: Unknown error".into()),
-        (StopReason::Aborted, None, "Branch summary aborted".into()),
-        (
-            StopReason::Error,
-            Some(JsString::default()),
-            "Branch summary failed: Unknown error".into(),
-        ),
-    ] {
-        let mut response = faux_assistant_message("", FauxAssistantMessageOptions::default());
-        response.stop_reason = reason;
-        response.error_message = detail;
-        faux.set_responses(vec![FauxResponseStep::message(response)]);
-        let error = generate_branch_summary(
-            &entries,
-            &GenerateBranchSummaryOptions {
-                models: &models,
-                model: &model,
-                signal: None,
-                custom_instructions: None,
-                replace_instructions: false,
-                reserve_tokens: None,
-            },
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.message, expected);
-    }
 }
 
 #[tokio::test]
@@ -261,60 +170,6 @@ async fn tool_hook_failures_keep_native_units_in_result_messages() {
         );
         assert!(result.is_error);
     }
-}
-
-#[tokio::test]
-async fn provider_failure_survives_jsonl_repo_close_and_reopen() {
-    use pi_agent_core::agent::{Agent, AgentOptions};
-    use pi_agent_core::harness::env::{NodeExecutionEnv, NodeExecutionEnvOptions};
-    use pi_agent_core::harness::session::{JsonlSessionCreateOptions, JsonlSessionRepo, JsonlSessionRepoOptions};
-    let root = tempfile::tempdir().unwrap();
-    let repo = JsonlSessionRepo::new(JsonlSessionRepoOptions {
-        fs: Arc::new(NodeExecutionEnv::new(NodeExecutionEnvOptions {
-            cwd: root.path().to_str().unwrap().into(),
-            ..Default::default()
-        })),
-        sessions_root: root.path().to_str().unwrap().into(),
-    });
-    let agent = Agent::new(AgentOptions {
-        stream_fn: Some(Arc::new(|_, _, _| {
-            Box::pin(async {
-                let (sender, stream) = create_assistant_message_event_stream();
-                sender.fail(StreamFailure::new(raw_error()));
-                Ok(stream)
-            })
-        })),
-        ..Default::default()
-    })
-    .unwrap();
-    agent.prompt("start").await.unwrap();
-    let session = repo
-        .create(JsonlSessionCreateOptions {
-            id: Some("native-error".into()),
-            parent_session_path: None,
-            cwd: root.path().to_str().unwrap().into(),
-        })
-        .await
-        .unwrap();
-    let failure_id = session
-        .append_message(agent.messages().last().unwrap().clone())
-        .await
-        .unwrap();
-    let raw_payload: AgentMessage =
-        serde_json::from_str(r#"{"role":"raw-custom","content":"\ud800","\udfff":{"error":"\ud800!\udfff"}}"#).unwrap();
-    let payload_id = session.append_message(raw_payload.clone()).await.unwrap();
-    let metadata = session.get_metadata().await.unwrap();
-    drop(session);
-    let restored = repo.open(&metadata).await.unwrap();
-    let entries = restored.get_entries().await.unwrap();
-    assert_eq!(entries.len(), 2);
-    let failure = entries.iter().find(|entry| entry.id() == &failure_id).unwrap();
-    assert_eq!(
-        failure.message().unwrap().as_assistant().unwrap().error_message,
-        Some(raw_error())
-    );
-    let payload = entries.iter().find(|entry| entry.id() == &payload_id).unwrap();
-    assert_eq!(payload.message().unwrap(), &raw_payload);
 }
 
 #[test]

@@ -379,8 +379,6 @@ pub use crate::utils::image_resize_core::ResizedImage;
 pub use crate::utils::shell::get_shell_config;
 pub use pi_agent_core::agent::types::AgentToolResult;
 pub use pi_agent_core::agent::types::AgentToolUpdateCallback;
-pub use pi_agent_core::harness::compaction::DEFAULT_COMPACTION_SETTINGS;
-pub use pi_agent_core::harness::types::PromptTemplate;
 pub use pi_agent_core::harness::types::ToolExecutionMode;
 pub use pi_ai::auth::resolve::AuthResolutionOverrides;
 pub use pi_ai::auth::types::ApiKeyCredential;

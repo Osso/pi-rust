@@ -2,8 +2,6 @@
 
 #[path = "support/mod.rs"]
 pub mod shared_agent_support;
-#[path = "support/operation.rs"]
-mod shared_operation;
 
 #[path = "agent.rs"]
 pub mod agent;
@@ -11,8 +9,6 @@ pub mod agent;
 pub mod agent_abort;
 #[path = "agent_continue_queue.rs"]
 pub mod agent_continue_queue;
-#[path = "agent_harness.rs"]
-pub mod agent_harness;
 #[path = "agent_identity.rs"]
 pub mod agent_identity;
 #[path = "agent_iterator_return.rs"]
@@ -25,46 +21,18 @@ pub mod agent_repin;
 pub mod agent_types;
 #[path = "agent_verifier_regressions.rs"]
 pub mod agent_verifier_regressions;
-#[path = "branch_summarization.rs"]
-pub mod branch_summarization;
 #[path = "branch_summary_message.rs"]
 pub mod branch_summary_message;
-#[path = "cut_point_result.rs"]
-pub mod cut_point_result;
-#[path = "harness_env.rs"]
-pub mod harness_env;
-#[path = "harness_errors.rs"]
-pub mod harness_errors;
 #[path = "harness_messages_conversion.rs"]
 pub mod harness_messages_conversion;
-#[path = "harness_stream_options.rs"]
-pub mod harness_stream_options;
 #[path = "lossless_agent.rs"]
 pub mod lossless_agent;
 #[path = "lossless_provider_errors.rs"]
 pub mod lossless_provider_errors;
 #[path = "messages_convert.rs"]
 pub mod messages_convert;
-#[path = "prompt_template_diagnostic.rs"]
-pub mod prompt_template_diagnostic;
-#[path = "prompt_template_loading.rs"]
-pub mod prompt_template_loading;
-#[path = "prompt_templates.rs"]
-pub mod prompt_templates;
 #[path = "public_entrypoints.rs"]
 pub mod public_entrypoints;
-#[path = "resources.rs"]
-pub mod resources;
-#[path = "sanitize_binary_output.rs"]
-pub mod sanitize_binary_output;
-#[path = "shell_capture.rs"]
-pub mod shell_capture;
-#[path = "shell_output_capture.rs"]
-pub mod shell_output_capture;
-#[path = "skill_formatting.rs"]
-pub mod skill_formatting;
-#[path = "skill_loading.rs"]
-pub mod skill_loading;
 #[path = "summarization_system_prompt.rs"]
 pub mod summarization_system_prompt;
 #[path = "summary_markers.rs"]

@@ -22,7 +22,6 @@ Production wiring and narrow error-carrier adaptations:
 | Path | Scope |
 |---|---|
 | `pi-coding-agent/src/utils/paths.rs` | process_cwd delegates to the shared authority |
-| `pi-agent-core/src/harness/env/nodejs.rs` | relative Node resolver retains native NodeRejection |
 | `pi-coding-agent/src/core/{sdk,settings_manager,session_manager}.rs` | canonical defaults; delete `/` fallback and preserve native error through SettingsFailure/SessionManagerError |
 | `pi-coding-agent/src/utils/executable.rs` | canonical executable-lookup cwd |
 | `pi-coding-agent/src/cli/startup_ui.rs` | delete `.` fallback; canonical startup-theme cwd |

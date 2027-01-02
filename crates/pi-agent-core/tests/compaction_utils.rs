@@ -1,8 +1,5 @@
-use indexmap::IndexSet;
-use pi_agent_core::agent::AgentMessage;
 use pi_agent_core::harness::compaction::utils::{
-    FileOperations, compute_file_lists, create_file_ops, extract_file_ops_from_message, format_file_operations,
-    serialize_conversation,
+    format_file_operations, serialize_conversation_with_arguments, truncate_summary_head,
 };
 use pi_ai::types::{
     AssistantContent, AssistantMessage, Message, StopReason, TextContent, TextOrImageContent, ToolCall,
@@ -41,113 +38,6 @@ fn tool_result(text: &str, details: Option<Value>) -> Message {
     })
 }
 
-fn tool_call(name: &str, arguments: Value) -> AgentMessage {
-    let mut message = AssistantMessage::empty("anthropic-messages", "anthropic", "claude-sonnet-4-5", 1.0);
-    message.content = vec![AssistantContent::ToolCall(ToolCall::new(
-        "call-1",
-        name,
-        arguments
-            .as_object()
-            .cloned()
-            .expect("arguments must be an object")
-            .into_iter()
-            .collect::<pi_js_compat::js_json::JsObject>(),
-    ))];
-    message.stop_reason = StopReason::ToolUse;
-    AgentMessage::Assistant(Box::new(message))
-}
-
-#[test]
-fn creates_empty_file_operations() {
-    let file_ops = create_file_ops();
-
-    assert!(file_ops.read.is_empty());
-    assert!(file_ops.written.is_empty());
-    assert!(file_ops.edited.is_empty());
-}
-
-#[test]
-fn extracts_read_write_and_edit_paths_from_tool_calls() {
-    let mut file_ops = create_file_ops();
-    extract_file_ops_from_message(&tool_call("read", json!({"path": "a.ts"})), &mut file_ops);
-    extract_file_ops_from_message(&tool_call("write", json!({"path": "b.ts"})), &mut file_ops);
-    extract_file_ops_from_message(&tool_call("edit", json!({"path": "c.ts"})), &mut file_ops);
-
-    assert_eq!(file_ops.read, IndexSet::from([JsString::from("a.ts")]));
-    assert_eq!(file_ops.written, IndexSet::from([JsString::from("b.ts")]));
-    assert_eq!(file_ops.edited, IndexSet::from([JsString::from("c.ts")]));
-}
-
-#[test]
-fn ignores_non_matching_tool_calls_and_messages() {
-    let mut file_ops = create_file_ops();
-    extract_file_ops_from_message(&tool_call("bash", json!({"path": "a.ts"})), &mut file_ops);
-    extract_file_ops_from_message(&tool_call("read", json!({"file": "a.ts"})), &mut file_ops);
-    extract_file_ops_from_message(&tool_call("read", json!({"path": 5})), &mut file_ops);
-    extract_file_ops_from_message(&AgentMessage::from(user("hi")), &mut file_ops);
-    extract_file_ops_from_message(&AgentMessage::from(tool_result("x", None)), &mut file_ops);
-
-    assert!(file_ops.read.is_empty());
-    assert!(file_ops.written.is_empty());
-    assert!(file_ops.edited.is_empty());
-}
-
-#[test]
-fn accumulates_multiple_tool_calls_in_one_message() {
-    let mut message = AssistantMessage::empty("anthropic-messages", "anthropic", "claude-sonnet-4-5", 1.0);
-    message.content = vec![
-        AssistantContent::ToolCall(ToolCall::new(
-            "call-1",
-            "read",
-            Map::from_iter([(JsString::from("path"), json!("a.ts"))])
-                .into_iter()
-                .collect::<pi_js_compat::js_json::JsObject>(),
-        )),
-        AssistantContent::ToolCall(ToolCall::new(
-            "call-2",
-            "read",
-            Map::from_iter([(JsString::from("path"), json!("b.ts"))])
-                .into_iter()
-                .collect::<pi_js_compat::js_json::JsObject>(),
-        )),
-        AssistantContent::Text(TextContent::new("done")),
-    ];
-    let mut file_ops = create_file_ops();
-    extract_file_ops_from_message(&AgentMessage::Assistant(Box::new(message)), &mut file_ops);
-
-    assert_eq!(
-        file_ops.read,
-        IndexSet::from([JsString::from("a.ts"), JsString::from("b.ts")])
-    );
-}
-
-#[test]
-fn computes_sorted_read_only_and_modified_lists() {
-    let mut file_ops = FileOperations::default();
-    file_ops.read.extend([
-        JsString::from("z.ts"),
-        JsString::from("a.ts"),
-        JsString::from("shared.ts"),
-    ]);
-    file_ops.written.insert(JsString::from("shared.ts"));
-    file_ops.edited.extend([JsString::from("m.ts"), JsString::from("b.ts")]);
-
-    let lists = compute_file_lists(&file_ops);
-    assert_eq!(lists.read_files, ["a.ts", "z.ts"]);
-    assert_eq!(lists.modified_files, ["b.ts", "m.ts", "shared.ts"]);
-}
-
-#[test]
-fn sorts_file_lists_by_utf16_code_unit_order() {
-    let mut file_ops = FileOperations::default();
-    file_ops
-        .read
-        .extend([JsString::from("\u{e000}.ts"), JsString::from("😀.ts")]);
-
-    let lists = compute_file_lists(&file_ops);
-    assert_eq!(lists.read_files, ["😀.ts", "\u{e000}.ts"]);
-}
-
 #[test]
 fn formats_file_operation_sections() {
     assert_eq!(format_file_operations(&[], &[]), "");
@@ -155,6 +45,14 @@ fn formats_file_operation_sections() {
         format_file_operations(&[JsString::from("a.ts")], &[JsString::from("b.ts")]),
         "\n\n<read-files>\na.ts\n</read-files>\n\n<modified-files>\nb.ts\n</modified-files>"
     );
+}
+
+fn serialize_conversation(messages: &[Message]) -> JsString {
+    serialize_conversation_with_arguments(
+        messages,
+        &|argument| JsString::from(json::stringify_lossless(argument)),
+        truncate_summary_head,
+    )
 }
 
 #[test]
