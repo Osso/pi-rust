@@ -74,15 +74,21 @@ impl<T: FormatArgument + ?Sized> FormatArgument for &T {
 
 #[doc(hidden)]
 pub fn format_template<const N: usize>(template: &str, arguments: [JsString; N]) -> JsString {
-    let mut arguments = arguments.into_iter();
-    let mut output = JsString::default();
+    let length = template.len() + arguments.iter().map(JsString::len).sum::<usize>();
+    let mut arguments = arguments.iter();
+    let mut output = Vec::with_capacity(length);
     for (index, piece) in template.split("{}").enumerate() {
         if index > 0 {
-            output.push_str(arguments.next().expect("placeholder count is checked at compile time"));
+            output.extend_from_slice(
+                arguments
+                    .next()
+                    .expect("placeholder count is checked at compile time")
+                    .units(),
+            );
         }
-        output.push_str(piece);
+        output.extend(piece.encode_utf16());
     }
-    output
+    JsString::from_utf16(output)
 }
 
 /// Builds a [`JsString`] from a template whose `{}` placeholders take

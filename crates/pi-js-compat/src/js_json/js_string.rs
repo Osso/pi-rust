@@ -38,7 +38,12 @@ impl JsString {
     }
 
     pub fn push_str(&mut self, text: impl Into<Self>) {
-        self.units_mut().extend_from_slice(text.into().units());
+        let text = text.into();
+        match Arc::get_mut(&mut self.0) {
+            Some(units) => units.extend_from_slice(text.units()),
+            // `make_mut` would copy without room for `text`, then copy again into a buffer of twice the size.
+            None => *self = Self::from_utf16([self.units(), text.units()].concat()),
+        }
     }
 
     pub fn push_unit(&mut self, unit: u16) {
@@ -507,6 +512,7 @@ mod join_tests {
         let mut changed = original.clone();
         assert_eq!(original.units().as_ptr(), changed.units().as_ptr());
         changed.push_str("!");
+        assert_eq!(changed.0.capacity(), 7);
         assert_eq!((original, changed), ("prompt".into(), "prompt!".into()));
     }
 
