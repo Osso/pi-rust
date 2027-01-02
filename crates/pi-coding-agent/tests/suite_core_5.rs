@@ -34,8 +34,6 @@ pub mod terminal_current_directory;
 pub mod terminal_outbox_delivery;
 #[path = "test_isolation.rs"]
 pub mod test_isolation;
-#[path = "thinking_level_validator.rs"]
-pub mod thinking_level_validator;
 #[path = "usage_totals.rs"]
 pub mod usage_totals;
 #[path = "windows_self_update.rs"]

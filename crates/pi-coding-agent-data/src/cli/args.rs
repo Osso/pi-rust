@@ -14,12 +14,6 @@ const VALID_THINKING_LEVELS: [ThinkingLevel; 8] = ThinkingLevel::ALL;
 /// Rendering pads every line to the width, so larger values only exhaust memory.
 const MAX_EXPORT_COLUMNS: u64 = 10_000;
 
-pub fn is_valid_thinking_level(level: &str) -> bool {
-    VALID_THINKING_LEVELS
-        .iter()
-        .any(|valid_level| valid_level.as_str() == level)
-}
-
 pub fn parse_thinking_level(level: &str) -> Option<ThinkingLevel> {
     ThinkingLevel::parse(level)
 }

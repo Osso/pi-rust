@@ -16,7 +16,7 @@ SELECTIONS = {
         "pi-coding-agent": {
             "config_value_status": "",
             "suite_core_1": "config_value_references defaults agent_core_fuzzy_match_result",
-            "suite_core_5": "source_info thinking_level_validator skill_block",
+            "suite_core_5": "source_info skill_block",
             "suite_modes": "rpc_jsonl cli_mode",
             "suite_session_1": "session_tool_output_constants current_session_version",
             "suite_tool_data": (
