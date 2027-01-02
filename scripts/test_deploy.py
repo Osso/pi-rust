@@ -108,6 +108,7 @@ class BrokerWaitTest(unittest.TestCase):
             (self.bin / name).symlink_to(shutil.which(name))
         self.stub("du", f"echo '{gigabytes * 1024 * 1024}\t'\"$2\"")
         self.stub("cargo", "exit 7")
+        self.stub("git", "[ \"$1\" = status ] || echo rev")
         with (repo / "target/debug/.cargo-lock").open("w") as lock:
             if build_running:
                 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -129,6 +130,39 @@ class BrokerWaitTest(unittest.TestCase):
 
     def test_deploy_keeps_the_debug_cache_of_a_running_build(self):
         self.assertTrue(self.deploy_with_debug_cache(16, build_running=True))
+
+    def deploy_repository(self, build):
+        """Runs a broker deploy of a real repository with one commit; `build` replaces cargo."""
+        repo = self.home / "repo"
+        repo.mkdir()
+        shutil.copy(ROOT / "deploy.sh", repo / "deploy.sh")
+        (repo / "source.rs").write_text("committed")
+        git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "first"]):
+            subprocess.run([*git, *args], check=True)
+        self.stub("cargo", build)
+        return repo, lambda: subprocess.run(
+            [repo / "deploy.sh", "--broker"],
+            env=dict(os.environ, HOME=str(self.home), PATH=f"{self.bin}:{os.environ['PATH']}"),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_deploy_refuses_uncommitted_source_before_the_build(self):
+        repo, deploy = self.deploy_repository('touch "$HOME/built"')
+        (repo / "source.rs").write_text("edited")
+        result = deploy()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("source.rs", result.stderr)
+        self.assertFalse((self.home / "built").exists())
+
+    def test_deploy_refuses_source_that_changed_during_the_build(self):
+        _, deploy = self.deploy_repository("echo edited > source.rs")
+        result = deploy()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("changed during the build", result.stderr)
+        self.assertFalse((self.home / ".deploy").exists())
 
     def test_wait_for_delayed_aso_receipt_without_submitting(self):
         broker = self.home / ".deploy-aso"

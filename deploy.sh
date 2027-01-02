@@ -23,10 +23,22 @@ delete_large_debug_cache() {
     fi
 }
 
+# The build reads the working tree, and the request names only a commit. On 2027-01-02 an edit during
+# the build went live before its commit and CI.
+require_committed_tree() {
+    changes=$(git status --porcelain --untracked-files=no)
+    if [ -n "$changes" ] || [ "$(git rev-parse HEAD)" != "$1" ]; then
+        printf '%s\n' "$2 Commit the changes, then deploy again." "$changes" >&2
+        exit 1
+    fi
+}
+
 submit_broker_deploy() {
     mode=$1
     deploy=$2
     cd "$(dirname "$0")"
+    rev=$(git rev-parse HEAD)
+    require_committed_tree "$rev" "The working tree is not committed; nothing was built."
     delete_large_debug_cache
     # Test environments set CARGO_BUILD_JOBS=1; a serial release build takes over 20 minutes.
     load() { cut -d' ' -f1-3 /proc/loadavg; }
@@ -37,10 +49,10 @@ submit_broker_deploy() {
     env -u CARGO_BUILD_JOBS CARGO_INCREMENTAL=1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
         cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
     echo "Load after the build: $(load); build $(($(date +%s) - build_start)) s"
+    require_committed_tree "$rev" "The source changed during the build; nothing was deployed."
     mkdir -p "$deploy"
     install -m 755 target/release/pi "$deploy/.pi.tmp"
     mv -fT "$deploy/.pi.tmp" "$deploy/pi"
-    rev=$(git rev-parse HEAD)
     sha=$(sha256sum "$deploy/pi" | cut -d' ' -f1)
     rm -f "$deploy/result.json"
     printf '{"rev":"%s","sha256":"%s"}\n' "$rev" "$sha" >"$deploy/.request.tmp"
