@@ -85,7 +85,7 @@ async fn sandbox_prompt_says_registered_user_skills_are_read_only() {
         .await
         .unwrap();
     let expected = format!(
-        "Base system prompt\n\nCurrent working directory: {cwd} (Linux bubblewrap sandbox, profile read-only; HOME is fake, only runtime paths plus workspace are mounted by default; file tools cannot use /tmp, and commands get an empty /tmp for each call; read can open registered user skill files and the \"Full output\" files of tool results read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)"
+        "Base system prompt\n\nCurrent working directory: {cwd} (Linux bubblewrap sandbox, profile read-only; HOME is fake, only runtime paths plus workspace are mounted by default; file tools cannot use /tmp, and commands get an empty /tmp for each call; read can open registered user skill files and the \"Full output\" files and job logs of tool results read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)"
     );
     assert_eq!(result.system_prompt.unwrap().to_utf8().unwrap(), expected);
 }

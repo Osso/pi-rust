@@ -48,6 +48,7 @@ fn register_operation_tool(
 
 fn create_sandboxed_read_tool_definition(
     extension_api: &ExtensionApi,
+    ctx: &ExtensionContext,
     cwd: &JsString,
     params: SandboxParams,
     tool_params: &Value,
@@ -55,7 +56,7 @@ fn create_sandboxed_read_tool_definition(
     let external_file = if let Some(path) = tool_params.get("path").and_then(Value::as_string) {
         let requested_path = resolve_to_cwd(path, cwd).map_err(|error| HandlerError::new(error.message().clone()))?;
         let commands = extension_api.get_commands()?;
-        find_readable_external_file(&commands, &requested_path, cwd)?
+        find_readable_external_file(&commands, &session_job_directories(ctx)?, &requested_path, cwd)?
     } else {
         None
     };
@@ -74,8 +75,8 @@ fn register_sandboxed_read_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Re
         pi,
         create_read_tool_definition(&runtime.local_cwd, ReadToolOptions::default()),
         runtime,
-        Arc::new(move |_ctx, cwd, sandbox, tool_params| match sandbox {
-            Some(params) => create_sandboxed_read_tool_definition(&extension_api, cwd, params, tool_params),
+        Arc::new(move |ctx, cwd, sandbox, tool_params| match sandbox {
+            Some(params) => create_sandboxed_read_tool_definition(&extension_api, ctx, cwd, params, tool_params),
             None => Ok(create_read_tool_definition(cwd, ReadToolOptions::default())),
         }),
     )

@@ -200,7 +200,7 @@ async fn registered_user_skill_is_readable_under_another_path_of_its_file() {
     .unwrap();
     let commands = [user_skill_command(&path("registered.md"))];
 
-    let skill = find_readable_external_file(&commands, &path("second.md"), &path("home"))
+    let skill = find_readable_external_file(&commands, &[], &path("second.md"), &path("home"))
         .unwrap()
         .expect("the skill is registered under its other path");
     let mut payload = sandbox_read_path_payload(&path("second.md"), Some(&skill));
@@ -209,6 +209,37 @@ async fn registered_user_skill_is_readable_under_another_path_of_its_file() {
         run_operation_json("readText", &Value::Object(payload)).await.unwrap(),
         json!({"text": "skill content"})
     );
+}
+
+#[test]
+fn only_the_logs_of_jobs_of_this_session_are_readable() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| JsString::from(directory.path().join(name).to_str().unwrap());
+    for name in [
+        "workspace",
+        "agent/detached-jobs/own/bash_1",
+        "agent/detached-jobs/other/bash_2",
+    ] {
+        std::fs::create_dir_all(directory.path().join(name)).unwrap();
+    }
+    for name in [
+        "own/bash_1/output.log",
+        "own/bash_1/launch.json",
+        "other/bash_2/output.log",
+    ] {
+        std::fs::write(directory.path().join("agent/detached-jobs").join(name), "text").unwrap();
+    }
+    let jobs = [detached_job_artifact_root(&path("agent"), &path("sessions/own.jsonl")).unwrap()];
+    let readable = |name: &str| {
+        let file = path(&format!("agent/detached-jobs/{name}"));
+        find_readable_external_file(&[], &jobs, &file, &path("workspace"))
+            .unwrap()
+            .is_some()
+    };
+    assert!(readable("own/bash_1/output.log"));
+    assert!(!readable("own/bash_1/launch.json"));
+    assert!(!readable("own/bash_3/output.log"));
+    assert!(!readable("other/bash_2/output.log"));
 }
 
 #[tokio::test]
@@ -231,7 +262,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let workspace = JsString::from(workspace.to_str().unwrap());
     let commands = vec![user_skill_command(&requested_skill_path)];
 
-    let skill = find_readable_external_file(&commands, &requested_skill_path, &workspace)
+    let skill = find_readable_external_file(&commands, &[], &requested_skill_path, &workspace)
         .unwrap()
         .unwrap();
     let worker_payload = sandbox_read_path_payload(&requested_skill_path, Some(&skill));
@@ -270,7 +301,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
 
     let requested_sibling_path = JsString::from(user_skill_dir.join("notes.md").to_str().unwrap());
     assert!(
-        find_readable_external_file(&commands, &requested_sibling_path, &workspace)
+        find_readable_external_file(&commands, &[], &requested_sibling_path, &workspace)
             .unwrap()
             .is_none()
     );

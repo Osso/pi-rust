@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use crate::utils::child_process::node_spawn_error_message;
-use crate::utils::paths::{is_same_existing_file, node_dirname, process_cwd};
+use crate::utils::paths::{is_same_existing_file, node_basename, node_dirname, process_cwd};
 use pi_agent_core::AgentToolResult;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
@@ -20,6 +20,7 @@ use pi_js_compat::{
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+use crate::core::detached_job_runner::detached_job_artifact_root;
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
     BoxFuture, ExtensionApi, ExtensionContext, HandlerError, NotifyType, SlashCommandInfo, SlashCommandSource,
@@ -119,10 +120,11 @@ struct ExternalFile {
 }
 
 /// The file outside the workspace that `read` may open: a registered user skill, or a file to which Pi
-/// saved the full output of a tool call. A skill can have several paths, for example bind mounts of one
+/// saved the output of a tool call or of a job of this session. A skill can have several paths, for example bind mounts of one
 /// folder; instructions may name any of them.
 fn find_readable_external_file(
     commands: &[SlashCommandInfo],
+    job_directories: &[JsString],
     requested_path: &JsString,
     cwd: &JsString,
 ) -> Result<Option<ExternalFile>, HandlerError> {
@@ -131,7 +133,7 @@ fn find_readable_external_file(
             && command.source_info.scope == SourceScope::User
             && is_same_existing_file(&command.source_info.path, requested_path)
     });
-    if !is_registered && !is_full_output_file(requested_path) {
+    if !is_registered && !is_full_output_file(requested_path) && !is_job_log(requested_path, job_directories) {
         return Ok(None);
     }
     let Some(real_path) = find_external_real_path(requested_path, cwd)? else {
@@ -141,6 +143,27 @@ fn find_readable_external_file(
         path: requested_path.clone(),
         real_path,
     }))
+}
+
+/// Where the background jobs of this session have their folders: `bash` uses the agent directory, Pyrun the
+/// directory of the session file.
+fn session_job_directories(ctx: &ExtensionContext) -> Result<Vec<JsString>, HandlerError> {
+    let Some(session_file) = ctx.session_manager()?.get_session_file() else {
+        return Ok(Vec::new());
+    };
+    let agent_directory = crate::config::get_agent_dir().map_err(|error| HandlerError::new(error.to_string()))?;
+    [agent_directory, node_dirname(&session_file)]
+        .iter()
+        .map(|root| detached_job_artifact_root(root, &session_file))
+        .collect::<Result<_, _>>()
+        .map_err(|error| HandlerError::new(error.to_string()))
+}
+
+fn is_job_log(path: &JsString, job_directories: &[JsString]) -> bool {
+    let job_directory = node_dirname(path);
+    node_basename(path) == "output.log"
+        && job_directories.contains(&node_dirname(&job_directory))
+        && std::fs::symlink_metadata(encode_node_utf8(path)).is_ok_and(|metadata| metadata.is_file())
 }
 
 /// The random name protects the files of other sessions. A sandboxed command has its own `/tmp`, so it
@@ -342,7 +365,7 @@ fn register_before_agent_start_handler(pi: &ExtensionApi) -> Result<(), String> 
 
 fn sandbox_prompt_line(cwd: &JsString, profile: BwrapSandboxProfile) -> JsString {
     js_format!(
-        "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; file tools cannot use /tmp, and commands get an empty /tmp for each call; read can open registered user skill files and the \"Full output\" files of tool results read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
+        "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; file tools cannot use /tmp, and commands get an empty /tmp for each call; read can open registered user skill files and the \"Full output\" files and job logs of tool results read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
         cwd,
         profile.label()
     )

@@ -451,8 +451,11 @@ impl DetachedJobLifecycleController {
     }
 }
 
-/// `detachedJobArtifactRoot`.
-fn detached_job_artifact_root(artifact_root: &JsString, session_path: &JsString) -> Result<JsString, DetachedJobError> {
+/// The directory with one folder per job of a session.
+pub fn detached_job_artifact_root(
+    artifact_root: &JsString,
+    session_path: &JsString,
+) -> Result<JsString, DetachedJobError> {
     let session_file_name = node_basename(session_path);
     let extension = node_extname(&session_file_name);
     let session_name = session_file_name.slice(0, session_file_name.len() - extension.len());
