@@ -418,13 +418,13 @@ async fn approval_timeout_replies_timeout_and_keeps_the_question_for_the_next_re
     let mut broker = fixture.ask(command.child.id(), command.start, 1).await;
     let question = fixture.wait_listed(1).await.remove(0);
     assert_eq!(reply_line(&mut broker).await, Some(json!({"status":"timeout"})));
-    assert_eq!(fixture.listed().await, [question.clone()]);
+    assert_eq!(fixture.listed().await, std::slice::from_ref(&question));
 
     let mut retry = fixture.ask(command.child.id(), command.start, 60).await;
     fixture.wait_pending(&command, true).await;
     assert_eq!(
         fixture.listed().await,
-        [question.clone()],
+        std::slice::from_ref(&question),
         "the retry shows no second question"
     );
     fixture.answer(&question, json!({"answers":{TEXT:"Allow once"}})).await;
