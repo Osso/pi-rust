@@ -438,11 +438,7 @@ async fn send_agent_message_rejects_child_blocked_on_ask_questions_and_allows_no
     assert_eq!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().len(), 1);
 }
 
-#[tokio::test]
-async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delivery() {
-    let test = test_dir();
-    let store = store_with_persistence(&test);
-    let child = seed_child(&store, &test, "child", "saved-session");
+fn record_saved_session(test: &TestDir) -> JsString {
     let session_path = JsString::from("/tmp/saved-session.jsonl");
     let created_at = pi_coding_agent::utils::iso_time::now_iso_string();
     let session_metadata = json!({
@@ -456,6 +452,15 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
     });
     let session_metadata = pi_js_compat::js_json::from_value(&session_metadata).unwrap();
     write_session_metadata(&test.control_db_path, &session_metadata).unwrap();
+    session_path
+}
+
+#[tokio::test]
+async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delivery() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child(&store, &test, "child", "saved-session");
+    let session_path = record_saved_session(&test);
 
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let offline_body = JsString::from("Queue for offline main thread");
@@ -809,4 +814,32 @@ async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_d
             pi_coding_agent::core::multi_agent_store::MailboxMessageStatus::Pending
         );
     }
+}
+
+#[tokio::test]
+async fn mail_to_an_agent_of_another_session_names_the_main_as_the_address() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    record_saved_session(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let reply = SendAgentMessageParams {
+        file_refs: None,
+        message: "the answer".into(),
+        thread_id: None,
+        to_agent_id: "agent_14673".into(),
+        to_session_id: Some("saved-session".into()),
+        to_host: None,
+    };
+    let refused = send_agent_message(&store, &reply, Some(&ctx), None)
+        .await
+        .expect("send result");
+    assert_eq!(refused.is_error, Some(true));
+    let text = text(&refused).to_utf8_lossy();
+    assert!(
+        text.ends_with(
+            "only the main agent of another session receives mail; use toAgentId \"main\" with toSessionId \
+             \"saved-session\" and name agent_14673 in the message"
+        ),
+        "{text}"
+    );
 }

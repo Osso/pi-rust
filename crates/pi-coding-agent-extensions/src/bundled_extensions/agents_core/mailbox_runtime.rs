@@ -305,7 +305,15 @@ fn mailbox_send_failure_result(
     sender_id: &JsString,
     params: &SendAgentMessageParams,
 ) -> AgentToolResult {
-    let error = mailbox_error_name(failure);
+    use crate::core::multi_agent_store::MailboxMessageCommandResult;
+    let error = match (failure, params.to_session_id.as_ref()) {
+        (MailboxMessageCommandResult::TargetNotFound { .. }, Some(session)) => js_format!(
+            "only the main agent of another session receives mail; use toAgentId \"main\" with toSessionId \"{}\" and name {} in the message",
+            session,
+            params.to_agent_id
+        ),
+        _ => mailbox_error_name(failure).into(),
+    };
     let current = mailbox_error_current(failure).unwrap_or_else(|| empty_agent(sender_id));
     error_tool_result(
         js_format!(
