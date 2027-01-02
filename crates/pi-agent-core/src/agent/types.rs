@@ -56,10 +56,6 @@ impl AgentError {
         self
     }
 
-    pub fn into_original(self) -> Arc<dyn std::error::Error + Send + Sync> {
-        self.original.clone().unwrap_or_else(|| Arc::new(self))
-    }
-
     pub fn message(&self) -> &JsString {
         &self.message
     }

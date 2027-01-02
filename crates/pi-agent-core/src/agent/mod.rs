@@ -8,7 +8,7 @@ mod tool_result_cap;
 pub mod types;
 
 pub use agent_loop::{
-    AgentEventSink, AgentEventStream, agent_loop, agent_loop_continue, restored_pending_tool_message, run_agent_loop,
+    AgentEventSink, agent_loop, agent_loop_continue, restored_pending_tool_message, run_agent_loop,
     run_agent_loop_continue,
 };
 pub use runtime::{

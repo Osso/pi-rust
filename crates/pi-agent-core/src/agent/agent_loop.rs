@@ -733,6 +733,3 @@ async fn await_with_abort<T>(future: impl Future<Output = T>, signal: Option<&Ab
 fn now_ms_f64() -> f64 {
     pi_ai::request::now_millis() as f64
 }
-
-/// Event stream type produced by [`agent_loop`] and [`agent_loop_continue`].
-pub type AgentEventStream = EventStream<AgentEvent, Vec<AgentMessage>>;
