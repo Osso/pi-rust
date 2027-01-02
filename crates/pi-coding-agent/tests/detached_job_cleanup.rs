@@ -4,7 +4,9 @@ use std::fs;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pi_coding_agent::core::detached_job_cleanup::{DetachedJobCleanupOptions, cleanup_detached_job_artifacts};
+use pi_coding_agent::core::detached_job_cleanup::{
+    DetachedJobCleanupOptions, cleanup_detached_job_artifacts, start_detached_job_artifact_cleanup,
+};
 use pi_coding_agent::core::session_control_db::{
     WritableSessionMetadata, bootstrap_multi_agent_agent, write_session_metadata,
 };
@@ -829,4 +831,32 @@ fn a_deletion_that_a_process_exit_interrupted_is_finished_by_the_next_cleanup() 
         in_use.exists(),
         "a directory that a live process uses gets its name back"
     );
+}
+
+#[tokio::test]
+async fn a_second_cleanup_within_ten_minutes_does_not_read_the_job_directories_again() {
+    let fixture = fixture();
+    let expired = fixture_system_now() - Duration::from_secs(25 * 60 * 60);
+    let add_expired_job = |job_id| {
+        let job = create_foreground_artifact(std::path::Path::new(&fixture.root), job_id, None, None);
+        backdate_tree(&job, expired);
+        job
+    };
+    let start = || {
+        start_detached_job_artifact_cleanup(
+            &fixture.control_db_path.as_str().into(),
+            Some(&fixture.root.as_str().into()),
+            Some(now_millis()),
+        )
+        .expect("start cleanup")
+    };
+
+    let first = add_expired_job("bash_1");
+    // The receiver resolves when the cleanup thread drops its sender.
+    let _ = start().await;
+    assert!(!first.exists());
+
+    let second = add_expired_job("bash_2");
+    let _ = start().await;
+    assert!(second.exists());
 }

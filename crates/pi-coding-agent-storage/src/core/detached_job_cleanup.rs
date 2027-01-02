@@ -1,11 +1,11 @@
 //! Detached artifact cleanup (`core/detached-job-cleanup.ts`).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::node_fs::{exists_sync, node_fs_error};
@@ -29,6 +29,8 @@ use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join, 
 
 const DETACHED_ARTIFACT_MAX_AGE_MS: f64 = (24 * 60 * 60 * 1_000) as f64;
 const DETACHED_ARTIFACT_MAX_BYTES: f64 = (2_u64 * 1024 * 1024 * 1024) as f64;
+/// Every finished background job asks for a cleanup, and each one reads all job directories.
+const MIN_CLEANUP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 const ALL_TERMINAL_AGENTS_CUTOFF: &str = "9999-12-31T23:59:59.999Z";
 const DETACHED_OUTPUT_LABELS: [&str; 2] = ["Bash output", "Pyrun output"];
 const FOREGROUND_COMPLETION_MARKER: &str = "foreground-completed";
@@ -148,11 +150,11 @@ fn delete_released_terminal_rows(
         .map_err(|error| pi_ai::request::CallbackError::new(error.message().clone()))
 }
 
-/// Control databases whose cleanup runs in this process.
-static RUNNING_CLEANUPS: Mutex<BTreeSet<JsString>> = Mutex::new(BTreeSet::new());
+/// When the last cleanup of each control database ended in this process; `None` while it runs.
+static CLEANUPS: Mutex<BTreeMap<JsString, Option<Instant>>> = Mutex::new(BTreeMap::new());
 
 /// Runs the cleanup on its own thread, because a large backlog takes minutes. A call while this
-/// process already cleans up for `control_db_path` starts nothing. The receiver resolves when the
+/// process already cleans up for `control_db_path`, or did so in the last 10 minutes, starts nothing. The receiver resolves when the
 /// started cleanup ends. The process can exit at any time: the next cleanup continues.
 pub fn start_detached_job_artifact_cleanup(
     control_db_path: &JsString,
@@ -165,7 +167,7 @@ pub fn start_detached_job_artifact_cleanup(
         None => crate::config::get_agent_dir()?,
     };
     let (finished, on_finished) = oneshot::channel();
-    if !lock_running_cleanups().insert(control_db_path.clone()) {
+    if !claim_cleanup(control_db_path) {
         return Ok(on_finished);
     }
     let control_db_path = control_db_path.clone();
@@ -181,12 +183,23 @@ struct RunningCleanup(JsString);
 
 impl Drop for RunningCleanup {
     fn drop(&mut self) {
-        lock_running_cleanups().remove(&self.0);
+        lock_cleanups().insert(self.0.clone(), Some(Instant::now()));
     }
 }
 
-fn lock_running_cleanups() -> MutexGuard<'static, BTreeSet<JsString>> {
-    RUNNING_CLEANUPS.lock().unwrap_or_else(PoisonError::into_inner)
+fn claim_cleanup(control_db_path: &JsString) -> bool {
+    let mut cleanups = lock_cleanups();
+    let is_due = cleanups
+        .get(control_db_path)
+        .is_none_or(|ended_at| ended_at.is_some_and(|ended_at| ended_at.elapsed() >= MIN_CLEANUP_INTERVAL));
+    if is_due {
+        cleanups.insert(control_db_path.clone(), None);
+    }
+    is_due
+}
+
+fn lock_cleanups() -> MutexGuard<'static, BTreeMap<JsString, Option<Instant>>> {
+    CLEANUPS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn clean_up_and_log(control_db_path: &JsString, artifact_root: JsString, now: Option<f64>) {
