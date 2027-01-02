@@ -95,7 +95,7 @@ fn is_successful_parent_report(details: Option<&JsValue>) -> bool {
     )
 }
 
-const FOREMAN_GUIDELINE: &str = "You are a foreman. The parent's spawn prompt is your goal, including its scope, completion criteria and verification. Within that scope you may push, merge, deploy and restart services. You may spawn any type except foreman. Keep working while you can. Use end_turn to wait for child results or mail. When complete or blocked, send evidence or the blocker via contact_parent and call end_turn as the last call of the same response. Only the parent can finish your assignment with close_agent.";
+const FOREMAN_GUIDELINE: &str = "You are a foreman. The parent's spawn prompt is your goal, including its scope, completion criteria and verification. Within that scope you may push, merge, deploy and restart services. You may spawn any type except foreman. Keep working while you can. To wait for a job or a child, put wait_agent in the same response as the call that starts it; a separate wait_agent or end_turn costs one more request. With nothing running, wait for mail with end_turn. When complete or blocked, send evidence or the blocker via contact_parent and call end_turn as the last call of the same response. Only the parent can finish your assignment with close_agent.";
 
 pub fn create_foreman_end_turn_tool_definition() -> ToolDefinition {
     let mut definition = checked_end_turn(

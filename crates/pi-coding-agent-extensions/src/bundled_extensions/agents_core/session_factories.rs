@@ -329,8 +329,6 @@ fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
             &"restart_self",
             &"resume_session",
         ])
-        // A foreman ends its turn to wait: its jobs continue and their mail starts its next turn.
-        .chain((agent.agent_type == "foreman").then_some(&"wait_agent"))
         // Only foremen own work long enough to need recurring prompts and broadcasts.
         .chain(
             ["loop", "channel_post"]

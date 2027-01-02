@@ -311,15 +311,10 @@ async fn foreman_receives_goal_and_parent_reporting_guidance_and_tools_to_manage
         assert!(!excluded.iter().any(|tool| tool == name));
         assert!(allowed.iter().any(|tool| tool == name));
     }
-    for name in ["loop", "channel_post"] {
+    for name in ["loop", "channel_post", "wait_agent"] {
         assert!(!excluded.iter().any(|tool| tool == name));
     }
-    for name in [
-        "answer_user_question",
-        "attach_session_agent",
-        "manage_goal",
-        "wait_agent",
-    ] {
+    for name in ["answer_user_question", "attach_session_agent", "manage_goal"] {
         assert!(excluded.iter().any(|tool| tool == name));
     }
     let end = options
