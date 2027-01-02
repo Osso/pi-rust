@@ -1,6 +1,6 @@
 # Agent core API
 
-Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
+Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,node,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`. `Agent::restored_pending_tool_calls` returns just the unanswered calls in the same order. Selecting calls for child recovery must not copy earlier messages or unrelated text in the final assistant message.
 - `Agent::last_user_timestamp` returns the timestamp of the last user message in transcript order, or `None` if there is no user message. Blocked-turn mailbox wakes use this lookup without copying message payloads.
@@ -15,12 +15,9 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
 - Low-level steering/follow-up queue callbacks may reject. Propagate the original error at the queue poll, without fabricating assistant or agent-end events; harness queue drains restore removed messages when their queue-update hook rejects.
 - During its first poll a tool may call `require_tool_abort_confirmation()` to keep its terminal result authoritative, even if an abort has already arrived. Only that call waits; siblings keep their own abort behavior. [Adopted Bash jobs](agent-session-detached-tools.md) use this rule. Test: `agent_loop::part_4::an_abort_before_the_first_tool_poll_waits_for_required_confirmation`.
 - Aborting a run does not cancel a tool future that ignores the signal. It continues on Tokio until completion or runtime shutdown; late results and updates are ignored. Task panics are consumed and logged by an observer after abort.
-- Proxy request options use the frozen whitelist; omit old-only sampling parameters.
-- Proxy cancellation interrupts a pending body read; empty error text or a failing non-2xx body read keeps the status-based error message.
 - Empty assistant error text does not populate state.errorMessage. Null after-hook details retain executed details under the source's nullish-coalescing rule; the Option<Value> representation is unchanged.
 - After-tool overrides rebuild the result payload without retaining the original `isError` hint; the finalized error flag remains separate.
 - Stop hooks receive turn context only, not an additional abort signal.
-- Proxy `toolcall_end` carries only `contentIndex`; finalize the tool call reconstructed from start/delta events, ignoring extra end-event fields.
 
 - Agent constructor exposes onPayload/onResponse/onRetry rather than an unrestricted stream-options bag. Mutable provider functions, callbacks, budgets and retry cap use Rust setters; each run snapshots provider configuration. Existing prepareNextTurn wrappers read the current hook after turn listeners, preserving context-hook precedence.
 - Agent listeners use live set iteration and deduplicate identical listeners. Await each listener; log rejection and continue without failing the run. Low-level event sinks still propagate rejection.
@@ -48,13 +45,6 @@ Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{a
 - [x] Export `prefixIgnorePattern` through the package index. Rebase nested ignore rules without changing anchoring, negation, escaped markers, or literal prefix glob characters. Test: `skill_loading::rebases_nested_ignore_patterns_without_changing_their_meaning`, with root import in `public_entrypoints`.
 - [x] Export `sliceHead` through the package index. Return the requested UTF-16 prefix without splitting a valid surrogate pair. Tests: `truncate::root_slice_head_keeps_surrogate_pairs_whole`, `truncate::truncate_line_does_not_split_a_surrogate_pair`.
 
-- [x] Proxy SSE streams process the final unterminated event line, ignore `[DONE]`, and reject
-  malformed or wrongly shaped payloads with the specified errors. Successful bodyless 204/205
-  responses report `Proxy response body is missing`; clean EOF without a `done` or `error` event
-  fails. Tests: `proxy::proxy_processes_unterminated_event_and_ignores_done_marker`,
-  `proxy::proxy_rejects_malformed_and_wrongly_shaped_sse_payloads`,
-  `proxy::proxy_reports_missing_body_for_204_and_205`,
-  `proxy::proxy_rejects_clean_eof_without_terminal_event`.
 
 ## Re-pin e731bb033 contract delta
 

@@ -52,7 +52,3 @@ path = "tests/node_env.rs"
 [[test]]
 name = "process_env_reads"
 path = "tests/process_env_reads.rs"
-
-[[test]]
-name = "proxy"
-path = "tests/proxy.rs"

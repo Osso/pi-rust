@@ -4,7 +4,7 @@ Authority: frozen `packages/agent-core/src/index.ts` at `4f9e6f8a4`, plus the `2
 
 | Frozen export group | Native public forwarding | Proof |
 |---|---|---|
-| Agent/loop/types/proxy wildcard exports | `agent::types::*`, Agent/options/hook structural records, loop/proxy entrypoints | `agent_types`, `agent`, `agent_loop`, `proxy` and direct frozen differentials; module-specific traceability |
+| Agent/loop/types wildcard exports | `agent::types::*`, Agent/options/hook structural records, loop entrypoints | `agent_types`, `agent`, `agent_loop` and direct frozen differentials; module-specific traceability |
 | Harness runtime/types wildcard exports | `harness::agent_harness::*`, `harness::types::*` | `public_entrypoints` external-crate compilation plus real filesystem calls; working harness tests/differential |
 | Explicit compaction/branch functions and constants | Explicit same-function forwards in lib.rs | `compaction`, `branch_summarization`, frozen tree-compaction differential |
 | Messages/templates/skills/system prompt wildcard exports | Corresponding native module glob forwards | Native/raw deterministic frozen differentials in each module trace; new `prefixIgnorePattern` export is asserted through the Rust root |

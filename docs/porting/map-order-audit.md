@@ -126,7 +126,6 @@ call-site type fixes required by the public type changes.
 | `src/harness/utils/shell_output.rs:30` env | `harness/utils/shell-output.ts` env record | no (process environment) | keep `HashMap` | `shell_output_capture` |
 | `src/harness/env/nodejs.rs:36,44,45,54,762,763,765,771` shell env / child pids | `harness/env/nodejs.ts` | no (env lookups, pid membership) | keep `HashMap`/`HashSet` | `harness_env` |
 | `src/agent/agent_loop.rs:242,250` completed/pending tool ids | `agent/agent-loop.ts` `Set`s | no (membership) | lookup-only `BTreeSet` | `agent_loop` |
-| `src/agent/proxy.rs:107,120` partial JSON | `agent/proxy.ts` map | no (index lookup) | lookup-only `HashMap` | `proxy` |
 | `src/jsdiff.rs:82,101` best path | jsdiff internal map | no (diagonal lookup) | lookup-only `HashMap` | `differential_*` diff tests |
 | `src/search/scanning.rs:332,421` seen session ids | `search/scanning.ts` `Set` | no (membership) | lookup-only `HashSet` | `session_search` |
 

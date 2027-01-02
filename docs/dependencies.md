@@ -139,7 +139,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `pi-ai` (path, `=0.0.0`) — supplies the message/model/context/event-stream contracts, JSON streaming parser, and (for the agent loop) tool-argument validation shared with the provider layer.
 - `getrandom = 0.4.3` (exact) — OS entropy for frozen `agent-core/harness/session/uuid.ts`; UUIDv7 implementation and tests live in agent-core. [Boundary/gap](porting/traceability/uuid.md).
 - `serde = 1.0.229` — derives the agent event, message, and tool-result wire records.
-- `serde_json = 1.0.157` (`preserve_order`) — carries JSON-shaped tool arguments/details and preserves TypeScript object insertion order in proxy request bodies.
+- `serde_json = 1.0.157` (`preserve_order`) — carries JSON-shaped tool arguments/details with insertion-order preservation.
 - `tokio = 1.53.3` (`macros`, `rt`, `sync`, `time`, `fs`, `process`, `io-util`) — runs the agent loop, event stream notifications, scripted-stream tests, and the node execution environment's async filesystem/process I/O.
 - `rustix = 1.1.5` (`process`, exact) — kills shell process groups with SIGKILL for timeout, abort, and cleanup without `unsafe` or libc.
 - Q9 moves `icu_normalizer = 2.3.0` (exact, `compiled_data`, no default features) from `pi-agent-core` to `pi-coding-agent`: NFC/NFD/NFKC/NFKD normalization belongs to the rehomed fuzzy-edit and read-path primitives. ICU4X scalar runs preserve lone-surrogate boundaries.

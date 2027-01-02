@@ -1,9 +1,9 @@
 # Slice 1: agent core API repin
 
-Verified 2026-10-21 against immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
+Verified 2026-10-21 against immutable `4f9e6f8a4`, `packages/agent-core/src/{agent-loop,agent,types,node,index}.ts`.
 Initial implementation revision: `f6ff6d9f`; callback-setter assertions strengthened at `65ba541c`. Verifier corrections are recorded below at `56ae8b4f`, integrated with master at `f1340ea5`.
 
-Module-by-module comparison: [loop](agent-loop.md), [Agent](agent.md), [types](agent-types.md), [proxy](agent-proxy.md), [node](agent-node.md), [index](agent-index.md). Requirements: [core API spec](../../specs/agent-core-api.md).
+Module-by-module comparison: [loop](agent-loop.md), [Agent](agent.md), [types](agent-types.md), [node](agent-node.md), [index](agent-index.md). Requirements: [core API spec](../../specs/agent-core-api.md).
 
 ## Native public prompt input (2026-10-22)
 
@@ -26,18 +26,17 @@ All Cargo invocations use the mandatory `.cargo/config.toml` runner, `CARGO_BUIL
 | Scope / command | Revision/scope | Result / artifact under `/tmp/pi-rust-repin-agent-core-api/` |
 |---|---|---|
 | `cargo test -p pi-agent-core --test agent --test agent_loop --test agent_repin --test differential_agent_loop` | f6ff6d9f | exit 0; 31 Agent + 41 loop + 7 repin tests; 35 frozen differential scenarios in one integration test; `green-core-final.log` |
-| `cargo test -p pi-agent-core --test proxy` | c6dbbb47 proxy behavior; later changes only its source-path comment | exit 0, 6 tests; `green-proxy-final.log` |
 | `cargo test -p pi-agent-core --test agent_abort --test agent_tool_execution_context --test agent_types --test before_tool_call_result` | a01f43c3 assertions; later changes do not invalidate their tested nonempty-error behavior or type fields | exit 0, 17 tests; `green-interruptions.log` |
 | `cargo test -p pi-agent-core --test agent_continue_queue` | 56968c16+, unchanged queue scope | exit 0, 1 test; `green-options.log` |
 | `cargo test -p pi-agent-core --test queue_mode --test tool_execution_mode --test thinking_level` | f6ff6d9f | enum proof in `green-core-enums.log` |
-| 32 selected manual production mutants, each one focused target/filter | original 22 mutation sites unchanged; 2 nullish/truthy sites on f6ff6d9f and 8 mutable setter sites at 65ba541c; every edit restored byte-for-byte | 32/32 killed by behavioral failures, not compiler failures; `mutants.json`, `mutant-*.log`, `run-mutants.py`. One initial proxy event-arguments survivor prompted a stronger observable assertion, then was killed. Not an exhaustive mutation score. |
+| 32 selected manual production mutants, each one focused target/filter | original 22 mutation sites unchanged; 2 nullish/truthy sites on f6ff6d9f and 8 mutable setter sites at 65ba541c; every edit restored byte-for-byte | 32/32 killed by behavioral failures, not compiler failures; `mutants.json`, `mutant-*.log`, `run-mutants.py`. Not an exhaustive mutation score. |
 | `cargo test -p pi-agent-core --test agent forwards_frozen_agent_callbacks` | 65ba541c setter assertion expansion | exit 0; callbacks cleared and API key/budgets/retry/preparation changed across two runs; `green-mutable-setters.log` |
 | `cargo check --workspace --all-targets` | current production code plus 65ba541c tests, all mutations restored | exit 0, zero warnings; `workspace-check-final.log` |
 | `cargo fmt --all -- --check` | before each commit | exit 0 |
 
 Existing `differential_agent_loop` already used `packages/agent-core/src/agent-loop.ts` at the branch base. The oracle loads adjacent frozen `agent.ts`; its support verifies source HEAD against source-lock. No stale core runtime oracle path needed replacement. Old unrelated harness/session/public-index typecheck paths remain outside this slice.
 
-RED-first logs cover restoration, partial failure/reset, blocked termination (differential), replaced context, raw prepared call, duplicate metadata preparation, blocked reason, default provider, listener rejection/Set behavior, result metadata, proxy cancellation/error/options, after-result hints, parallel sibling lifetime, dynamic preparation, callback API, empty error state and nullish hook details. API-only additions initially failed compilation as absent fields/methods; runtime regressions failed observable assertions.
+RED-first logs cover restoration, partial failure/reset, blocked termination (differential), replaced context, raw prepared call, duplicate metadata preparation, blocked reason, default provider, listener rejection/Set behavior, result metadata, after-result hints, parallel sibling lifetime, dynamic preparation, callback API, empty error state and nullish hook details. API-only additions initially failed compilation as absent fields/methods; runtime regressions failed observable assertions.
 
 ## Consumer proof and outstanding failures
 
@@ -52,7 +51,7 @@ Logs: `coding-consumers.log`, `coding-consumer-differentials.log`, `coding-examp
 
 ## Current representation classifications (2026-10-22)
 
-The earlier slice-1 unclassified gaps are superseded by explicit approvals and Q9 implementations. [Agent](agent.md) records the built-in live-state setter audit; [types](agent-types.md) maps native UTF-16/arbitrary JSON/owned records; [proxy](agent-proxy.md) records approved snapshots and sparse/malformed-index protocol errors plus whole frozen warning/event/boundary/EOF proof; [loop](agent-loop.md) records native iterator-return semantics. Native text and arbitrary JSON are not excluded.
+The earlier slice-1 unclassified gaps are superseded by explicit approvals and Q9 implementations. [Agent](agent.md) records the built-in live-state setter audit; [types](agent-types.md) maps native UTF-16/arbitrary JSON/owned records; [loop](agent-loop.md) records native iterator-return semantics. Native text and arbitrary JSON are not excluded.
 
 Root and node forwarding now have external public compile+filesystem proof; [index](agent-index.md). These six API rows are complete with their explicit approved gaps. Separate harness/session/compaction runtime rows remain open; this does not turn historical consumer failures into all-green acceptance.
 
@@ -65,7 +64,6 @@ Code `56ae8b4f`; final integration `f1340ea5031157fac036f0800a7066bccd563ac3`, m
 | End-turn reminder survives new steering | `steering::steering_clears_end_turn_reminder` | Second request contains assistant + new user request only |
 | Rejected update waits forever for pending sibling | `lifetime::rejected_update_does_not_wait_for_pending_sink` | Low-level run rejects `update rejected` within the probe bound |
 | Abort drops signal-ignoring tool | `lifetime::aborted_tool_keeps_ignored_signal_side_effect` | Run rejects `Agent run aborted`; tool's later side effect still occurs |
-| Failing HTTP error-body read hides status | `proxy_body::failed_error_body_preserves_http_status` | Final error remains `Proxy error: 502 Bad Gateway` |
 
 All four tests were derived from the verifier's frozen/Rust probes and failed behaviorally before production edits (`red.log`). All four pass (`green.log` and final `core-tests.log`). Four selected production mutants each fail its regression at the behavioral assertion (`mutants.json`, `mutant-*.log`); all mutations restored byte-for-byte. This is not exhaustive mutation coverage.
 

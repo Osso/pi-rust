@@ -17,11 +17,9 @@ AgentTool values structurally extend AI Tool. Their enumerable label and optiona
 ## Implementation inventory
 
 - `crates/pi-ai/src/types.rs`: optional native metadata carriers and constructor absence.
-- Existing whole-Tool serializers in Faux, estimate and proxy consume the retained fields without alternate paths.
+- Existing whole-Tool serializers in Faux and the token estimate consume the retained fields without alternate paths.
 
 ## Tests asserting this spec
-
-- `crates/pi-agent-core/tests/proxy.rs::proxy_stream_preserves_utf16_deltas_arguments_and_request_context`: request context retains unpaired UTF-16 label units and execution mode.
 
 - `crates/pi-ai/tests/faux_provider.rs::tool_metadata_and_lossless_description_reach_whole_tool_consumers` — checks exact serialized keys and order, absent fields and literal token counts.
 - `crates/pi-ai/tests/lossless_content.rs::retained_chat_request_bodies_preserve_tool_description_but_omit_metadata` — checks absence of metadata in each of the six retained API request bodies.

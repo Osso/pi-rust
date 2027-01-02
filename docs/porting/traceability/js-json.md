@@ -73,7 +73,7 @@ Parser/stringifier and explicit JSON egress behavior are unchanged. Native from_
 Every ported `JSON.parse` site whose error text reaches output, events, or files uses this
 module instead of `serde_json::from_str`: `pi-ai` (Mistral SSE, pi-messages SSE, OpenAI SDK
 body/SSE, Codex SSE/WebSocket, Google SSE/credentials, Anthropic OAuth token bodies, Bedrock SSO
-token cache, JSON-repair rethrow), `pi-agent-core` (proxy SSE), and `pi-coding-agent` (pyrun
+token cache, JSON-repair rethrow), and `pi-coding-agent` (pyrun
 runner/manifest/activation/evaluation, codex-usage, bwrap, supervisor project resolver, detached
 bash manifests/completions, supervisor request rows, persisted process identity).
 
