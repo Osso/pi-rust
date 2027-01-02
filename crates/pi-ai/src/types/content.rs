@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,8 +116,8 @@ impl ThinkingContent {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageContent {
     pub r#type: ImageTag,
-    /// Base64-encoded image data.
-    pub data: String,
+    /// Base64-encoded image data, shared by all copies of the message.
+    pub data: Arc<str>,
     pub mime_type: String,
     /// Unknown message properties and original order; never provider request fields.
     pub properties: ModelProperties,
@@ -134,7 +136,7 @@ impl Serialize for ImageContent {
         self.properties.serialize(
             &ImageContentWire {
                 r#type: self.r#type,
-                data: self.data.clone(),
+                data: self.data.to_string(),
                 mime_type: self.mime_type.clone(),
             },
             serializer,
@@ -149,7 +151,7 @@ impl<'de> Deserialize<'de> for ImageContent {
             ModelProperties::decode(value, &["type", "data", "mimeType"]).map_err(D::Error::custom)?;
         Ok(Self {
             r#type: wire.r#type,
-            data: wire.data,
+            data: wire.data.into(),
             mime_type: wire.mime_type,
             properties,
         })
@@ -157,7 +159,7 @@ impl<'de> Deserialize<'de> for ImageContent {
 }
 
 impl ImageContent {
-    pub fn new(data: impl Into<String>, mime_type: impl Into<String>) -> Self {
+    pub fn new(data: impl Into<Arc<str>>, mime_type: impl Into<String>) -> Self {
         Self {
             r#type: ImageTag::Tag,
             data: data.into(),

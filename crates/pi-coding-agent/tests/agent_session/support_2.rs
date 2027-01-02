@@ -112,7 +112,7 @@ pub(super) fn tool_result_image(session: &AgentSession) -> String {
         .iter()
         .find_map(|message| match message {
             AgentMessage::ToolResult(result) => result.content.iter().find_map(|block| match block {
-                pi_ai::types::TextOrImageContent::Image(image) => Some(image.data.clone()),
+                pi_ai::types::TextOrImageContent::Image(image) => Some(image.data.to_string()),
                 pi_ai::types::TextOrImageContent::Text(_) => None,
             }),
             _ => None,

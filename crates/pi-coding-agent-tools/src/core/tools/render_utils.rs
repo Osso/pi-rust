@@ -232,7 +232,7 @@ pub fn get_text_output(result: Option<&AgentToolResult>, show_images: bool) -> J
             if !output.is_empty() {
                 output.push_str("\n");
             }
-            let dimensions = get_image_dimensions(&image.data, &image.mime_type);
+            let dimensions = get_image_dimensions(&*image.data, &image.mime_type);
             output.push_str(image_fallback(&image.mime_type, dimensions, None));
         }
     }

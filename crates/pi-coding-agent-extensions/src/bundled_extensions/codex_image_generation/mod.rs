@@ -245,7 +245,7 @@ async fn execute_image_generation(
 const NO_IMAGE_MESSAGE: &str = "OpenAI hosted image generation returned no image";
 
 fn save_generated_image(image: &ImageContent, cwd: &JsString) -> Result<JsString, HandlerError> {
-    let bytes = pi_js_compat::base64::buffer_from_base64(&image.data);
+    let bytes = pi_js_compat::base64::buffer_from_base64(&*image.data);
     if bytes.is_empty() {
         return Err(HandlerError::new(NO_IMAGE_MESSAGE));
     }

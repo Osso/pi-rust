@@ -17,7 +17,7 @@ async fn blocking_question_screenshot_reaches_tool_content() {
         .unwrap();
     assert_eq!(result.details.unwrap()["answers"]["Screenshot?"], json!("[image 1]"));
     assert!(result.content.iter().any(|block| matches!(block,
-        pi_ai::types::TextOrImageContent::Image(image) if image.data == "aW1hZ2U=" && image.mime_type == "image/png"
+        pi_ai::types::TextOrImageContent::Image(image) if &*image.data == "aW1hZ2U=" && image.mime_type == "image/png"
     )));
 }
 
@@ -323,7 +323,7 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
         result
             .content
             .iter()
-            .any(|block| matches!(block, pi_ai::types::TextOrImageContent::Image(image) if image.data == "aW1hZ2U="))
+            .any(|block| matches!(block, pi_ai::types::TextOrImageContent::Image(image) if &*image.data == "aW1hZ2U="))
     );
     assert_eq!(
         read_supervisor_request(&db, request.id).unwrap().unwrap().status,

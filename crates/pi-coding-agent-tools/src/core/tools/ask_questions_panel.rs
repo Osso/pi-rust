@@ -245,7 +245,7 @@ impl QuestionPanel {
                     text.contains(marker.as_str()).then(|| QuestionAnswerImage {
                         question: question.question.clone(),
                         mime_type: image.mime_type.clone(),
-                        data: image.data.clone(),
+                        data: image.data.to_string(),
                     })
                 })
             })

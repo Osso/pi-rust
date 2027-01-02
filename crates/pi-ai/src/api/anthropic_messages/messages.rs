@@ -23,7 +23,7 @@ fn convert_content_block(block: &TextOrImageContent) -> JsValue {
             let mut source = JsObject::new();
             source.insert("type".into(), JsValue::String("base64".into()));
             source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
-            source.insert("data".into(), JsValue::String(image.data.clone().into()));
+            source.insert("data".into(), JsValue::String((&*image.data).into()));
             let mut object = JsObject::new();
             object.insert("type".into(), JsValue::String("image".into()));
             object.insert("source".into(), JsValue::Object(source));
@@ -211,7 +211,7 @@ fn convert_user_block(block: &TextOrImageContent) -> Option<JsValue> {
             let mut source = JsObject::new();
             source.insert("type".into(), JsValue::String("base64".into()));
             source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
-            source.insert("data".into(), JsValue::String(image.data.clone().into()));
+            source.insert("data".into(), JsValue::String((&*image.data).into()));
             let mut block = JsObject::new();
             block.insert("type".into(), JsValue::String("image".into()));
             block.insert("source".into(), JsValue::Object(source));

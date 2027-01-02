@@ -119,14 +119,14 @@ async fn returns_text_and_images_and_builds_the_sdk_request() {
     match &output.output[1] {
         TextOrImageContent::Image(image) => {
             assert_eq!(image.mime_type, "image/png");
-            assert_eq!(image.data, "ZmFrZS1wbmc=");
+            assert_eq!(&*image.data, "ZmFrZS1wbmc=");
         }
         other => panic!("expected image, got {other:?}"),
     }
     match &output.output[2] {
         TextOrImageContent::Image(image) => {
             assert_eq!(image.mime_type, "image/jpeg");
-            assert_eq!(image.data, "AAAA");
+            assert_eq!(&*image.data, "AAAA");
         }
         other => panic!("expected image, got {other:?}"),
     }

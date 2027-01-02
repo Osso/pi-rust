@@ -358,7 +358,7 @@ fn image_parts(image_content: &[&ImageContent]) -> Vec<JsValue> {
 fn inline_image_part(image: &ImageContent) -> JsValue {
     let data = JsValue::object([
         ("mimeType", JsValue::String(JsString::from(&image.mime_type))),
-        ("data", JsValue::String(JsString::from(&image.data))),
+        ("data", JsValue::String(JsString::from(&*image.data))),
     ]);
     JsValue::object([("inlineData", data)])
 }

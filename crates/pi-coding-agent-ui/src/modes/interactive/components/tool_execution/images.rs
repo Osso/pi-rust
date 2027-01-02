@@ -13,7 +13,7 @@ fn image_blocks(content: &[TextOrImageContent]) -> Vec<&pi_ai::types::ImageConte
 }
 
 pub(super) struct CachedConvertedImage {
-    source_data: String,
+    source_data: std::sync::Arc<str>,
     source_mime_type: String,
     converted: ConvertedImage,
 }
@@ -45,7 +45,7 @@ impl ToolExecutionComponent {
         }
     }
 
-    fn spawn_image_conversion(&self, index: usize, source_data: String, source_mime_type: String) {
+    fn spawn_image_conversion(&self, index: usize, source_data: std::sync::Arc<str>, source_mime_type: String) {
         let component = self
             .self_weak
             .upgrade()
@@ -111,7 +111,7 @@ impl ToolExecutionComponent {
                 .converted_images
                 .get(&index)
                 .filter(|cached| cached.source_data == image.data && cached.source_mime_type == image.mime_type);
-            let image_data = converted.map_or(image.data.as_str(), |cached| cached.converted.data.as_str());
+            let image_data = converted.map_or(&*image.data, |cached| cached.converted.data.as_str());
             let image_mime_type =
                 converted.map_or(image.mime_type.as_str(), |cached| cached.converted.mime_type.as_str());
             if capabilities.images == Some(ImageProtocol::Kitty) && image_mime_type != "image/png" {

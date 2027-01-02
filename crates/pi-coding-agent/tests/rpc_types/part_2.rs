@@ -285,7 +285,7 @@ fn question_response_with_other_image_round_trips() {
             assert_eq!(images.len(), 1);
             assert_eq!(images[0].question, JsString::from("Describe the issue?"));
             assert_eq!(images[0].mime_type, "image/png");
-            assert_eq!(images[0].data, "iVBORw==");
+            assert_eq!(&*images[0].data, "iVBORw==");
         }
         payload => panic!("expected Answers payload, got {payload:?}"),
     }
