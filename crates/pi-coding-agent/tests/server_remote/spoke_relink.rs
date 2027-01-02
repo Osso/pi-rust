@@ -78,16 +78,20 @@ impl LinkedPair {
             .watcher
             .checked("attach_session", json!({"sessionId":self.parent_id,"mode":"control"}))
             .await;
-        self.watcher
+        // The restart can interrupt the last tool call of the parent. The restored session finishes it
+        // first and rejects a prompt that may not queue.
+        let sent = self
+            .watcher
             .checked(
                 "session_rpc",
                 json!({
                     "sessionId": self.parent_id,
                     "runtimeInstanceId": attached["runtimeInstanceId"],
-                    "command": {"type":"prompt","message":"Resume the open question."},
+                    "command": {"type":"prompt","message":"Resume the open question.","streamingBehavior":"followUp"},
                 }),
             )
             .await;
+        assert_eq!(sent["response"]["success"], true, "{sent}");
     }
 
     async fn drop_link(&mut self) {

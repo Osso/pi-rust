@@ -414,8 +414,9 @@ impl AgentSession {
             if self.inner.disposed.load(Ordering::SeqCst) {
                 return Ok(None);
             }
+            // A restored run that only finishes a tool call has no assistant message, but messages can wait.
             let Some((message, identity)) = lock(&self.inner.last_assistant_message).take() else {
-                return Ok(None);
+                return self.select_post_agent_run_continuation().await;
             };
             let restriction_attempt = self
                 .inner

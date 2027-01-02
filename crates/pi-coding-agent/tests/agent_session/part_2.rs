@@ -418,6 +418,54 @@ async fn queue_update_keeps_duplicate_timestamps_after_restore_and_relocation() 
     replacement.session.dispose();
 }
 
+/// A restart can interrupt `end_turn`. The restored run finishes the call without a model request.
+#[tokio::test]
+async fn a_message_queued_while_a_restored_end_turn_finishes_starts_a_turn() {
+    let fixture = fixture_with_multi_agent(
+        Default::default(),
+        Vec::new(),
+        Some(vec!["end_turn".to_owned()]),
+        None,
+        Default::default(),
+    )
+    .await;
+    let arguments = [(JsString::from("reason"), JsValue::String("wait".into()))]
+        .into_iter()
+        .collect();
+    let call = pi_ai::providers::faux::faux_tool_call("end_turn", arguments, Some("end-call".to_owned()));
+    let interrupted = faux_assistant_message(
+        pi_ai::providers::faux::FauxContent::Block(Box::new(call)),
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+            ..Default::default()
+        },
+    );
+    fixture
+        .session
+        .agent()
+        .append_message(AgentMessage::Assistant(Box::new(interrupted)));
+    let session = fixture.session.clone();
+    fixture.session.subscribe(Arc::new(move |event| {
+        let event = serde_json::to_value(event).unwrap();
+        if event["type"] == "tool_execution_start" && event["toolCallId"] == "end-call" {
+            session.agent().follow_up(AgentMessage::User(pi_ai::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text("sent after the restart".into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: 1.0,
+            }));
+        }
+    }));
+    fixture.faux.set_responses(vec![completed_timeout_response("answer")]);
+
+    fixture.session.continue_run().await.unwrap();
+
+    assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
+    assert!(!fixture.session.agent().has_queued_messages());
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn starting_a_prompt_keeps_the_older_follow_up_with_the_same_text() {
     use pi_coding_agent::core::session_history::QUEUED_MESSAGE_ENTRY;
