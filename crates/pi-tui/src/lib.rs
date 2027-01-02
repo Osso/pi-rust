@@ -52,12 +52,12 @@ pub use editor_component::EditorComponent;
 pub use fuzzy::{FuzzyMatch, fuzzy_filter, fuzzy_match};
 pub use key_id::canonical_key_id;
 pub use keybindings::{
-    KeyId, Keybinding, KeybindingConflict, KeybindingDefinition, KeybindingDefinitions, Keybindings, KeybindingsConfig,
-    KeybindingsManager, get_keybindings, set_keybindings, tui_keybindings,
+    KeyId, KeybindingConflict, KeybindingDefinition, KeybindingDefinitions, KeybindingsConfig, KeybindingsManager,
+    get_keybindings, set_keybindings, tui_keybindings,
 };
 pub use keys::{
-    Key, KeyEventType, decode_kitty_printable, is_key_release, is_key_repeat, is_kitty_protocol_active, matches_key,
-    parse_key, set_kitty_protocol_active,
+    Key, decode_kitty_printable, is_key_release, is_key_repeat, is_kitty_protocol_active, matches_key, parse_key,
+    set_kitty_protocol_active,
 };
 pub use root_compositor::{RootCompositor, RootCompositorOptions, RootLayoutEntry};
 pub use stdin_buffer::{StdinBuffer, StdinBufferEvent as StdinBufferEventMap, StdinBufferOptions};
@@ -77,7 +77,6 @@ pub use terminal_image::{
 pub use tui::{
     CURSOR_MARKER, Component, Container, FixedCell, FlowRenderRegion, FlowRenderRegionLayout, Focusable, OverlayAnchor,
     OverlayHandle, OverlayMargin, OverlayOptions, RenderRegion, RenderRegionRect, SizeValue, TuiRenderer as TUI,
-    is_focusable,
 };
 pub use tui::{FlowRenderRegionLayout as RootFlowLayout, RenderRegionRect as RootLayoutRect};
 pub use typed_text::decode_typed_text;

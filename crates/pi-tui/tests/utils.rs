@@ -1,9 +1,8 @@
 use pi_js_compat::js_json::JsString;
 use pi_tui::utils::{
-    AnsiCode, GraphemeCellRange, Segments, apply_background_to_line, extract_ansi_code, extract_segments,
-    get_grapheme_cell_range, get_osc8_link_at_column, is_whitespace_char, normalize_terminal_output, slice_by_column,
-    slice_with_width, strip_terminal_sequences, truncate_to_width, truncate_to_width_with, visible_width,
-    wrap_text_with_ansi,
+    AnsiCode, Segments, apply_background_to_line, extract_ansi_code, extract_segments, is_whitespace_char,
+    normalize_terminal_output, slice_by_column, slice_with_width, strip_terminal_sequences, truncate_to_width,
+    truncate_to_width_with, visible_width, wrap_text_with_ansi,
 };
 
 #[test]
@@ -203,51 +202,6 @@ fn normalizes_visible_tabs_and_preserves_ansi_payloads() {
         normalize_terminal_output(hyperlink),
         "\x1b]8;;https://example.test/\u{0e01}\u{0e33}\x1b\\\u{0e01}\u{0e4d}\u{0e32}\x1b]8;;\x1b\\"
     );
-}
-
-#[test]
-fn grapheme_cell_range_reports_the_covering_grapheme() {
-    assert_eq!(
-        get_grapheme_cell_range("abc", 1),
-        Some(GraphemeCellRange { start: 1, end: 2 })
-    );
-    assert_eq!(
-        get_grapheme_cell_range("a界b", 1),
-        Some(GraphemeCellRange { start: 1, end: 3 })
-    );
-    assert_eq!(
-        get_grapheme_cell_range("a界b", 2),
-        Some(GraphemeCellRange { start: 1, end: 3 })
-    );
-    assert_eq!(
-        get_grapheme_cell_range("a界b", 3),
-        Some(GraphemeCellRange { start: 3, end: 4 })
-    );
-    assert_eq!(get_grapheme_cell_range("abc", 3), None);
-    assert_eq!(get_grapheme_cell_range("", 0), None);
-    assert_eq!(
-        get_grapheme_cell_range("\x1b[31m界\x1b[0m", 0),
-        Some(GraphemeCellRange { start: 0, end: 2 })
-    );
-}
-
-#[test]
-fn osc8_link_at_column_tracks_open_and_close() {
-    let line = "\x1b]8;;https://a.test\x07link\x1b]8;;\x07 after";
-    assert_eq!(get_osc8_link_at_column(line, 0), Some(JsString::from("https://a.test")));
-    assert_eq!(get_osc8_link_at_column(line, 3), Some(JsString::from("https://a.test")));
-    assert_eq!(get_osc8_link_at_column(line, 4), None);
-    assert_eq!(get_osc8_link_at_column(line, 6), None);
-    assert_eq!(get_osc8_link_at_column("plain", 0), None);
-
-    let line = "x\x1b]8;;https://a.test\x1b\\界\x1b]8;;\x1b\\y";
-    for col in [1, 2] {
-        assert_eq!(
-            get_osc8_link_at_column(line, col),
-            Some(JsString::from("https://a.test"))
-        );
-    }
-    assert_eq!(get_osc8_link_at_column(line, 3), None);
 }
 
 #[test]

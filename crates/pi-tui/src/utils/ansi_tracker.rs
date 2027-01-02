@@ -2,25 +2,6 @@
 
 use super::*;
 
-pub(super) fn parse_osc8_url(ansi_code: &JsString) -> Option<Option<JsString>> {
-    if !ansi_code.starts_with("\x1b]8;") {
-        return None;
-    }
-    let body_end = if ansi_code.ends_with("\x07") {
-        ansi_code.len() - 1
-    } else {
-        ansi_code.len().saturating_sub(2)
-    };
-    let body = if body_end >= 4 {
-        ansi_code.slice(4, body_end)
-    } else {
-        JsString::default()
-    };
-    let separator = body.find(";")?;
-    let url = body.slice(separator + 1, body.len());
-    if url.is_empty() { Some(None) } else { Some(Some(url)) }
-}
-
 pub(super) fn parse_osc8_hyperlink(ansi_code: &JsString) -> Option<Option<ActiveHyperlink>> {
     if !ansi_code.starts_with("\x1b]8;") {
         return None;

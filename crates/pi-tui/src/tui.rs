@@ -132,15 +132,6 @@ fn set_component_focused_now(component: &ComponentRef, focused: bool) -> bool {
     }
 }
 
-fn component_is_focusable(component: &ComponentRef) -> bool {
-    component.borrow_mut().as_focusable_mut().is_some()
-}
-
-/// Type guard matching `isFocusable`.
-pub fn is_focusable(component: Option<&ComponentRef>) -> bool {
-    component.is_some_and(component_is_focusable)
-}
-
 /// Raw terminal input listener (`TuiInputListener`).
 pub type TuiInputListener = Rc<dyn Fn(&JsString) -> TuiInputListenerResult>;
 type ColorSchemeListener = Rc<dyn Fn(TerminalColorScheme)>;

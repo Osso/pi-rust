@@ -3,8 +3,8 @@ use std::sync::Mutex;
 
 use pi_tui::canonical_key_id;
 use pi_tui::keys::{
-    KeyEventType, decode_kitty_printable, decode_printable_key, is_key_release, is_key_repeat,
-    is_kitty_protocol_active, matches_key, parse_key, set_kitty_protocol_active,
+    decode_kitty_printable, decode_printable_key, is_key_release, is_key_repeat, is_kitty_protocol_active, matches_key,
+    parse_key, set_kitty_protocol_active,
 };
 
 static KITTY_LOCK: Mutex<()> = Mutex::new(());
@@ -507,12 +507,6 @@ fn detects_key_release_and_repeat_events() {
     assert!(is_key_repeat("\x1b[3;1:2~"));
     assert!(!is_key_repeat("\x1b[97;1:1u"));
     assert!(!is_key_repeat("\x1b[200~90:62:2F:A5\x1b[201~"));
-}
-
-#[test]
-fn key_event_type_is_exported() {
-    assert_eq!(KeyEventType::Press, KeyEventType::Press);
-    assert_ne!(KeyEventType::Press, KeyEventType::Release);
 }
 
 #[test]

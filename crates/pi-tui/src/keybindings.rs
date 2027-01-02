@@ -10,13 +10,6 @@ use pi_js_compat::js_json::JsString;
 /// Key identifier accepted by [`matches_key`].
 pub type KeyId = JsString;
 
-/// Keybinding name (`Keybinding = keyof Keybindings`).
-pub type Keybinding = JsString;
-
-/// Keybinding registry: definitions in declaration order, including those
-/// returned by [`tui_keybindings`].
-pub type Keybindings = Vec<(JsString, KeybindingDefinition)>;
-
 /// `KeybindingDefinitions` (`Record<string, KeybindingDefinition>`).
 pub type KeybindingDefinitions = Vec<(JsString, KeybindingDefinition)>;
 

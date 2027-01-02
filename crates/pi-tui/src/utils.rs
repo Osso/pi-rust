@@ -37,8 +37,7 @@ mod slice;
 mod truncate;
 mod wrap;
 use ansi_tracker::{
-    AnsiCodeTracker, extract_ansi_codes, format_osc8_close, parse_osc8_hyperlink, parse_osc8_url,
-    update_tracker_from_text,
+    AnsiCodeTracker, extract_ansi_codes, format_osc8_close, parse_osc8_hyperlink, update_tracker_from_text,
 };
 use slice::parse_sgr_number;
 
@@ -305,63 +304,6 @@ pub fn strip_terminal_sequences(value: impl Into<JsString>) -> JsString {
     }
     result.extend_from_slice(&units[visible_start..]);
     JsString::from_utf16(result)
-}
-
-/// Return the terminal-cell range occupied by the grapheme at a visible column.
-pub fn get_grapheme_cell_range(line: impl Into<JsString>, column: usize) -> Option<GraphemeCellRange> {
-    let line = &line.into();
-    let mut current_col = 0;
-    let mut index = 0;
-    while index < line.len() {
-        if let Some(ansi) = ansi_code_at(line, index) {
-            index += ansi.length;
-            continue;
-        }
-
-        let text_end = text_run_end(line.units(), index);
-
-        for width in grapheme_widths(&line.units()[index..text_end]) {
-            if width > 0 && column >= current_col && column < current_col + width {
-                return Some(GraphemeCellRange {
-                    start: current_col,
-                    end: current_col + width,
-                });
-            }
-            current_col += width;
-        }
-        index = text_end;
-    }
-    None
-}
-
-/// Return the OSC 8 hyperlink covering a visible terminal column.
-pub fn get_osc8_link_at_column(line: impl Into<JsString>, column: usize) -> Option<JsString> {
-    let line = &line.into();
-    let mut active_url = None;
-    let mut current_col = 0;
-    let mut index = 0;
-    while index < line.len() {
-        if let Some(ansi) = ansi_code_at(line, index) {
-            match parse_osc8_url(&ansi.code) {
-                Some(Some(url)) => active_url = Some(url),
-                Some(None) => active_url = None,
-                None => {}
-            }
-            index += ansi.length;
-            continue;
-        }
-
-        let text_end = text_run_end(line.units(), index);
-
-        for width in grapheme_widths(&line.units()[index..text_end]) {
-            if column >= current_col && column < current_col + width {
-                return active_url;
-            }
-            current_col += width;
-        }
-        index = text_end;
-    }
-    None
 }
 
 /// Normalize visible text for terminal output without changing ANSI payloads.

@@ -383,4 +383,3 @@ pub use pi_ai::auth::types::ApiKeyCredential;
 pub use pi_ai::auth::types::Credential as AuthCredential;
 pub use pi_ai::auth::types::OAuthCredential;
 pub use pi_tui::components::dynamic_border::DynamicBorder;
-pub use pi_tui::keybindings::Keybinding;

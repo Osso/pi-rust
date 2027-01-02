@@ -22,14 +22,6 @@ use legacy::*;
 use parse::function_key_codepoint;
 pub use parse::{decode_kitty_printable, decode_printable_key, is_key_release, is_key_repeat, parse_key};
 
-/// Event types from the Kitty keyboard protocol (flag 2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyEventType {
-    Press,
-    Repeat,
-    Release,
-}
-
 const MOD_SHIFT: i64 = 1;
 const MOD_ALT: i64 = 2;
 const MOD_CTRL: i64 = 4;
