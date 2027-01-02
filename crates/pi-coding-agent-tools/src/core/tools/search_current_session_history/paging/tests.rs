@@ -283,3 +283,59 @@ fn oldest_page_and_neighbors_do_not_rescan_parent_history() {
     eprintln!("parent page: {reads} logical bytes for {size} bytes");
     assert!(reads < size + 1024 * 1024, "oldest page reread the transcript");
 }
+
+/// A linked transcript of `count` user messages `e0`, `e1`, ...; the entries in `hits` contain "needle".
+fn linked_transcript(count: usize, hits: &[usize]) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut parent = "null".to_owned();
+    let mut lines = String::new();
+    for index in 0..count {
+        let text = if hits.contains(&index) { "needle" } else { "hay" };
+        lines.push_str(&format!(
+            r#"{{"type":"message","id":"e{index}","parentId":{parent},"timestamp":"2027-01-01T00:00:00.000Z","message":{{"role":"user","content":"{text}"}}}}"#
+        ));
+        lines.push('\n');
+        parent = format!("\"e{index}\"");
+    }
+    std::fs::write(file.path(), lines).unwrap();
+    file
+}
+
+#[test]
+fn context_entries_are_the_direct_neighbors_of_distant_matches() {
+    let file = linked_transcript(30, &[0, 8, 11, 20, 29]);
+    let expected = [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 18, 19, 20, 21, 22, 27, 28, 29]
+        .map(|index| JsString::from(format!("e{index}")));
+    let search = |params| {
+        let params = serde_json::from_value(params).unwrap();
+        let details = execute_search(&parent_source(&file), &params).unwrap().details.unwrap();
+        assert_eq!(details["totalMatches"], Value::Number(5.0));
+        let entries = details["entries"].as_array().unwrap().iter();
+        entries
+            .map(|entry| entry["id"].as_string().unwrap().clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(search(json!({"query":"needle", "context_entries":2})), expected);
+    let mut newest_first = search(json!({"query":"needle", "context_entries":2, "since":"2026-12-31T00:00:00Z"}));
+    newest_first.reverse();
+    assert_eq!(newest_first, expected);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_memory_does_not_grow_with_the_number_of_entries() {
+    if !isolated_search_probe() {
+        return;
+    }
+    let file = linked_transcript(100_000, &[5]);
+    let params = serde_json::from_value(json!({"query":"needle"})).unwrap();
+    // The first search loads code and builds the matcher; only the growth after it counts.
+    execute_search(&parent_source(&linked_transcript(10, &[5])), &params).unwrap();
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let baseline = memory_kib("VmRSS:");
+    let details = execute_search(&parent_source(&file), &params).unwrap().details.unwrap();
+    let growth = memory_kib("VmHWM:").saturating_sub(baseline);
+    assert_eq!(details["totalMatches"], Value::Number(1.0));
+    eprintln!("100,000 entries peak +{growth} KiB");
+    assert!(growth < 2048, "the search kept a record for each entry");
+}

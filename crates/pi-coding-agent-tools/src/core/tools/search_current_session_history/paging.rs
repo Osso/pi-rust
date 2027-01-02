@@ -27,6 +27,7 @@ fn index_searchable_entries<'a>(
 ) -> Result<SearchIndex<'a>, ToolError> {
     let matches = options.normalized_query.lowercase_field_matcher();
     let line_filter = LineFilter::new(&options.normalized_query);
+    let context = usize::try_from(options.context_entries).unwrap_or(0);
     let mut entries = Vec::new();
     let reader = source
         .session
@@ -50,7 +51,7 @@ fn index_searchable_entries<'a>(
                         (entry.id().cloned(), searchable.matches(&matches))
                     }
                 };
-                entries.push(IndexedEntry { matched, id, position });
+                push_near_match(&mut entries, IndexedEntry { matched, id, position }, context);
             },
         )
         .map_err(|cause| ToolError::new(cause.message()))?;
@@ -58,6 +59,23 @@ fn index_searchable_entries<'a>(
         entries.reverse();
     }
     Ok(SearchIndex { entries, reader })
+}
+
+/// Keeps a match and `context` entries on each side of it, so that a page finds its neighbors by index.
+/// A record for each entry of a large transcript takes tens of megabytes, which glibc then keeps
+/// for every thread that ran a search.
+fn push_near_match(entries: &mut Vec<IndexedEntry>, entry: IndexedEntry, context: usize) {
+    entries.push(entry);
+    // Only now are all later neighbors of this entry known.
+    let Some(settled) = entries.len().checked_sub(context + 1) else {
+        return;
+    };
+    if !entries[settled.saturating_sub(context)..]
+        .iter()
+        .any(|entry| entry.matched)
+    {
+        entries.remove(settled);
+    }
 }
 
 fn find_match_indexes(entries: &[IndexedEntry]) -> Vec<usize> {
