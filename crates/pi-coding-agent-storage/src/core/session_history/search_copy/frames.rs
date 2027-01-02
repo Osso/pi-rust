@@ -45,12 +45,8 @@ impl<'a> Frames<'a> {
 
     pub(in crate::core::session_history) fn next_line(&mut self) -> io::Result<Option<(FileRange, &[u8])>> {
         if self.end == 0 {
-            if self.position == 0 {
-                return if self.covered == 0 {
-                    Ok(None)
-                } else {
-                    Err(invalid("missing search records"))
-                };
+            if self.position == 0 && self.covered == 0 {
+                return Ok(None);
             }
             self.read_frame()?;
         }
