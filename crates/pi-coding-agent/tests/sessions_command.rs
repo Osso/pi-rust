@@ -494,23 +494,27 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
 #[test]
 fn redact_secrets_removes_a_search_copy_only_on_apply() {
     let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join("tmp")).unwrap();
-    let session = root.path().join("one.jsonl");
-    let copy = root.path().join("one.jsonl.history-search");
+    for directory in ["agent/sessions", "state", "tmp"] {
+        std::fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    let session = root.path().join("agent/sessions/one.jsonl");
+    let copy = root.path().join("agent/sessions/one.jsonl.history-search");
     let secret = "test-value-for-history-search-redaction";
     std::fs::write(&session, format!("{{\"text\":\"{secret}\"}}\n")).unwrap();
     std::fs::write(&copy, zstd::stream::encode_all(secret.as_bytes(), 3).unwrap()).unwrap();
     let run = |apply: bool| {
         let mut command = redact_secrets_command(root.path());
         command
-            .args(["--name", "HISTORY_SEARCH_FIXTURE"])
-            .env("HISTORY_SEARCH_FIXTURE", secret)
-            .arg(&session);
+            .args(["--name", "HISTORY_SEARCH_FIXTURE_TOKEN"])
+            .env("HISTORY_SEARCH_FIXTURE_TOKEN", secret);
         if apply {
-            command.arg("--apply");
+            command.arg("--apply").arg(&session);
         }
         let output = command.output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains(".history-search"), "{stdout}");
+        assert!(stdout.contains("HISTORY_SEARCH_FIXTURE_TOKEN=1"), "{stdout}");
     };
     run(false);
     assert!(copy.exists());
