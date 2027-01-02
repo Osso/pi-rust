@@ -14,14 +14,6 @@ pub fn get_image_model(provider: &str, model_id: &str) -> Option<ImagesModel> {
         .cloned()
 }
 
-/// `getImageProviders()`.
-pub fn get_image_providers() -> Vec<&'static str> {
-    image_model_groups()
-        .iter()
-        .map(|(provider, _)| provider.as_str())
-        .collect()
-}
-
 /// `getImageModels(provider)`; unknown providers yield an empty vector.
 /// Every call returns independent model copies.
 pub fn get_image_models(provider: &str) -> Vec<ImagesModel> {

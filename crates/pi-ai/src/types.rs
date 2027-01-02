@@ -30,17 +30,6 @@ pub type ImagesApi = String;
 pub type ImagesProviderId = String;
 pub type JsonObject = Map<String, Value>;
 
-pub const KNOWN_APIS: [&str; 6] = [
-    "openai-completions",
-    "openai-responses",
-    "openai-codex-responses",
-    "anthropic-messages",
-    "google-generative-ai",
-    "google-vertex",
-];
-
-pub const KNOWN_IMAGES_APIS: [&str; 1] = ["openrouter-images"];
-
 pub const KNOWN_PROVIDERS: [&str; 33] = [
     "ant-ling",
     "anthropic",
@@ -76,8 +65,6 @@ pub const KNOWN_PROVIDERS: [&str; 33] = [
     "xiaomi-token-plan-ams",
     "xiaomi-token-plan-sgp",
 ];
-
-pub const KNOWN_IMAGES_PROVIDERS: [&str; 1] = ["openrouter"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

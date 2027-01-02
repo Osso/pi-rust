@@ -6,10 +6,6 @@ use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOpti
 use crate::types::{AssistantMessage, AssistantMessageEvent, Context, Model, StopReason};
 use crate::utils::event_stream::{AssistantMessageEventStream, paced_assistant_message_event_stream};
 
-/// Async setup run behind a returned stream.
-pub type StreamSetup =
-    Arc<dyn Fn() -> BoxFuture<'static, Result<AssistantMessageEventStream, CallbackError>> + Send + Sync>;
-
 /// `lazyStream`: returns a stream synchronously while setup runs behind it.
 pub fn lazy_stream(
     model: Model,

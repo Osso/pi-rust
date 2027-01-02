@@ -31,7 +31,7 @@ use issues::{Issue, check, collect_issues};
 /// TypeBox's default `Settings.maxErrors`.
 const MAX_ERRORS: usize = 8;
 
-/// Failure of [`validate_tool_arguments`] or [`validate_tool_call`].
+/// Failure of [`validate_tool_arguments`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
     message: JsString,
@@ -55,17 +55,6 @@ impl fmt::Display for ValidationError {
 }
 
 impl std::error::Error for ValidationError {}
-
-/// Finds a tool by name and validates the tool call arguments against its schema.
-pub fn validate_tool_call(tools: &[Tool], tool_call: &ToolCall) -> Result<Value, ValidationError> {
-    let tool = tools
-        .iter()
-        .find(|tool| tool.name == tool_call.name)
-        .ok_or_else(|| ValidationError {
-            message: format!("Tool \"{}\" not found", tool_call.name).into(),
-        })?;
-    validate_tool_arguments(tool, tool_call)
-}
 
 /// Validates tool call arguments against the tool's schema.
 pub fn validate_tool_arguments(tool: &Tool, tool_call: &ToolCall) -> Result<Value, ValidationError> {

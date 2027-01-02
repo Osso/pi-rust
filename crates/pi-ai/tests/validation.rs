@@ -1,6 +1,6 @@
 use pi_ai::types::{Tool, ToolCall, TypeBoxSchema};
 use pi_ai::utils::typebox_helpers::{StringEnumOptions, string_enum};
-use pi_ai::utils::validation::{ValidationError, validate_tool_arguments, validate_tool_call};
+use pi_ai::utils::validation::{ValidationError, validate_tool_arguments};
 use serde_json::{Map, Value, json};
 
 fn object(entries: impl IntoIterator<Item = (&'static str, Value)>) -> Map<String, Value> {
@@ -395,32 +395,6 @@ fn malformed_tool_call_arguments_are_reported_before_schema_validation() {
     assert_eq!(error.message(), "Invalid arguments for tool \"echo\": Unexpected token");
     call.arguments_error = Some(Box::new("".into()));
     assert_eq!(validate(&tool, &call), json!({ "value": "ignored" }));
-}
-
-#[test]
-fn validate_tool_call_reports_unknown_tool_names() {
-    let tools = vec![plain_tool(json!({ "type": "object" }))];
-    let call = ToolCall::new(
-        "tool-1",
-        "missing",
-        pi_js_compat::js_json::JsValue::from(serde_json::Value::Object(object([])))
-            .as_object()
-            .unwrap()
-            .clone(),
-    );
-    let error = validate_tool_call(&tools, &call).expect_err("tool must be missing");
-    assert_eq!(error.to_string(), "Tool \"missing\" not found");
-}
-
-#[test]
-fn validate_tool_call_validates_matching_tools() {
-    let tools = vec![typebox_tool(json!({
-        "type": "object",
-        "required": ["count"],
-        "properties": { "count": { "type": "number" } }
-    }))];
-    let call = tool_call(object([("count", json!("7"))]));
-    assert_eq!(validate_tool_call(&tools, &call).unwrap(), json!({ "count": 7 }).into());
 }
 
 #[test]

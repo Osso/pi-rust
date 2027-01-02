@@ -24,7 +24,6 @@ pub use crate::image_models::*;
 pub use crate::images::*;
 pub use crate::images_api_registry::*;
 pub use crate::legacy_api_aliases::*;
-pub use crate::providers::all::BuiltinProvider;
 pub use crate::utils::retry::*;
 pub use crate::utils::retry_after::*;
 

@@ -1,10 +1,5 @@
-use pi_ai::image_models::{get_image_model, get_image_models, get_image_providers};
+use pi_ai::image_models::{get_image_model, get_image_models};
 use pi_ai::types::Modality;
-
-#[test]
-fn providers_are_listed_in_catalog_order() {
-    assert_eq!(get_image_providers(), vec!["openrouter"]);
-}
 
 #[test]
 fn openrouter_catalog_is_present_with_generated_values() {
