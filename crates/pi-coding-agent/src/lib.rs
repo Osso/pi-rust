@@ -333,7 +333,6 @@ pub use crate::modes::interactive::components::settings_selector::SettingsConfig
 pub use crate::modes::interactive::components::settings_selector::SettingsSelectorComponent;
 pub use crate::modes::interactive::components::show_images_selector::ShowImagesSelectorComponent;
 pub use crate::modes::interactive::components::skill_invocation_message::SkillInvocationMessageComponent;
-pub use crate::modes::interactive::components::theme_selector::ThemeSelectorComponent;
 pub use crate::modes::interactive::components::thinking_selector::ThinkingSelectorComponent;
 pub use crate::modes::interactive::components::tool_execution::ToolExecutionComponent;
 pub use crate::modes::interactive::components::tool_execution::ToolExecutionOptions;

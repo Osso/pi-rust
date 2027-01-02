@@ -38,7 +38,6 @@ pub mod session_selector_search;
 pub mod settings_selector;
 pub mod show_images_selector;
 pub mod skill_invocation_message;
-pub mod theme_selector;
 pub mod thinking_selector;
 pub mod tool_execution;
 pub mod tree_selector;
