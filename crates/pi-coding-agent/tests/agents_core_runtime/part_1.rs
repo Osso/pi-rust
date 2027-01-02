@@ -66,7 +66,7 @@ async fn spawn_agent_fails_if_parent_turn_aborts_during_child_construction() {
 }
 
 /// A display name is drawn on one terminal line, so spawn refuses control characters like
-/// rename_agent does and creates no agent (agents-core-runtime.md).
+/// rename_agent does and creates no agent (agents-core-runtime.md). The same holds for a folder that does not exist.
 #[tokio::test]
 async fn bridge_spawn_reports_a_refusal_as_an_error() {
     let test = test_dir();
@@ -81,13 +81,19 @@ async fn bridge_spawn_reports_a_refusal_as_an_error() {
         ..Default::default()
     });
     let before = store.list_agents().len();
-    let request =
-        json!({"method":"agents.spawn","params":{"prompt":"Write the report","displayName":"evil\u{1b}]2;X\u{7}"}});
-    let error = handler
-        .handle(&request, &ctx, None, None)
-        .await
-        .expect_err("a refused spawn is an error for the script");
-    assert!(error.to_string().contains("no control or line separator"), "{error}");
+    for (field, value, reason) in [
+        ("displayName", "evil\u{1b}]2;X\u{7}", "no control or line separator"),
+        ("cwd", "missing/folder", "missing/folder"),
+        ("cwd", "/missing/folder", "Directory does not exist: /missing/folder"),
+    ] {
+        let mut request = json!({"method":"agents.spawn","params":{"prompt":"Write the report"}});
+        request["params"][field] = json!(value);
+        let error = handler
+            .handle(&request, &ctx, None, None)
+            .await
+            .expect_err("a refused spawn is an error for the script");
+        assert!(error.to_string().contains(reason), "{error}");
+    }
     assert_eq!(store.list_agents().len(), before);
 }
 

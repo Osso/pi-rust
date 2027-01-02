@@ -2,6 +2,7 @@
 //! (`extensions/agents-core/src/spawn-attach-runtime.ts`).
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::AgentToolResult;
@@ -248,6 +249,9 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     if let Some(invalid_name) = invalid_display_name_error(input) {
         return Ok(PrepareResult::Error(Box::new(invalid_name)));
     }
+    if let Some(missing_cwd) = missing_cwd_error(input)? {
+        return Ok(PrepareResult::Error(Box::new(missing_cwd)));
+    }
     let display_name = trimmed_nonblank(input.params.display_name.as_ref())
         .or_else(|| trimmed_nonblank(input.params.agent_type.as_ref()))
         .unwrap_or_else(|| "Agent".into());
@@ -303,6 +307,21 @@ fn invalid_display_name_error(input: &ValidSpawnInput) -> Option<AgentToolResult
         .filter(|name| !name.trim().is_empty())?;
     let error = crate::core::multi_agent_store::validate_agent_display_name(display_name).err()?;
     Some(spawn_error(&error.message().to_utf8_lossy(), &input.params.prompt))
+}
+
+/// Without its folder a child starts, but every command that it runs fails.
+fn missing_cwd_error(input: &ValidSpawnInput) -> Result<Option<AgentToolResult>, HandlerError> {
+    let Some(cwd) = trimmed_nonblank(input.params.cwd.as_ref()).filter(|_| input.params.host.is_none()) else {
+        return Ok(None);
+    };
+    let path = Path::new(&input.ctx.cwd()?.to_utf8_lossy()).join(cwd.to_utf8_lossy());
+    let error = || {
+        spawn_error(
+            &format!("Directory does not exist: {}", path.display()),
+            &input.params.prompt,
+        )
+    };
+    Ok((!path.is_dir()).then(error))
 }
 
 fn build_prepare_spawn_command(
