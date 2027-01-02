@@ -22,7 +22,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 ## Child inactivity warning
 
 - During an active child turn, send the direct parent one mailbox warning per period of inactivity of 10 minutes or more. It wakes `wait_agent` through normal coordination. Include the child, elapsed minutes and last activity, not the content of model output or tool arguments.
-- Model request starts, nonempty streamed text, thinking or tool-call output, and tool starts, updates and finishes reset the timer. New progress permits another warning. Suppress warnings while `wait_agent`, `ask_questions`, `ask_secret` or `ask_supervisor` is active. For an active Bash call with an explicit timeout, warn only when both the timeout has expired and at least 10 minutes have passed since the last progress. End monitoring on turn end or shutdown.
+- Model request starts, nonempty streamed text, thinking or tool-call output, and tool starts, updates and finishes reset the timer. New progress permits another warning. Suppress warnings while `wait_agent`, `ask_questions`, `ask_secret` or `ask_supervisor` is active. An active Bash or Pyrun call moves to the background after 10 minutes, and that move is progress: warn only after 11 minutes, and for Bash not before its explicit timeout has expired. End monitoring on turn end or shutdown.
 - Do not cancel, restart or steer the child. The parent's 25-minute wait deadline is independent.
 
 ## How it works
@@ -52,6 +52,7 @@ Child inactivity tests under `crates/pi-coding-agent/tests/agents_core_runtime/`
 
 - `part_6.rs::child_stall_warns_once_and_rearms_on_progress` — warns at 10 minutes, does not repeat without progress, and warns again 10 minutes after a tool update.
 - `part_6.rs::child_stall_respects_waits_timeout_and_turn_end` — suppresses warnings during `ask_questions` and until the explicit Bash timeout expires; sends no further warning after turn end.
+- `part_6.rs::child_stall_waits_for_the_background_move_of_a_command` — no warning when a Pyrun call ends by its background move at 10 minutes; a warning after 11 minutes without it.
 - `part_6.rs::child_stall_resets_on_streamed_output_and_stops_on_shutdown` — streamed text resets the timer and session shutdown stops it.
 - `stall_wake.rs::child_inactivity_warning_wakes_parent_wait_agents` — the warning wakes the parent's active wait and is delivered as parent-request mail.
 

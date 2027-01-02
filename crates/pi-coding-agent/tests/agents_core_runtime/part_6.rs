@@ -736,6 +736,27 @@ async fn child_stall_respects_waits_timeout_and_turn_end() {
     assert_eq!(count(), 1);
 }
 
+/// A command of 10 minutes moves to the background at that moment: no warning for it.
+#[tokio::test(start_paused = true)]
+async fn child_stall_waits_for_the_background_move_of_a_command() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (_, runner, _ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let count = || list_runtime_mailbox_messages(&test.control_db_path).unwrap().len();
+    emit_event(&runner, json!({"type":"agent_start"})).await;
+    let start = json!({"type":"tool_execution_start","toolName":"pyrun_eval","toolCallId":"p","args":{"code":"build"}});
+    emit_event(&runner, start.clone()).await;
+    advance_child_clock(601).await;
+    assert_eq!(count(), 0);
+    emit_event(&runner, json!({"type":"tool_execution_end","toolName":"pyrun_eval","toolCallId":"p","result":{"content":[]},"isError":false})).await;
+    emit_event(&runner, start).await;
+    advance_child_clock(659).await;
+    assert_eq!(count(), 0);
+    advance_child_clock(1).await;
+    assert_eq!(count(), 1, "a command that did not move is a possible stall");
+}
+
 #[tokio::test]
 async fn wait_slice_ignores_child_runtime_lifecycle_events() {
     let test = test_dir();

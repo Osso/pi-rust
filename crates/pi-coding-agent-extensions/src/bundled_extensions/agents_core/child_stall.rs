@@ -3,13 +3,17 @@ use super::mailbox_runtime::{ContactParentParams, contact_parent};
 use crate::core::extensions::*;
 use crate::core::multi_agent_store::MultiAgentStore;
 use crate::core::session_control_db::parse_remote_agent_ref;
+use crate::core::tool_detach_registry::DEFAULT_AUTO_DETACH_AFTER_MS;
 use pi_ai::types::AssistantMessageEvent;
+use pi_js_compat::js_json::JsValue;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 use tokio::time::{Duration, Instant, sleep_until};
 
 const SILENCE: Duration = Duration::from_secs(10 * 60);
+/// A command moves to the background after 10 minutes, which is progress. Warn only if that move does not happen.
+const COMMAND_SILENCE: Duration = Duration::from_millis(DEFAULT_AUTO_DETACH_AFTER_MS + 60_000);
 
 struct Progress {
     at: Instant,
@@ -43,15 +47,20 @@ impl Progress {
         let name = event.tool_name.as_str();
         if matches!(name, "wait_agent" | "ask_questions" | "ask_secret" | "ask_supervisor") {
             self.waits.insert(event.tool_call_id, None);
-        } else if name == "bash"
-            && let Some(seconds) = event.args.get("timeout").and_then(|value| value.as_f64())
-            && let Ok(timeout) = Duration::try_from_secs_f64(seconds)
-            && let Some(end) = Instant::now().checked_add(timeout)
-        {
-            self.waits.insert(event.tool_call_id, Some(end));
+        } else if matches!(name, "bash" | "pyrun_eval") {
+            let end = Instant::now().checked_add(command_silence(&event.args));
+            self.waits.insert(event.tool_call_id, end);
         }
         self.activity = format!("started {name}");
     }
+}
+
+/// The explicit `timeout` of a Bash call, but at least the time until the move to the background.
+fn command_silence(args: &JsValue) -> Duration {
+    args.get("timeout")
+        .and_then(|value| value.as_f64())
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .map_or(COMMAND_SILENCE, |timeout| timeout.max(COMMAND_SILENCE))
 }
 
 #[derive(Clone, Default)]
