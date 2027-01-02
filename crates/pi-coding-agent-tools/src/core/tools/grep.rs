@@ -220,6 +220,7 @@ struct GrepSearch {
     inside_git_repo: bool,
     context: f64,
     effective_limit: f64,
+    time_limit: std::time::Duration,
 }
 
 fn parse_grep_input(params: &JsValue) -> Result<GrepInput, ToolError> {
@@ -283,6 +284,7 @@ async fn prepare_grep_search(
         inside_git_repo,
         context,
         effective_limit,
+        time_limit: rg_search::SEARCH_TIME_LIMIT,
     })
 }
 
@@ -318,6 +320,13 @@ async fn format_grep_result(
     matches: &MatchCollection,
 ) -> AgentToolResult {
     if matches.match_count == 0.0 {
+        if matches.time_limit_reached {
+            let notice = time_limit_notice(search.time_limit);
+            return text_result(
+                js_format!("No matches found in the files searched so far\n\n[{}]", notice),
+                None,
+            );
+        }
         return text_result("No matches found", None);
     }
     let (output_lines, lines_truncated) =
@@ -330,7 +339,7 @@ async fn format_grep_result(
             max_bytes: DEFAULT_MAX_BYTES as f64,
         },
     );
-    build_grep_result(matches, search.effective_limit, truncation, lines_truncated)
+    build_grep_result(matches, search, truncation, lines_truncated)
 }
 
 async fn format_match_entries(
@@ -370,16 +379,27 @@ async fn format_match_entries(
 
 fn build_grep_result(
     matches: &MatchCollection,
-    effective_limit: f64,
+    search: &GrepSearch,
     truncation: TruncationResult,
     lines_truncated: bool,
 ) -> AgentToolResult {
-    let (notices, details) = grep_notices(matches, effective_limit, &truncation, lines_truncated);
+    let (mut notices, details) = grep_notices(matches, search.effective_limit, &truncation, lines_truncated);
+    if matches.time_limit_reached {
+        notices.insert(0, time_limit_notice(search.time_limit));
+    }
     let mut output = truncation.content;
     if !notices.is_empty() {
         output.push_str(JsString::from("\n\n[") + JsString::join(notices, ". ") + "]");
     }
     text_result(output, (!details.is_empty()).then_some(Value::Object(details)))
+}
+
+fn time_limit_notice(limit: std::time::Duration) -> JsString {
+    format!(
+        "Search stopped after {} s: INCOMPLETE, other files can contain more matches. Use a narrower path or a glob",
+        limit.as_secs()
+    )
+    .into()
 }
 
 /// Result notice for a reached match limit, shared with sandboxed grep.

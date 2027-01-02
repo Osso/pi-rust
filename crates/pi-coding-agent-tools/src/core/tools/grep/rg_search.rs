@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// A fixed-text search of a 92 GB folder ran for minutes. Outside that project 99 % of searches ended within 4 s.
+pub(super) const SEARCH_TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(super) struct MatchEntry {
     pub(super) file_path: JsString,
     pub(super) line_number: f64,
@@ -16,6 +19,7 @@ pub(super) struct MatchCollection {
     pub(super) entries: Vec<MatchEntry>,
     pub(super) match_count: f64,
     pub(super) match_limit_reached: bool,
+    pub(super) time_limit_reached: bool,
     killed_due_to_limit: bool,
     trailing_context: Option<(JsString, f64)>,
     pub(super) search_errors: Vec<JsString>,
@@ -211,7 +215,12 @@ pub(super) async fn collect_matches(
     let mut child = spawn_rg(rg_path, &args)?;
     let (mut matches, status, stderr) = drain_rg_child(&mut child, search, signal).await?;
     check_aborted(signal)?;
-    matches.search_errors = check_rg_exit(status, &stderr, matches.killed_due_to_limit, matches.match_count)?;
+    matches.search_errors = check_rg_exit(
+        status,
+        &stderr,
+        matches.killed_due_to_limit || matches.time_limit_reached,
+        matches.match_count,
+    )?;
     Ok(matches)
 }
 
@@ -224,6 +233,8 @@ async fn drain_rg_child(
     let stderr = child.stderr.take().expect("rg stderr");
     let stderr_read = read_utf8_chunks(stderr);
     tokio::pin!(stderr_read);
+    let time_limit = tokio::time::sleep(search.time_limit);
+    tokio::pin!(time_limit);
     let mut matches = MatchCollection::default();
     let mut reader = LineBuffer::default();
     let mut bytes = [0; RG_READ_BUFFER_BYTES];
@@ -242,6 +253,10 @@ async fn drain_rg_child(
             }
             result = &mut stderr_read, if stderr.is_none() => stderr = Some(result.unwrap_or_else(|error| throw_rg_pipe_error(&error))),
             result = child.wait(), if status.is_none() => status = Some(result.map_err(|error| ToolError::new(error.to_string()))?),
+            () = &mut time_limit, if status.is_none() && !stop_requested => {
+                matches.time_limit_reached = true;
+                stop_rg_child(child, &mut stop_requested)?;
+            }
             () = crate::core::tools::wait_for_abort(signal) => {
                 signal = None;
                 stop_rg_child(child, &mut stop_requested)?;
@@ -389,6 +404,37 @@ mod tests {
     #[cfg(windows)]
     fn exit_code_status(code: u32) -> std::process::ExitStatus {
         std::os::windows::process::ExitStatusExt::from_raw(code)
+    }
+
+    /// An incomplete search must never read as "the text is not there".
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_search_over_the_time_limit_keeps_its_matches_and_says_that_it_is_incomplete() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let root: JsString = folder.path().to_str().unwrap().into();
+        let rg = folder.path().join("rg");
+        let found = r#"{"type":"match","data":{"path":{"text":"a.txt"},"lines":{"text":"needle\\n"},"line_number":7}}"#;
+        for (output, expected) in [
+            (found, "a.txt:7: needle"),
+            ("", "No matches found in the files searched so far"),
+        ] {
+            std::fs::write(&rg, format!("#!/bin/sh\nprintf '{output}\\n'\nexec sleep 60\n")).unwrap();
+            std::fs::set_permissions(&rg, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let input = parse_grep_input(&json!({"pattern":"needle"})).unwrap();
+            let mut search = prepare_grep_search(input, &root, root.clone(), &LocalGrepOperations)
+                .await
+                .unwrap();
+            search.time_limit = std::time::Duration::from_secs(1);
+            let matches = collect_matches(&rg.to_str().unwrap().into(), &search, None)
+                .await
+                .unwrap();
+            let result = format_grep_result(&LocalGrepOperations, &search, &matches).await;
+            let result = pi_js_compat::js_json::to_value(&result).unwrap();
+            let text = result["content"][0]["text"].as_string().unwrap().to_utf8_lossy();
+            assert!(text.contains(expected), "{text}");
+            assert!(text.contains("Search stopped after 1 s: INCOMPLETE"), "{text}");
+        }
     }
 
     const LOOK_AROUND_ERROR: &str = "rg: regex parse error:\n    (?:(?<=x)foo)\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported";
