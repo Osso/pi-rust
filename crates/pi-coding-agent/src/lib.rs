@@ -1,7 +1,6 @@
 #![deny(clippy::print_stdout)]
 
 pub mod architect;
-pub mod bun;
 pub use pi_coding_agent_extensions::bundled_extensions;
 pub mod cli;
 pub mod cli_entry;
@@ -14,7 +13,6 @@ pub mod migrations;
 pub mod modes;
 pub mod package_manager_cli;
 pub mod questions;
-pub mod rpc_entry;
 pub mod supervisor;
 
 // Package-root re-exports matching `packages/coding-agent/src/index.ts`.

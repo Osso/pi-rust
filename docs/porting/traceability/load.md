@@ -14,7 +14,7 @@ Authority: `packages/ai/src/utils/oauth/load.ts:1–21` at4f9e6f8a4. Native `cra
 
 ## Source-absent deletion audit
 
-Before deleting, searched all crates and docs. No coding-agent settings or /login list referenced the four stale flow constructors; /login consumes the actual registry (Anthropic/Copilot/Codex). One outside executable hook remained: coding-agent/src/bun/cli.rs called register_bun_oauth_flows. Parent approved deleting that call; frozen bun/cli.ts:9–12 has only restoreSandboxEnv and Bedrock/cli imports. Stale docs now link this deletion ledger.
+Before deleting, searched all crates and docs. No coding-agent settings or /login list referenced the four stale flow constructors; /login consumes the actual registry (Anthropic/Copilot/Codex). The former Bun CLI shim called `register_bun_oauth_flows`. Parent approved deleting that call; frozen bun/cli.ts:9–12 has only restoreSandboxEnv and Bedrock/cli imports. Stale docs now link this deletion ledger.
 
 Deleted native OpenRouter/Radius/Kimi/xAI OAuth modules and exports, bun_oauth.rs/export, OAuthFlowLoaders/registered override registry, all four extra load functions, and OpenRouter-image OAuth advertisement/error stub. No compatibility fallback remains. Radius provider/config production code is queued for the separately approved next slice, not claimed current-pin behavior.
 

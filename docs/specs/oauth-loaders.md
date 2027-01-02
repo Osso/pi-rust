@@ -19,7 +19,6 @@ The native port retains two of the three built-in loaders in frozen `utils/oauth
 - `crates/pi-ai/src/auth/oauth/load.rs`: two statically linked loaders.
 - `crates/pi-ai/src/auth/oauth/mod.rs`, `src/lib.rs`: current module exports.
 - `crates/pi-ai/src/providers/openrouter_images.rs`: API-key-only factory.
-- `crates/pi-coding-agent/src/bun/cli.rs`: current standalone entry without OAuth registration.
 
 ## Tests asserting this spec
 

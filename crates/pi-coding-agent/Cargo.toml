@@ -505,16 +505,8 @@ name = "example_tic_tac_toe"
 path = "tests/example_tic_tac_toe.rs"
 
 [[test]]
-name = "bun_entry"
-path = "tests/bun_entry.rs"
-
-[[test]]
 name = "auth_codex_credential_order"
 path = "tests/auth_codex_credential_order.rs"
-
-[[test]]
-name = "rpc_entry"
-path = "tests/rpc_entry.rs"
 
 [[test]]
 name = "export_html"
@@ -667,10 +659,6 @@ path = "tests/auth_phase1_rotation.rs"
 [[test]]
 name = "components"
 path = "tests/components.rs"
-
-[[test]]
-name = "deprecation"
-path = "tests/deprecation.rs"
 
 [[test]]
 name = "login_command"

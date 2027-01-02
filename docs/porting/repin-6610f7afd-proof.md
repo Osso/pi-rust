@@ -10,7 +10,7 @@ VERIFIED (source diff, resolved paths and package manifests): no manifest, lockf
 
 VERIFIED (Git diff): `coding-agent/src/core/prompt-templates.ts` checks the basename before reading the file. If it contains an ASCII space, the loader returns no template and emits a warning with the file path and message `Prompt template filenames must not contain spaces.` The Rust row is **done** at `ca0f11799`. The other three paths in the [classification](repin-classification.json) are two documents and one upstream test file.
 
-VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,656 lines; 876 done, 29 gap, 0 partial, 0 todo. The [orchestrator closure](repin-440651182-proof.md#implementation-closure) carries forward unchanged from the base matrix at `c6b28edb1`.
+VERIFIED (`scripts/source-inventory.py`): 905 rows, 210,656 lines; 876 done, 29 gap, 0 partial, 0 todo. The orchestrator closure carries forward unchanged from the base matrix at `c6b28edb1`.
 
 ## Implementation closure
 

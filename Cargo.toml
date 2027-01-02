@@ -17,7 +17,6 @@ members = [
     "crates/pi-coding-agent-interactive",
     "crates/pi-coding-agent-ui",
     "crates/pi-js-compat",
-    "crates/pi-orchestrator",
 ]
 exclude = ["crates/pi-js-compat/vendor/regress"]
 # `cargo run` at the workspace root builds the `pi` executable.

@@ -64,8 +64,7 @@ Differential proof:
 
 ## Proof inventory
 
-- Focused cases: 10 in `crates/pi-coding-agent/tests/chalk.rs`, 2 in
-  `crates/pi-coding-agent/tests/deprecation.rs`.
+- Focused cases: 10 in `crates/pi-coding-agent/tests/chalk.rs`.
 - Differential fixtures in `crates/pi-coding-agent/tests/differential_chalk.rs`: request `26100`
   (3300 generated styling cases and 36 lossless styling cases) and 76 environment/argv scenarios
   x 2 TTY states for level detection.
