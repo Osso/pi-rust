@@ -23,6 +23,7 @@ use crate::utils::shell::{track_detached_child_pid, untrack_detached_child_pid};
 
 mod console_masking;
 mod line_protocol;
+mod memory_kills;
 mod process_tree;
 mod wire;
 use console_masking::ConsoleMasker;
@@ -289,6 +290,7 @@ impl PyrunRunner {
         request: String,
         callbacks: EvaluationCallbacks,
     ) -> Result<CanonicalPyrunEvalResult, PyrunRunnerError> {
+        let memory_kills = memory_kills::read_project_memory_kills();
         let mut process = self.spawn_runner_process()?;
         self.persist_payload_identity(process.pid)?;
         let (stdin, stdout, stderr) = take_runner_pipes(&mut process.child)?;
@@ -308,7 +310,11 @@ impl PyrunRunner {
             status = process.wait() => {
                 let stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
                 let stderr = JsString::from(String::from_utf8_lossy(&stderr).as_ref()).trim();
-                Err(runner_exit_error(&status, &stderr))
+                let killed = status.as_ref().is_ok_and(|status| exit_signal_name(status) == "SIGKILL");
+                let note = memory_kills::read_project_memory_kills()
+                    .filter(|now| killed && memory_kills.is_some_and(|before| *now > before))
+                    .map_or("", |_| memory_kills::MEMORY_LIMIT_NOTE);
+                Err(runner_exit_error(&status, note, &stderr))
             }
         }
     }
@@ -434,7 +440,11 @@ fn spawn_runner_stderr_reader(stderr: ChildStderr) -> Arc<Mutex<Vec<u8>>> {
     tail
 }
 
-fn runner_exit_error(status: &std::io::Result<std::process::ExitStatus>, stderr: &JsString) -> PyrunRunnerError {
+fn runner_exit_error(
+    status: &std::io::Result<std::process::ExitStatus>,
+    note: &str,
+    stderr: &JsString,
+) -> PyrunRunnerError {
     let reason = match status {
         Ok(status) => match status.code() {
             Some(code) => format!("exit code {code}"),
@@ -447,5 +457,5 @@ fn runner_exit_error(status: &std::io::Result<std::process::ExitStatus>, stderr:
     } else {
         js_format!("\n{}", stderr)
     };
-    PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix))
+    PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}{}", reason, note, suffix))
 }
