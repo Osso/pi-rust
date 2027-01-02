@@ -73,7 +73,7 @@ impl AgentSession {
         if message.stop_reason == StopReason::Error {
             return;
         }
-        let attempt = self.inner.retry_attempt.load(Ordering::SeqCst);
+        let attempt = self.inner.retry_attempt.swap(0, Ordering::SeqCst);
         if attempt == 0 {
             return;
         }
@@ -84,7 +84,6 @@ impl AgentSession {
             attempt,
             final_error: aborted.then(|| "Retry cancelled".into()),
         }));
-        self.inner.retry_attempt.store(0, Ordering::SeqCst);
     }
 
     /// Records what a later process needs to continue this session with the same model. A sub-agent

@@ -51,6 +51,9 @@ impl AgentSession {
         );
         let retry_after_ms = message.retry_after_ms.filter(|delay| delay.is_finite()).unwrap_or(0.0);
         let delay_ms = backoff_ms.max(retry_after_ms);
+        let controller_token = AbortController::new();
+        let token = controller_token.signal();
+        *lock(&self.inner.retry_abort_controller) = Some(controller_token);
         self.emit(&AgentSessionEvent::AutoRetryStart(AutoRetryStartEvent {
             event_type: "auto_retry_start",
             attempt,
@@ -59,9 +62,6 @@ impl AgentSession {
             error_message: message.error_message.clone().unwrap_or_else(|| "Unknown error".into()),
         }));
         self.inner.agent.remove_last_assistant_if(|_| true);
-        let controller_token = AbortController::new();
-        let token = controller_token.signal();
-        *lock(&self.inner.retry_abort_controller) = Some(controller_token.clone());
         let cancelled = tokio::select! {
             () = tokio::time::sleep(std::time::Duration::from_millis(delay_ms.max(0.0) as u64)) => false,
             _ = token.wait() => true,

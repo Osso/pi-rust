@@ -244,6 +244,58 @@ async fn auto_retry_waits_at_least_provider_retry_after_ms() {
     fixture.session.dispose();
 }
 
+/// The ends of automatic retries as `(success, has_active_retry())`, read by a listener of
+/// `auto_retry_end`, and the number of provider calls.
+async fn retry_ends(cancel_on_start: bool, second_call_fails: bool) -> (Vec<(bool, bool)>, usize) {
+    let settings = serde_json::from_value(json!({
+        "retry": {"enabled": true, "maxRetries": 1, "baseDelayMs": 10, "provider": {"maxRetries": 0}},
+        "compaction": {"enabled": false}
+    }))
+    .unwrap();
+    let fixture = fixture_with(settings, Vec::new(), None, Some(Vec::new())).await;
+    let ends = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&ends);
+    let session = fixture.session.clone();
+    fixture.session.subscribe(Arc::new(move |event| match event {
+        AgentSessionEvent::AutoRetryStart(_) if cancel_on_start => session.abort_retry(),
+        AgentSessionEvent::AutoRetryEnd(end) => {
+            sink.lock().unwrap().push((end.success, session.has_active_retry()));
+        }
+        _ => {}
+    }));
+    let failure = faux_assistant_message(
+        "",
+        FauxAssistantMessageOptions {
+            stop_reason: Some(pi_ai::types::StopReason::Error),
+            error_message: Some("429 rate limit exceeded".into()),
+            ..Default::default()
+        },
+    );
+    let second = if second_call_fails {
+        failure.clone()
+    } else {
+        faux_assistant_message("done", Default::default())
+    };
+    fixture.faux.set_responses(vec![failure.into(), second.into()]);
+
+    fixture.session.prompt("retry", PromptOptions::default()).await.unwrap();
+
+    let calls = fixture.faux.state().lock().unwrap().call_count;
+    fixture.session.dispose();
+    (std::mem::take(&mut *ends.lock().unwrap()), calls as usize)
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_events_agree_with_the_retry_state() {
+    assert_eq!(
+        retry_ends(true, false).await,
+        (vec![(false, false)], 1),
+        "a cancellation on auto_retry_start stops the retry"
+    );
+    assert_eq!(retry_ends(false, false).await, (vec![(true, false)], 2));
+    assert_eq!(retry_ends(false, true).await, (vec![(false, false)], 2));
+}
+
 #[tokio::test(start_paused = true)]
 async fn auto_retry_skips_errors_whose_retry_after_exceeds_the_provider_delay_cap() {
     let settings = serde_json::from_value(json!({
