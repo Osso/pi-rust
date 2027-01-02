@@ -843,3 +843,37 @@ async fn mail_to_an_agent_of_another_session_names_the_main_as_the_address() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn mail_to_an_agent_that_is_no_direct_child_names_its_parent() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let foreman = seed_child_named_under_parent(
+        &store,
+        &test,
+        "agent_1",
+        "foreman-session",
+        "Foreman",
+        "main".into(),
+        false,
+    );
+    seed_child_named_under_parent(&store, &test, "agent_2", "worker-session", "Worker", foreman.id, false);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let message = SendAgentMessageParams {
+        file_refs: None,
+        message: "a question".into(),
+        thread_id: None,
+        to_agent_id: "agent_2".into(),
+        to_session_id: None,
+        to_host: None,
+    };
+    let refused = send_agent_message(&store, &message, Some(&ctx), None)
+        .await
+        .expect("send result");
+    assert_eq!(refused.is_error, Some(true));
+    assert_eq!(
+        text(&refused).to_utf8_lossy(),
+        "Could not send agent message from main to agent_2: only a parent and its direct child can write to each \
+         other; send it through agent_1, the parent of agent_2"
+    );
+}

@@ -312,6 +312,11 @@ fn mailbox_send_failure_result(
             session,
             params.to_agent_id
         ),
+        (MailboxMessageCommandResult::ForbiddenTarget { target, .. }, _) => js_format!(
+            "only a parent and its direct child can write to each other; send it through {}, the parent of {}",
+            target.parent_id.clone().unwrap_or_else(|| MAIN_THREAD_AGENT_ID.into()),
+            target.id
+        ),
         _ => mailbox_error_name(failure).into(),
     };
     let current = mailbox_error_current(failure).unwrap_or_else(|| empty_agent(sender_id));
