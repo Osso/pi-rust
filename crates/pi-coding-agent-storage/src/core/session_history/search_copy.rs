@@ -95,7 +95,7 @@ impl Anchor {
         if start > 0 {
             let mut previous = [0];
             read_at(transcript, start - 1, &mut previous)?;
-            if previous != [b'\n'] {
+            if previous != *b"\n" {
                 return Ok(false);
             }
         }
