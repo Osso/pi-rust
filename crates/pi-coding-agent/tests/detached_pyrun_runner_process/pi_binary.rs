@@ -9,14 +9,11 @@ fn launch_owned_pi_pyrun_runner(
     data: &DetachedPyrunLaunchManifestData,
     job_id: &JsString,
 ) -> std::process::Child {
-    use std::os::unix::process::CommandExt;
     let manifest_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("launch.json");
-    // The production launcher starts the runner in a new session, so its Pyrun process joins the runner's group.
     let runner = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
         .arg(DETACHED_PYRUN_RUNNER_MODE)
         .arg(&manifest_path)
         .current_dir(fixture.directory.path())
-        .process_group(0)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -84,6 +81,10 @@ while True:
     }
     let payload: ProcessIdentity =
         js_json::from_value(&js_json::parse_lossless(fs::read_to_string(&payload_path).unwrap()).unwrap()).unwrap();
+    let runner_pid = rustix::process::Pid::from_child(&runner);
+    let payload_pid = rustix::process::Pid::from_raw(payload.pid as i32);
+    assert_eq!(rustix::process::getsid(payload_pid).unwrap(), runner_pid);
+    assert_eq!(rustix::process::getpgid(payload_pid).unwrap(), runner_pid);
     runner.kill().expect("SIGKILL the runner");
     runner.wait().expect("reap the runner");
     assert!(

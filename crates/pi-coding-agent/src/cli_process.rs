@@ -8,7 +8,7 @@ use crate::bundled_extensions::pyrun::detached_runner::run_detached_pyrun_runner
 use crate::cli_entry::{CliMain, run_cli_entry};
 use crate::core::detached_bash_runner::{read_detached_bash_payload_env, run_detached_bash_runner};
 use crate::internal_runner::DetachedRunnerHost;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use crate::internal_runner::{DETACHED_BASH_RUNNER_MODE, DETACHED_PYRUN_RUNNER_MODE};
 use crate::main_runner::{MainOptions, console_error, run_main_or_report_error};
 use crate::utils::chalk::Chalk;
@@ -37,6 +37,13 @@ const BLOCKING_CALLS_GRACE: std::time::Duration = std::time::Duration::from_secs
 
 /// Runs the CLI for `args` and returns its exit code.
 pub fn run_cli_process(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    let is_runner = is_detached_runner(args);
+    // A runner leads its own session and process group, without a controlling terminal.
+    #[cfg(unix)]
+    if is_runner && let Err(error) = rustix::process::setsid() {
+        eprintln!("Pi runner: cannot start its own session: {error}");
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -44,8 +51,6 @@ pub fn run_cli_process(args: &[String]) -> i32 {
             return 1;
         }
     };
-    #[cfg(target_os = "linux")]
-    let is_runner = is_detached_runner(args);
     #[cfg(target_os = "linux")]
     if is_runner && let Err(error) = rustix::process::set_child_subreaper(Some(rustix::process::getpid())) {
         eprintln!("Pi runner: cannot adopt orphaned processes: {error}");
@@ -69,7 +74,7 @@ pub fn run_cli_process(args: &[String]) -> i32 {
     code
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn is_detached_runner(args: &[String]) -> bool {
     args.first()
         .is_some_and(|mode| mode == DETACHED_BASH_RUNNER_MODE || mode == DETACHED_PYRUN_RUNNER_MODE)

@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use pi_js_compat::js_json::JsString;
 
+use crate::utils::executable::find_executable;
+
 const USER_BUS_ENV_KEYS: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +42,7 @@ pub fn runner_invocation_outside_service(invocation: RunnerInvocation, cgroup: &
     args.push(invocation.executable);
     args.extend(invocation.args);
     RunnerInvocation {
-        executable: "systemd-run".into(),
+        executable: find_executable(&"systemd-run".into()).unwrap_or_else(|| "systemd-run".into()),
         args,
     }
 }
@@ -113,7 +115,7 @@ mod tests {
             "0::/user.slice/user-1000.slice/user@1000.service/piworker.slice/pi-worker-123.scope\n",
         ] {
             let invocation = runner_invocation_outside_service(runner(), cgroup);
-            assert_eq!(invocation.executable, "systemd-run", "{cgroup}");
+            assert!(invocation.executable.ends_with("systemd-run"), "{cgroup}");
             assert!(invocation.args.contains(&"--scope".into()), "{cgroup}");
             assert_eq!(invocation.args.last().unwrap(), "/tmp/launch.json");
         }
@@ -124,7 +126,7 @@ mod tests {
         let slice = "piworker-0123456789abcdef0123456789abcdef.slice";
         let path = format!("0::/user.slice/user-1000.slice/user@1000.service/piworker.slice/{slice}");
         let invocation = runner_invocation_outside_service(runner(), &format!("{path}/pi-worker-123.scope\n"));
-        assert_eq!(invocation.executable, "systemd-run");
+        assert!(invocation.executable.ends_with("systemd-run"));
         assert!(invocation.args.contains(&"--scope".into()));
         assert!(invocation.args.contains(&format!("--slice={slice}").into()));
         assert_eq!(worker_network_slice(&format!("{path}/run-p123.scope\n")), Some(slice));
@@ -136,7 +138,7 @@ mod tests {
             runner(),
             "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pi-server.service\n",
         );
-        assert_eq!(invocation.executable, "systemd-run");
+        assert!(invocation.executable.ends_with("systemd-run"));
     }
 
     #[test]

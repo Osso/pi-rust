@@ -53,8 +53,9 @@ pub use manifest::{
     read_detached_pyrun_launch_manifest, write_detached_pyrun_activation, write_detached_pyrun_launch_manifest,
 };
 
-/// The detached runner command: started from the manifest directory, with no stdio,
-/// detached from the parent's process group outside Windows.
+/// The detached runner command: started from the manifest directory, with no stdio.
+/// The runner starts its own session (`cli_process.rs`): a hook here would make each start copy the
+/// page tables of the whole worker.
 fn detached_runner_command(
     invocation: &RunnerInvocation,
     manifest_path: &JsString,
@@ -75,9 +76,6 @@ fn detached_runner_command(
         };
     }
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    if !cfg!(windows) {
-        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
-    }
     command
 }
 

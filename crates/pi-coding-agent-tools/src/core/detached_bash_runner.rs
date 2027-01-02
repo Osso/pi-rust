@@ -165,6 +165,7 @@ impl From<ControlDbError> for DetachedBashRunnerError {
 }
 
 /// Detached runner command with a cleared environment; stdin carries the payload environment.
+/// The runner starts its own session (`cli_process.rs`), so this start needs no hook.
 fn detached_runner_command(
     invocation: &RunnerInvocation,
     directory: &JsString,
@@ -174,7 +175,6 @@ fn detached_runner_command(
 ) -> Command {
     let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash", computer_use);
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
-    pi_js_compat::node_child_process::set_node_detached(&mut command);
     command
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(directory))
