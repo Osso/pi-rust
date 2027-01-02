@@ -1,19 +1,27 @@
 //! `JsString`: UTF-16 string identity, Node UTF-8 encoding and SQLite text binding.
 
+use std::sync::Arc;
+
 use super::*;
 
 /// A JavaScript string: identity and ordering are UTF-16 code-unit based.
+/// Clones share one buffer, because a session and each of its requests hold the same long texts;
+/// a change to a shared text copies it first.
 /// Numeric inputs require explicit UTF-16 construction, never an implicit code-unit conversion.
 /// ```compile_fail
 /// use pi_js_compat::js_json::JsString;
 /// let _: JsString = 1234u16.into();
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct JsString(Vec<u16>);
+pub struct JsString(Arc<Vec<u16>>);
 
 impl JsString {
     pub fn from_utf16(units: Vec<u16>) -> Self {
-        Self(units)
+        Self(Arc::new(units))
+    }
+
+    fn units_mut(&mut self) -> &mut Vec<u16> {
+        Arc::make_mut(&mut self.0)
     }
 
     pub fn units(&self) -> &[u16] {
@@ -30,11 +38,11 @@ impl JsString {
     }
 
     pub fn push_str(&mut self, text: impl Into<Self>) {
-        self.0.extend(text.into().0);
+        self.units_mut().extend_from_slice(text.into().units());
     }
 
     pub fn push_unit(&mut self, unit: u16) {
-        self.0.push(unit);
+        self.units_mut().push(unit);
     }
 
     pub fn find(&self, text: impl Into<Self>) -> Option<usize> {
@@ -54,7 +62,7 @@ impl JsString {
     pub fn slice(&self, start: usize, end: usize) -> Self {
         let start = start.min(self.len());
         let end = end.min(self.len()).max(start);
-        Self(self.0[start..end].to_vec())
+        Self::from_utf16(self.0[start..end].to_vec())
     }
 
     /// Literal global replacement, retaining unmatched units in both operands.
@@ -63,12 +71,12 @@ impl JsString {
         let replacement = replacement.into();
         let mut output = Vec::new();
         if pattern.is_empty() {
-            for unit in &self.0 {
+            for unit in self.units() {
                 output.extend_from_slice(replacement.units());
                 output.push(*unit);
             }
             output.extend_from_slice(replacement.units());
-            return Self(output);
+            return Self::from_utf16(output);
         }
         let mut start = 0;
         for index in nonempty_match_indices(self.units(), pattern.units()) {
@@ -77,11 +85,12 @@ impl JsString {
             start = index + pattern.len();
         }
         output.extend_from_slice(&self.0[start..]);
-        Self(output)
+        Self::from_utf16(output)
     }
 
     pub fn replace_range(&mut self, range: std::ops::Range<usize>, replacement: impl Into<Self>) {
-        self.0.splice(range, replacement.into().0);
+        self.units_mut()
+            .splice(range, replacement.into().units().iter().copied());
     }
 
     pub fn starts_with(&self, text: impl Into<Self>) -> bool {
@@ -93,12 +102,16 @@ impl JsString {
 
     pub fn strip_prefix(&self, prefix: impl Into<Self>) -> Option<Self> {
         let prefix = prefix.into();
-        self.0.strip_prefix(prefix.units()).map(|tail| Self(tail.to_vec()))
+        self.0
+            .strip_prefix(prefix.units())
+            .map(|tail| Self::from_utf16(tail.to_vec()))
     }
 
     pub fn strip_suffix(&self, suffix: impl Into<Self>) -> Option<Self> {
         let suffix = suffix.into();
-        self.0.strip_suffix(suffix.units()).map(|head| Self(head.to_vec()))
+        self.0
+            .strip_suffix(suffix.units())
+            .map(|head| Self::from_utf16(head.to_vec()))
     }
 
     pub fn encode_utf16(&self) -> impl Iterator<Item = u16> + '_ {
@@ -108,7 +121,9 @@ impl JsString {
     /// Splits on a single UTF-16 code unit. Panics for supplementary characters.
     pub fn split(&self, separator: char) -> impl Iterator<Item = Self> + '_ {
         let unit = Self::split_separator_unit(separator);
-        self.0.split(move |item| *item == unit).map(|part| Self(part.to_vec()))
+        self.0
+            .split(move |item| *item == unit)
+            .map(|part| Self::from_utf16(part.to_vec()))
     }
 
     /// Splits inclusively on a single UTF-16 code unit. Panics for supplementary characters.
@@ -116,7 +131,7 @@ impl JsString {
         let unit = Self::split_separator_unit(separator);
         self.0
             .split_inclusive(move |item| *item == unit)
-            .map(|part| Self(part.to_vec()))
+            .map(|part| Self::from_utf16(part.to_vec()))
     }
 
     fn split_separator_unit(separator: char) -> u16 {
@@ -143,13 +158,13 @@ impl JsString {
     }
 
     pub fn trim(&self) -> Self {
-        Self(crate::string::trim_js_units(self.units()).to_vec())
+        Self::from_utf16(crate::string::trim_js_units(self.units()).to_vec())
     }
 
     /// `String.prototype.padEnd(width)`: pads with spaces to `width` UTF-16 units.
     pub fn pad_end(&self, width: usize) -> Self {
         let mut padded = self.clone();
-        padded.0.resize(width.max(self.len()), u16::from(b' '));
+        padded.units_mut().resize(width.max(self.len()), u16::from(b' '));
         padded
     }
 
@@ -160,7 +175,7 @@ impl JsString {
         };
         let mut result = first.into();
         for text in texts {
-            result.0.extend(separator.encode_utf16());
+            result.units_mut().extend(separator.encode_utf16());
             result.push_str(text);
         }
         result
@@ -373,7 +388,7 @@ impl From<char> for JsString {
 
 impl From<&str> for JsString {
     fn from(text: &str) -> Self {
-        Self(text.encode_utf16().collect())
+        Self::from_utf16(text.encode_utf16().collect())
     }
 }
 
@@ -421,6 +436,15 @@ impl rusqlite::types::FromSql for JsString {
 #[cfg(test)]
 mod join_tests {
     use super::JsString;
+
+    #[test]
+    fn clones_share_their_text_until_one_changes() {
+        let original = JsString::from("prompt");
+        let mut changed = original.clone();
+        assert_eq!(original.units().as_ptr(), changed.units().as_ptr());
+        changed.push_str("!");
+        assert_eq!((original, changed), ("prompt".into(), "prompt!".into()));
+    }
 
     #[test]
     fn join_empty_and_sole_item() {
