@@ -27,7 +27,7 @@ impl ReverseLines {
     pub(super) fn read_line(&mut self, file: &mut File) -> io::Result<Option<Line<'_>>> {
         let mut reversed = Vec::new();
         while let Some(end) = self.end {
-            let newline = self.chunk[..end].iter().rposition(|byte| *byte == b'\n');
+            let newline = memchr::memrchr(b'\n', &self.chunk[..end]);
             if newline.is_some() || self.position == 0 {
                 self.end = newline;
                 let start = newline.map_or(0, |index| index + 1);

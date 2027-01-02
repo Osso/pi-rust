@@ -2519,6 +2519,7 @@ dependencies = [
  "getrandom 0.4.3",
  "indexmap",
  "libproc",
+ "memchr",
  "nix",
  "parking_lot",
  "pi-agent-core",
