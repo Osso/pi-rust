@@ -330,6 +330,3 @@ pub struct ExtensionError {
 
 /// Extension provider configuration input, shared with the model runtime.
 pub type ProviderConfig = ProviderConfigInput;
-
-/// Provider model entry; Rust models carry their full shape.
-pub type ProviderModelConfig = Model;

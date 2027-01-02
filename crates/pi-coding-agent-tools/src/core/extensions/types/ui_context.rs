@@ -597,33 +597,6 @@ pub trait ExtensionUiContext: Send + Sync {
     }
 }
 
-/// `BeforeProviderRequestEventResult` (`unknown` in the source): the handler
-/// returns the replacement payload.
-pub type BeforeProviderRequestEventResult = Value;
-
-/// `AutocompleteProviderFactory`: wraps the current provider.
-///
-/// The source factory is `(current: AutocompleteProvider) => AutocompleteProvider`;
-/// Rust hands the shared trait object through.
-pub type AutocompleteProviderFactory = Arc<
-    dyn Fn(Rc<dyn pi_tui::autocomplete::AutocompleteProvider>) -> Rc<dyn pi_tui::autocomplete::AutocompleteProvider>
-        + Send
-        + Sync,
->;
-
-/// `EditorFactory`: builds a custom editor component.
-///
-/// The source returns `EditorComponent`; Rust returns a shared trait object.
-pub type EditorFactory = Arc<
-    dyn Fn(
-            ExtensionUiTui,
-            pi_tui::components::editor::EditorTheme,
-            crate::core::keybindings::KeybindingsManager,
-        ) -> Rc<RefCell<dyn pi_tui::EditorComponent>>
-        + Send
-        + Sync,
->;
-
 /// `SessionMutationTarget`: the session a multi-agent selection points at.
 ///
 /// The resolver can hand out a live handle through this trait.

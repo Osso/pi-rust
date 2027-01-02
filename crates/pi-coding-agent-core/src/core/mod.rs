@@ -41,7 +41,7 @@ pub use extensions::{
     ModelRequestEndEvent, ModelRequestStartEvent, RegisteredCommand, SessionBeforeCompactEvent, SessionBeforeForkEvent,
     SessionBeforeSwitchEvent, SessionBeforeTreeEvent, SessionCompactEvent, SessionShutdownEvent, SessionStartEvent,
     SessionTreeEvent, ToolCallEvent, ToolCallEventResult, ToolDefinition, ToolRenderResultOptions, ToolResultEvent,
-    TurnEndEvent, TurnStartEvent, WorkingIndicatorOptions, define_tool, discover_and_load_extensions,
+    TurnEndEvent, TurnStartEvent, WorkingIndicatorOptions, discover_and_load_extensions,
 };
 pub use multi_agent_store::{
     AgentActivity, AgentCurrentActivity, AgentCurrentActivityOwner, AgentFileReference, AgentLifecycleState,

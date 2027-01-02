@@ -69,16 +69,6 @@ pub trait FindOperations: Send + Sync {
     }
 }
 
-/// Local filesystem operations.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct LocalFindOperations;
-
-impl FindOperations for LocalFindOperations {
-    fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, io::Result<bool>> {
-        Box::pin(async move { Ok(path_exists(absolute_path).await) })
-    }
-}
-
 /// Options for [`FindTool`].
 #[derive(Clone, Default)]
 pub struct FindToolOptions {

@@ -608,38 +608,6 @@ pub struct ToolResultEvent {
     pub details: Option<JsValue>,
 }
 
-pub fn is_tool_call_event_type(event: &ToolCallEvent, tool_name: &str) -> bool {
-    event.tool_name.as_str() == tool_name
-}
-
-pub fn is_bash_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Bash
-}
-
-pub fn is_read_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Read
-}
-
-pub fn is_edit_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Edit
-}
-
-pub fn is_write_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Write
-}
-
-pub fn is_grep_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Grep
-}
-
-pub fn is_find_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Find
-}
-
-pub fn is_ls_tool_result(event: &ToolResultEvent) -> bool {
-    event.tool_name == ToolName::Ls
-}
-
 /// Declares `ExtensionEvent` and its handler-lookup name table from one list.
 macro_rules! extension_events {
     ($($variant:ident($payload:ty) => $name:literal,)*) => {

@@ -558,8 +558,3 @@ pub struct ExtensionExecOptions {
     pub timeout: Option<u64>,
     pub cwd: Option<JsString>,
 }
-
-/// Preserve standalone tool-definition inference (`defineTool`).
-pub fn define_tool(tool: ToolDefinition) -> ToolDefinition {
-    tool
-}
