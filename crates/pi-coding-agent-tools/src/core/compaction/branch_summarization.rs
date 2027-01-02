@@ -39,14 +39,6 @@ pub struct BranchSummaryResult {
     pub error: Option<JsString>,
 }
 
-/// Details stored in `BranchSummaryEntry.details` for file tracking.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BranchSummaryDetails {
-    pub read_files: Vec<JsString>,
-    pub modified_files: Vec<JsString>,
-}
-
 /// Entries prepared for branch summarization.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BranchPreparation {

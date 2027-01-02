@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime};
 use pi_ai::request::BoxFuture;
 use pi_coding_agent::core::footer_data_provider::{
     ExtensionStatus, FooterDataProvider, GitBranchRunner, find_git_paths, normalize_footer_executable_name,
-    resolve_footer_executable_name_with_env,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -124,22 +123,6 @@ fn footer_executable_name_omits_the_default_pi() {
     );
     assert_eq!(normalize_footer_executable_name(&JsString::from("node")), None);
     assert_eq!(normalize_footer_executable_name(&JsString::from("")), None);
-}
-
-#[test]
-fn footer_executable_name_prefers_the_wrapper_value() {
-    assert_eq!(
-        resolve_footer_executable_name_with_env(&[JsString::from("/repo/pi-test.sh")], Some(&JsString::from("pi-dev"))),
-        Some(JsString::from("pi-dev".to_owned()))
-    );
-    assert_eq!(
-        resolve_footer_executable_name_with_env(&[JsString::from("/usr/bin/pi")], Some(&JsString::from(""))),
-        None
-    );
-    assert_eq!(
-        resolve_footer_executable_name_with_env(&[JsString::from("/usr/bin/pi-dev")], None),
-        Some(JsString::from("pi-dev".to_owned()))
-    );
 }
 
 #[test]

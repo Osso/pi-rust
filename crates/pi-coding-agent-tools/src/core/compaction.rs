@@ -715,6 +715,6 @@ fn has_llm_messages(messages: &[AgentMessage]) -> Result<bool, CompactionError> 
 }
 
 pub use branch_summarization::{
-    BranchPreparation, BranchSummaryDetails, BranchSummaryResult, CollectEntriesResult, GenerateBranchSummaryOptions,
+    BranchPreparation, BranchSummaryResult, CollectEntriesResult, GenerateBranchSummaryOptions,
     collect_entries_for_branch_summary, generate_branch_summary, prepare_branch_entries,
 };

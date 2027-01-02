@@ -253,17 +253,6 @@ fn footer_name_from_os_path(path: &std::ffi::OsStr) -> Option<JsString> {
     footer_name_from_path(pi_js_compat::node_fs::decode_node_path(path))
 }
 
-/// Resolves the executable name shown by the footer.
-pub fn resolve_footer_executable_name_with_env(
-    paths: &[JsString],
-    configured_name: Option<&JsString>,
-) -> Option<JsString> {
-    if let Some(name) = configured_name.and_then(normalize_footer_executable_name) {
-        return Some(name);
-    }
-    paths.iter().find_map(footer_name_from_path)
-}
-
 /// Resolves the executable name from `PI_EXECUTABLE_NAME` and native executable paths.
 pub fn resolve_footer_executable_name() -> Option<JsString> {
     let configured = pi_js_compat::process_env::get("PI_EXECUTABLE_NAME").map(JsString::from);
