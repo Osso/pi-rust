@@ -30,42 +30,6 @@ pub type ImagesApi = String;
 pub type ImagesProviderId = String;
 pub type JsonObject = Map<String, Value>;
 
-pub const KNOWN_PROVIDERS: [&str; 33] = [
-    "ant-ling",
-    "anthropic",
-    "google",
-    "google-vertex",
-    "openai",
-    "openai-codex",
-    "openai-codex-gc",
-    "openai-codex-team",
-    "nvidia",
-    "deepseek",
-    "xai",
-    "groq",
-    "cerebras",
-    "openrouter",
-    "vercel-ai-gateway",
-    "zai",
-    "zai-coding-cn",
-    "minimax",
-    "minimax-cn",
-    "moonshotai",
-    "moonshotai-cn",
-    "huggingface",
-    "fireworks",
-    "together",
-    "opencode",
-    "opencode-go",
-    "kimi-coding",
-    "cloudflare-workers-ai",
-    "cloudflare-ai-gateway",
-    "xiaomi",
-    "xiaomi-token-plan-cn",
-    "xiaomi-token-plan-ams",
-    "xiaomi-token-plan-sgp",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThinkingLevel {
