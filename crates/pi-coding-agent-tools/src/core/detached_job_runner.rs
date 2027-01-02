@@ -22,7 +22,7 @@ use crate::core::runtime_process::ProcessIdentity;
 use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
-    read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state,
+    read_child_agents_of_tool_call, read_multi_agent_agent, read_multi_agent_runtime_ownership,
 };
 pub use crate::core::session_control_db::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, DetachedJobTerminalOutput,
@@ -469,36 +469,25 @@ fn find_persisted_bash_job(
     tool_call_id: &JsString,
 ) -> Result<Option<AgentSnapshot>, DetachedJobError> {
     let parent_id = options.owner_agent_id.clone().unwrap_or_else(|| "main".into());
-    let Some(state) = read_multi_agent_state(&options.control_db_path, &options.session_path)? else {
-        return Ok(None);
-    };
-    let mut candidates = Vec::new();
-    for value in state.agents {
-        let agent: AgentSnapshot = js_json::from_value(&value)?;
-        if !bash_job_matches(&agent, &parent_id, tool_call_id) {
-            continue;
-        }
-        candidates.push(agent);
-    }
-    candidates.sort_by(compare_persisted_bash_jobs);
-    Ok(candidates.into_iter().next())
+    let mut jobs = read_child_agents_of_tool_call(
+        &options.control_db_path,
+        &options.session_path,
+        &parent_id,
+        tool_call_id,
+    )?;
+    jobs.retain(has_bash_output);
+    jobs.sort_by(compare_persisted_bash_jobs);
+    Ok(jobs.into_iter().next())
 }
 
-fn bash_job_matches(agent: &AgentSnapshot, parent_id: &JsString, tool_call_id: &JsString) -> bool {
-    if agent.parent_id.as_ref() != Some(parent_id) {
-        return false;
-    }
-    let has_bash_output = agent.result.as_ref().is_some_and(|result| {
+fn has_bash_output(agent: &AgentSnapshot) -> bool {
+    agent.result.as_ref().is_some_and(|result| {
         result.file_refs.as_ref().is_some_and(|file_refs| {
             file_refs
                 .iter()
                 .any(|file_ref| file_ref.label.as_ref().is_some_and(|label| label == "Bash output"))
         })
-    });
-    if !has_bash_output {
-        return false;
-    }
-    agent.tool_call_id() == Some(tool_call_id)
+    })
 }
 
 fn compare_persisted_bash_jobs(left: &AgentSnapshot, right: &AgentSnapshot) -> std::cmp::Ordering {

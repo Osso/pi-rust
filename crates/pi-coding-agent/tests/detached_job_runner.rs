@@ -482,6 +482,11 @@ fn finds_the_active_bash_attempt_for_a_repeated_tool_call() {
         found.lifecycle,
         pi_coding_agent::core::multi_agent_store::AgentLifecycle::Cancelling
     );
+    let other_call = fixture
+        .controller
+        .find_bash_job_by_tool_call_id(&"tool-other".into())
+        .expect("find");
+    assert!(other_call.is_none(), "{other_call:?}");
 }
 
 #[test]

@@ -217,6 +217,30 @@ pub fn read_active_multi_agent_agents(
     })
 }
 
+/// Children of an agent that one of its tool calls started, without reading other agents or mail.
+pub fn read_child_agents_of_tool_call(
+    control_db_path: &JsString,
+    session_path: &JsString,
+    parent_id: &JsString,
+    tool_call_id: &JsString,
+) -> Result<Vec<AgentSnapshot>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare_cached(
+            "SELECT agent_id, data FROM multi_agent_agents
+             WHERE session_path = ?1 AND json_valid(data) AND json_extract(data, '$.parentId') = ?2
+               AND COALESCE(json_extract(data, '$.worker.toolCallId'), json_extract(data, '$.result.toolCallId')) = ?3
+             ORDER BY rowid",
+        )?;
+        let mut rows = statement.query(params![session_path, parent_id, tool_call_id])?;
+        let mut agents = Vec::new();
+        while let Some(row) = rows.next()? {
+            let context = js_format!("multi_agent_agents:{}#{}", session_path, row.get::<_, JsString>(0)?);
+            agents.push(parse_agent_snapshot(&row.get::<_, String>(1)?, &context)?);
+        }
+        Ok(agents)
+    })
+}
+
 /// Stored descendants of an agent whose revision `is_newer` accepts, without reading other agents.
 pub fn read_newer_descendant_agents(
     control_db_path: &JsString,
