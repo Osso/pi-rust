@@ -1,6 +1,6 @@
 use super::*;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 const FIRST: &str = r#"{"type":"message","id":"first","parentId":null,"timestamp":"2026-01-02T00:00:00Z","message":{"role":"user","content":"needle first \u0041lpha a\/b ÉTÉ"}}"#;
@@ -236,43 +236,66 @@ fn search_copy_warm_search_reads_only_a_small_part_of_the_transcript() {
 
 #[test]
 fn search_copy_concurrent_searches_across_threads_and_processes() {
-    const FIXTURE: &str = "PI_HISTORY_COPY_CONCURRENT_FIXTURE";
-    if let Some(path) = std::env::var_os(FIXTURE) {
-        let path = Path::new(&path);
-        assert_concurrent_searches(path);
-        return;
-    }
     let file = search_fixture(true);
-    let name = std::thread::current().name().unwrap().to_owned();
-    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/cargo-runner.sh");
-    let children: Vec<_> = (0..2)
-        .map(|_| {
-            std::process::Command::new(&runner)
-                .arg(std::env::current_exe().unwrap())
-                .args(["--exact", &name])
-                .env(FIXTURE, file.path())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap()
-        })
-        .collect();
-    assert_concurrent_searches(file.path());
-    for child in children {
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    search_in_two_processes(file.path());
     assert!(sidecar(file.path()).exists());
     let mut append = OpenOptions::new().append(true).open(file.path()).unwrap();
-    append.seek(SeekFrom::End(0)).unwrap();
     writeln!(append, "{TAIL}").unwrap();
-    assert_concurrent_searches(file.path());
+    search_in_two_processes(file.path());
     assert_eq!(matching_ids(file.path(), "appended"), ["tail"]);
+}
+
+fn search_in_two_processes(path: &Path) {
+    let children = [spawn_search_child(path), spawn_search_child(path)];
+    for child in children {
+        wait_for_search_child(child);
+    }
+}
+
+fn spawn_search_child(path: &Path) -> std::process::Child {
+    let test_name = concat!(module_path!(), "::concurrent_copy_child")
+        .split_once("::")
+        .unwrap()
+        .1;
+    // This test is already inside cargo-runner's sandbox; the child inherits it.
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--ignored", test_name])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(child.stdin.take().unwrap(), "{}", path.display()).unwrap();
+    child
+}
+
+fn wait_for_search_child(mut child: std::process::Child) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("concurrent search child exceeded 60 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+#[ignore = "started by the concurrent search test with a shared transcript on stdin"]
+fn concurrent_copy_child() {
+    let mut path = String::new();
+    std::io::stdin().read_line(&mut path).unwrap();
+    assert!(!path.is_empty());
+    assert_concurrent_searches(Path::new(path.trim_end()));
 }
 
 fn assert_concurrent_searches(path: &Path) {
