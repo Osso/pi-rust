@@ -92,7 +92,7 @@ Escalate a request only when at least one question in it needs one of these:
 - a new look, or the place where he finds something, in an app that he uses: a mockup, a redesign, a separate window or a tab. Escalate it also when an option is recommended. A small repair of an existing look, or a picture that only shows a fault, is not such a case;
 - a choice about how a product looks or behaves for its users that is hard to change later and has no clear best option.
 If you are unsure whether an item of this list applies, look at the evidence first. If it still may apply, escalate. If you are only unsure which option is best, answer.
-Only use choiceHistory attached to the current request, not another turn. It gives a recent user choice for the same question in this session, indexed in today's options, and whether a prediction matched. Check that the reasoning still applies. Never treat it as approval or skip a required escalation.
+payload.ownWords has the latest answers that the user typed himself to this session; use only those attached to the current request. A standing permission or rule in them ("deploy without asking as long as the risk is low") decides later questions of the same kind, also when an older rule or an item of the list above says to escalate. Apply it literally: only to what it names, and only when the question shows that its condition is met. An approval of one step is not a standing permission.
 Decide whether to escalate first. A prediction is never approval. When escalating questions with options, include predictions in question order: the option number the user would most likely select (1 is first), 0 if they would respond in their own words, or -1 for unknown, physical actions, credentials, free text or multiple selections. Do not guess personal facts. Keep predictions out of the reason: the asker receives the reason.
 Give answers keyed by the exact question text, one per question, each with a short reason. For a question with options, answer with one option label, several comma-separated labels when multiSelect is true, or your own words.
 
@@ -322,9 +322,12 @@ fn read_request_prompt(input: &RunSupervisorRequestInput) -> Result<JsString, Co
     }
     let history = crate::core::session_control_db::recent_question_predictions(&input.control_db_path, request)?;
     let mut prompt_request = request.clone();
-    prompt_request.payload.shift_remove("choiceHistory");
-    if let Some(feedback) = choices::feedback(request, &history) {
-        prompt_request.payload.insert("choiceHistory".into(), feedback);
+    prompt_request.payload.shift_remove("ownWords");
+    let own_words = choices::own_words(&history);
+    if !own_words.is_empty() {
+        prompt_request
+            .payload
+            .insert("ownWords".into(), JsValue::Array(own_words));
     }
     Ok(build_supervisor_prompt(&prompt_request))
 }

@@ -3,6 +3,8 @@ use super::{SupervisorRequest, SupervisorResponse, parse_response_object};
 use crate::core::session_control_db::RecentQuestionPrediction;
 use pi_js_compat::js_json::{JsString, JsValue};
 
+const OWN_WORDS_LIMIT: usize = 8;
+
 fn options(question: &JsValue) -> Option<&[JsValue]> {
     if question.get("multiSelect").and_then(JsValue::as_bool) == Some(true) {
         return None;
@@ -53,39 +55,36 @@ pub(super) fn predictions(
     supplied.then_some(choices)
 }
 
-fn prior_choice(current: &JsValue, row: &RecentQuestionPrediction) -> Option<JsValue> {
-    let (request, predictions) = row;
-    let answers = request.response.as_ref()?.get("answers")?.as_object()?;
-    let questions = request.payload.get("questions")?.as_array()?;
-    let text = current.get("question")?.as_string().filter(|s| !s.trim().is_empty())?;
-    let entry = answers.get(text)?;
-    let (i, previous) = questions
-        .iter()
-        .enumerate()
-        .find(|(_, q)| q.get("question").and_then(JsValue::as_string) == Some(text))?;
-    let label = entry.get("answer")?.as_string()?;
-    let chosen = answer_index(previous, label)?;
-    let current_index = answer_index(current, label)?;
-    let prediction = predictions.as_ref().and_then(|p| p.get(i)).copied().flatten();
-    Some(pi_js_compat::js_json!({
-        "previousUserChoiceInCurrentOptions": current_index,
-        "previousPredictionMatched": prediction.map(|p| p == chosen)
-    }))
+/// Whether the user typed `answer` himself instead of selecting offered options.
+fn is_own_words(question: &JsValue, answer: &str) -> bool {
+    let labels: Vec<String> = question
+        .get("options")
+        .and_then(JsValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|option| Some(option.get("label")?.as_string()?.to_utf8_lossy()))
+        .collect();
+    let is_label = |text: &str| labels.iter().any(|label| label == text);
+    !answer.trim().is_empty() && !is_label(answer) && !answer.split(", ").all(is_label)
 }
 
-pub(super) fn feedback(request: &SupervisorRequest, history: &[RecentQuestionPrediction]) -> Option<JsValue> {
-    let questions = request.payload.get("questions")?.as_array()?;
-    let choices: Vec<_> = questions
-        .iter()
-        .map(|current| {
-            history
-                .iter()
-                .find_map(|row| prior_choice(current, row))
-                .unwrap_or(JsValue::Null)
-        })
-        .collect();
-    choices
-        .iter()
-        .any(|value| !value.is_null())
-        .then_some(JsValue::Array(choices))
+/// The latest answers that the user typed himself in this session, newest first. They can hold a
+/// standing permission or rule that no offered option expresses.
+pub(super) fn own_words(history: &[RecentQuestionPrediction]) -> Vec<JsValue> {
+    let typed_answers = |(request, _): &RecentQuestionPrediction| -> Option<Vec<JsValue>> {
+        let response = request.response.as_ref()?;
+        let answers = response.get("answers")?.as_object()?;
+        let revised_at = response.get("revisedAt").and_then(JsValue::as_string).cloned();
+        let answered_at = revised_at.or_else(|| request.completed_at.as_deref().map(JsString::from));
+        let questions = request.payload.get("questions")?.as_array()?;
+        let typed = questions.iter().filter_map(|question| {
+            let text = question.get("question")?.as_string()?;
+            let answer = answers.get(text)?.get("answer")?.as_string()?;
+            is_own_words(question, &answer.to_utf8_lossy())
+                .then(|| pi_js_compat::js_json!({ "answeredAt": answered_at, "question": text, "answer": answer }))
+        });
+        Some(typed.collect())
+    };
+    let typed = history.iter().filter_map(typed_answers).flatten();
+    typed.take(OWN_WORDS_LIMIT).collect()
 }
