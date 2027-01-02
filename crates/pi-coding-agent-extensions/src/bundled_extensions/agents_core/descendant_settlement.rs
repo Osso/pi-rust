@@ -1,14 +1,13 @@
 //! Persisted descendant reconciliation before child terminalization.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use pi_js_compat::abort::AbortSignal;
-use pi_js_compat::js_json::{self, JsString};
+use pi_js_compat::js_json::JsString;
 
-use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle};
-use crate::core::session_control_db::read_multi_agent_state;
+use crate::core::multi_agent_store::{AgentLifecycle, MultiAgentStore, is_active_lifecycle};
+use crate::core::session_control_db::read_newer_descendant_agents;
 
 const DESCENDANT_RECONCILIATION_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -63,37 +62,18 @@ fn refresh_persisted_descendant_snapshots(store: &MultiAgentStore, agent_id: &Js
     let Some(persistence) = store.get_persistence_target() else {
         return Ok(());
     };
-    let Some(state) = read_multi_agent_state(&persistence.control_db_path, &persistence.session_path)
-        .map_err(|error| error.message().to_owned())?
-    else {
-        return Ok(());
-    };
-    let agents: Vec<AgentSnapshot> = state
-        .agents
-        .iter()
-        .map(js_json::from_value)
-        .collect::<Result<_, _>>()
-        .map_err(|error| JsString::from(error.to_string()))?;
-    let mut children_by_parent: HashMap<Option<&JsString>, Vec<&AgentSnapshot>> = HashMap::new();
-    for agent in &agents {
-        children_by_parent
-            .entry(agent.parent_id.as_ref())
-            .or_default()
-            .push(agent);
-    }
-    let mut pending_parent_ids = vec![agent_id];
-    while let Some(parent_id) = pending_parent_ids.pop() {
-        for child in children_by_parent.get(&Some(parent_id)).into_iter().flatten() {
-            let newer = store
-                .get_agent(&child.id)
-                .is_none_or(|current| child.revision > current.revision);
-            if newer {
-                store
-                    .publish_lifecycle_coordinator_snapshot(child)
-                    .map_err(|error| error.message)?;
-            }
-            pending_parent_ids.push(&child.id);
-        }
+    let is_newer = |id: &JsString, revision| store.get_agent(id).is_none_or(|current| revision > current.revision);
+    let newer = read_newer_descendant_agents(
+        &persistence.control_db_path,
+        &persistence.session_path,
+        agent_id,
+        is_newer,
+    )
+    .map_err(|error| error.message().to_owned())?;
+    for descendant in &newer {
+        store
+            .publish_lifecycle_coordinator_snapshot(descendant)
+            .map_err(|error| error.message)?;
     }
     Ok(())
 }

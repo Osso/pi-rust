@@ -214,6 +214,41 @@ pub fn read_active_multi_agent_agents(
     })
 }
 
+/// Stored descendants of an agent whose revision `is_newer` accepts, without reading other agents.
+pub fn read_newer_descendant_agents(
+    control_db_path: &JsString,
+    session_path: &JsString,
+    agent_id: &JsString,
+    is_newer: impl Fn(&JsString, i64) -> bool,
+) -> Result<Vec<AgentSnapshot>, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        let mut statement = db.prepare_cached(
+            "WITH RECURSIVE descendants(agent_id) AS (
+                SELECT agent_id FROM multi_agent_agents
+                WHERE session_path = ?1 AND json_valid(data) AND json_extract(data, '$.parentId') = ?2
+                UNION
+                SELECT child.agent_id FROM descendants AS parent
+                JOIN multi_agent_agents AS child
+                    ON child.session_path = ?1 AND json_valid(child.data)
+                    AND json_extract(child.data, '$.parentId') = parent.agent_id
+             )
+             SELECT agent.agent_id, json_extract(agent.data, '$.revision'), agent.data
+             FROM descendants JOIN multi_agent_agents AS agent
+                ON agent.session_path = ?1 AND agent.agent_id = descendants.agent_id",
+        )?;
+        let mut rows = statement.query(params![session_path, agent_id])?;
+        let mut agents = Vec::new();
+        while let Some(row) = rows.next()? {
+            let descendant_id: JsString = row.get(0)?;
+            if is_newer(&descendant_id, row.get(1)?) {
+                let context = js_format!("multi_agent_agents:{}#{}", session_path, descendant_id);
+                agents.push(parse_agent_snapshot(&row.get::<_, String>(2)?, &context)?);
+            }
+        }
+        Ok(agents)
+    })
+}
+
 /// Whether the session owns a detached job that has not finished. Its finish notice reads the
 /// session's metadata (a tool session's caller), so empty-session cleanup keeps that row.
 pub fn session_owns_running_detached_job(

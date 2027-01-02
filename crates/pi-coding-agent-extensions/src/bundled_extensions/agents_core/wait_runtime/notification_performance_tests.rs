@@ -218,3 +218,42 @@ async fn active_explore_consultations_do_not_keep_wait_agent_open() {
 
     assert!(matches!(wake, WaitNotificationsWake::None));
 }
+
+/// A child whose turn ended polls its descendants four times per second on the worker's only async thread.
+#[tokio::test]
+async fn descendant_settlement_skips_large_terminal_history() {
+    let temporary = tempfile::tempdir().unwrap();
+    let session = SessionFixture {
+        control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
+        session_path: "/fixture/session".into(),
+    };
+    let now = crate::utils::iso_time::now_iso_string();
+    seed_terminal_history(&session, &now);
+    let connection = crate::core::sqlite::create_sqlite_database(&session.control_db_path.to_utf8().unwrap()).unwrap();
+    connection
+        .execute(
+            "UPDATE multi_agent_agents SET data = json_set(data, '$.result.summary', ?)",
+            ["long report ".repeat(800)],
+        )
+        .unwrap();
+    for (agent_id, parent_id) in [("child", "history_1"), ("grandchild", "child")] {
+        let data = serialize_agent(agent_id, "completed", false, &now).replace("\"main\"", &format!("\"{parent_id}\""));
+        connection
+            .execute(
+                INSERT_AGENT_SQL,
+                ["/fixture/session", agent_id, data.as_str(), now.as_str()],
+            )
+            .unwrap();
+    }
+    let store = MultiAgentStore::new(MultiAgentStoreOptions::default());
+    store.set_persistence_session_manager(Some(&session));
+    let started = Instant::now();
+    super::super::dispatch_runtime::wait_for_active_descendants(&store, &"history_1".into(), None)
+        .await
+        .unwrap();
+    let elapsed = started.elapsed();
+    println!("DESCENDANTS_MS={}", elapsed.as_secs_f64() * 1000.0);
+    assert!(store.get_agent(&"grandchild".into()).is_some());
+    assert!(store.get_agent(&"history_2".into()).is_none());
+    assert!(elapsed < Duration::from_millis(100), "{elapsed:?}");
+}
