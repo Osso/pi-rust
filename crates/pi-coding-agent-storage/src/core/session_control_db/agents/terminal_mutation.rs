@@ -224,45 +224,26 @@ pub(crate) fn update_terminal_agent_if_current(
     )? == 1)
 }
 
+/// Walks from the active agents up to their ancestors. Waiting sessions ask this for every running
+/// detached job, so it must not read the finished agents.
 pub(crate) fn has_active_persisted_descendant(
     db: &Connection,
     session_path: impl Into<JsString>,
     ancestor_id: &JsString,
 ) -> Result<bool, ControlDbError> {
-    let session_path: &JsString = &session_path.into();
-    let mut statement = db.prepare("SELECT agent_id, data FROM multi_agent_agents WHERE session_path = ?")?;
-    let rows = statement
-        .query_map(params![session_path], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut agents = std::collections::HashMap::new();
-    for (agent_id, data) in rows {
-        let agent =
-            parse_stored_json_object_lossless(&data, &js_format!("multi_agent_agents:{}#{}", session_path, agent_id))?;
-        agents.insert(JsString::from(agent_id), agent);
-    }
-    for (agent_id, agent) in &agents {
-        if !is_nonterminal_lifecycle(agent.get("lifecycle")) {
-            continue;
-        }
-        let mut parent_id = agent.get("parentId").and_then(Value::as_string).cloned();
-        let mut visited = std::collections::HashSet::from([agent_id.clone()]);
-        while let Some(current_parent) = parent_id {
-            if !visited.insert(current_parent.clone()) {
-                break;
-            }
-            if *ancestor_id == current_parent {
-                return Ok(true);
-            }
-            parent_id = agents
-                .get(&current_parent)
-                .and_then(|parent| parent.get("parentId"))
-                .and_then(Value::as_string)
-                .cloned();
-        }
-    }
-    Ok(false)
+    let mut statement = db.prepare_cached(
+        "WITH RECURSIVE ancestors(agent_id) AS (
+            SELECT json_extract(data, '$.parentId') FROM multi_agent_agents
+            WHERE session_path = ?1 AND json_valid(data)
+                AND json_extract(data, '$.lifecycle') NOT IN ('completed','failed','aborted')
+            UNION
+            SELECT json_extract(parent.data, '$.parentId') FROM ancestors AS child
+            JOIN multi_agent_agents AS parent
+                ON parent.session_path = ?1 AND parent.agent_id = child.agent_id AND json_valid(parent.data)
+         )
+         SELECT EXISTS(SELECT 1 FROM ancestors WHERE agent_id = ?2)",
+    )?;
+    Ok(statement.query_row(params![session_path.into(), ancestor_id], |row| row.get(0))?)
 }
 
 pub(super) fn is_nonterminal_lifecycle(lifecycle: Option<&Value>) -> bool {
