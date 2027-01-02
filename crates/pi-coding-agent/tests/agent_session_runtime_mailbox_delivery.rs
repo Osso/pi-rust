@@ -515,7 +515,7 @@ async fn queued_question_screenshot_reaches_user_message() {
     );
     env.session.drain_runtime_coordination().await.unwrap();
     assert!(env.session.messages().iter().any(|message| matches!(message,
-        AgentMessage::User(user) if matches!(&user.content, UserContent::Blocks(blocks) if blocks.iter().any(|block| matches!(block, TextOrImageContent::Image(image) if image.data == "aW1hZ2U=" && image.mime_type == "image/png")))
+        AgentMessage::User(user) if matches!(&user.content, UserContent::Blocks(blocks) if blocks.iter().any(|block| matches!(block, TextOrImageContent::Image(image) if &*image.data == "aW1hZ2U=" && image.mime_type == "image/png")))
     )));
     assert!(read_runtime_mailbox_message(&env.control_db, id).unwrap().is_none());
 }
