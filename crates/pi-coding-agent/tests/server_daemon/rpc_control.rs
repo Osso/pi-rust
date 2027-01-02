@@ -99,6 +99,9 @@ fn daemon_peak_kib(server: &tokio::process::Child) -> u64 {
 #[tokio::test]
 async fn large_message_replies_bound_daemon_peak_memory_on_attach_and_rpc() {
     const COUNT: usize = 262_144;
+    // One parsed reply takes 19 MiB, and jemalloc copies the list while it grows (39 MiB in total).
+    // A second parsed copy would exceed the limit.
+    const LIMIT_KIB: u64 = 48 * 1024;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("large-reply");
     let mut text = std::fs::read_to_string(&path).unwrap();
@@ -138,8 +141,8 @@ async fn large_message_replies_bound_daemon_peak_memory_on_attach_and_rpc() {
     drop(client);
     fixture.stop(&mut server).await;
     eprintln!("daemon peak: attach +{attached} KiB, through RPC +{queried} KiB");
-    assert!(attached < 32 * 1024, "attach exceeded 32 MiB");
-    assert!(queried < 32 * 1024, "RPC exceeded 32 MiB");
+    assert!(attached < LIMIT_KIB, "attach exceeded {LIMIT_KIB} KiB");
+    assert!(queried < LIMIT_KIB, "RPC exceeded {LIMIT_KIB} KiB");
 }
 
 #[tokio::test]
