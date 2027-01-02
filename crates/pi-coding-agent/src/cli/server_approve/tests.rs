@@ -108,6 +108,27 @@ fn server_state_with_proof(authsudo_key: Option<&str>) -> ServerState {
     }
 }
 
+/// A running command below the attested test process.
+struct Command {
+    child: std::process::Child,
+    start: u64,
+}
+
+impl Command {
+    fn start() -> Self {
+        let child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
+        let start = read_process_identity(child.id()).unwrap().start_time_ticks;
+        Self { child, start }
+    }
+}
+
+impl Drop for Command {
+    fn drop(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+}
+
 fn own_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
@@ -179,6 +200,21 @@ impl Fixture {
             .unwrap()
             .extend(answer.as_object().unwrap().clone());
         self.command(frame).await
+    }
+
+    /// Waits until the server reports whether `command` waits for an answer.
+    async fn wait_pending(&self, command: &Command, expected: bool) {
+        let status = if expected { "pending" } else { "none" };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let query = json!({"pendingBelow":command.child.id(),"startTime":command.start});
+            let reply = reply_line(&mut self.send(query).await).await.unwrap();
+            if reply["status"] == status {
+                return;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "expected {status}, got {reply}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Connects like authd: an `Allow authsudo approval` prompt with the session-grant choices.
@@ -349,9 +385,9 @@ async fn approval_refuses_a_peer_that_is_not_the_broker_user() {
 }
 
 #[test]
-fn approval_admits_authd_as_root_with_or_without_the_broker_user() {
-    assert_eq!(approval_peers(Some(977)), [0, 977]);
-    assert_eq!(approval_peers(None), [0]);
+fn approval_admits_authd_and_the_server_user_with_or_without_the_broker_user() {
+    assert_eq!(approval_peers(1000, Some(977)), [0, 1000, 977]);
+    assert_eq!(approval_peers(1000, None), [0, 1000]);
 }
 
 #[tokio::test]
@@ -376,11 +412,26 @@ async fn approval_with_invalid_request_replies_error() {
 }
 
 #[tokio::test]
-async fn approval_timeout_replies_timeout_and_withdraws_the_question() {
+async fn approval_timeout_replies_timeout_and_keeps_the_question_for_the_next_request() {
     let fixture = fixture(own_uid());
-    let mut broker = fixture.ask(std::process::id(), fixture.start, 1).await;
-    assert_eq!(fixture.wait_listed(1).await.len(), 1);
+    let command = Command::start();
+    let mut broker = fixture.ask(command.child.id(), command.start, 1).await;
+    let question = fixture.wait_listed(1).await.remove(0);
     assert_eq!(reply_line(&mut broker).await, Some(json!({"status":"timeout"})));
+    assert_eq!(fixture.listed().await, [question.clone()]);
+
+    let mut retry = fixture.ask(command.child.id(), command.start, 60).await;
+    fixture.wait_pending(&command, true).await;
+    assert_eq!(
+        fixture.listed().await,
+        [question.clone()],
+        "the retry shows no second question"
+    );
+    fixture.answer(&question, json!({"answers":{TEXT:"Allow once"}})).await;
+    assert_eq!(
+        reply_line(&mut retry).await,
+        Some(json!({"status":"answered","choice":"Allow once"}))
+    );
     assert!(fixture.listed().await.is_empty());
 }
 
@@ -401,14 +452,46 @@ async fn approval_open_at_server_shutdown_closes_without_a_reply() {
 }
 
 #[tokio::test]
-async fn approval_broker_disconnect_withdraws_the_question() {
+async fn an_answer_after_the_requester_ended_serves_the_next_identical_request_once() {
     let fixture = fixture(own_uid());
-    let broker = fixture.ask(std::process::id(), fixture.start, 60).await;
+    let command = Command::start();
+    let broker = fixture.ask(command.child.id(), command.start, 60).await;
     let question = fixture.wait_listed(1).await.remove(0);
+    fixture.wait_pending(&command, true).await;
     drop(broker);
+    fixture.wait_pending(&command, false).await;
+    let late = fixture.answer(&question, json!({"answers":{TEXT:"Allow once"}})).await;
+    assert_eq!(late["data"]["question"]["state"], "answered");
+    assert!(fixture.listed().await.is_empty());
+
+    let other = json!({
+        "pid":std::process::id(),"startTime":fixture.start,"title":"Secrets Broker","message":"Unlock other:prod?",
+        "detail":"Requested by mysql","options":["Allow once","Deny"],"timeoutSecs":60
+    });
+    let _other = fixture.send(other).await;
+    assert_eq!(
+        fixture.wait_listed(1).await.len(),
+        1,
+        "another scope needs its own answer"
+    );
+
+    let mut retry = fixture.ask(command.child.id(), command.start, 60).await;
+    assert_eq!(
+        reply_line(&mut retry).await,
+        Some(json!({"status":"answered","choice":"Allow once"}))
+    );
+    let _again = fixture.ask(command.child.id(), command.start, 60).await;
+    assert_eq!(fixture.wait_listed(2).await.len(), 2, "one answer serves one request");
+}
+
+#[tokio::test]
+async fn an_authsudo_question_ends_with_its_requester() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let fixture = fixture_authd(own_uid(), &key);
+    let authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    assert_eq!(fixture.wait_listed(1).await.len(), 1);
+    drop(authd);
     assert!(fixture.wait_listed(0).await.is_empty());
-    let late = fixture.answer(&question, json!({"answers":{TEXT:"Deny"}})).await;
-    assert_eq!(late["error"]["code"], "not_found");
 }
 
 const AUTHSUDO_TEXT: &str = "Allow authsudo for this Pi session?\n\nRequested by authd";

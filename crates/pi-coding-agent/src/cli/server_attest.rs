@@ -459,6 +459,12 @@ fn project_processes(
     (live, runners)
 }
 
+/// Whether `process` is `ancestor` or runs below it. Both must be alive.
+pub(super) fn runs_below(process: ProcessRequest, ancestor: &ProcessRequest) -> bool {
+    let target = RegisteredProcesses::from([((ancestor.pid, ancestor.start_time), JsString::default())]);
+    match_ancestor(process, &target).is_some_and(|(_, chain)| chain_is_live(&chain))
+}
+
 fn match_ancestor(request: ProcessRequest, registered: &RegisteredProcesses) -> Option<(&JsString, ProcessChain)> {
     let mut pid = request.pid;
     let mut newest_start = request.start_time;

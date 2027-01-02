@@ -1,4 +1,4 @@
-//! Secrets Broker and authd approval prompts shown to pi server clients as a question of the attested
+//! Secrets Broker, appfw and authd approval prompts shown to pi server clients as a question of the attested
 //! session.
 //!
 //! Wire contract: `docs/specs/session-grants.md`, "Approval in Pi Desktop". A prompt is listed like a
@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
@@ -19,7 +19,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use super::server_attest::{ProcessRequest, WorkerSnapshot, attest_process, bind_listener, worker_snapshot};
+use super::server_attest::{
+    ProcessRequest, WorkerSnapshot, attest_process, bind_listener, runs_below, worker_snapshot,
+};
 use super::server_command::{CommandContext, DirectQuestion, PublishUpdates, ServerState};
 use super::server_question_handlers::direct_answered_summary;
 use super::server_question_utils::direct_question_summary;
@@ -30,23 +32,34 @@ const ROOT_UID: u32 = 0;
 const LIMIT: usize = 16 * 1024;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_TIMEOUT_SECS: u64 = 600;
+/// How long a question or its answer waits for the next attempt after its requester ended.
+const UNCLAIMED_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 /// Open and just-resolved approvals by question ID. One pi server daemon runs per process.
 static APPROVALS: LazyLock<Mutex<IndexMap<JsString, Approval>>> = LazyLock::new(Default::default);
 
 struct Approval {
+    /// The process (PID, start ticks) that needs the answer.
+    requester: (u32, u64),
+    /// A repeated request gets only the question and the answer of its own program.
+    peer_uid: u32,
     authsudo: bool,
     session_id: JsString,
     root_ref: JsString,
     question: DirectQuestion,
     text: JsString,
     options: Vec<JsString>,
-    /// Taken by the first valid answer, or by the listener when the prompt ends without one.
+    /// Taken by the first valid answer, or by the listener when its requester ends without one.
     decide: Option<oneshot::Sender<Decision>>,
+    /// Set while no requester waits: the question stays open until this time.
+    unclaimed_until: Option<Instant>,
+    /// An answer given while no requester waited, for the next identical request.
+    kept_decision: Option<Decision>,
     /// The answered or cancelled summary, listed until the listener removes the prompt.
     resolved: Option<JsObject>,
 }
 
+#[derive(Clone)]
 enum Decision {
     Chosen(JsString),
     Cancelled,
@@ -69,7 +82,7 @@ enum Ended {
 
 struct Approver {
     authd_uid: u32,
-    /// Peer uids that may ask: root (authd) and the `secrets-broker` user when it exists.
+    /// Peer uids that may ask, see [`approval_peers`].
     peer_uids: Vec<u32>,
     db: JsString,
     workers: WorkerSnapshot,
@@ -99,6 +112,21 @@ struct ApprovalRequest {
     timeout_secs: u64,
 }
 
+/// Asks whether a process at or below this one waits for an answer, so that a time limit can wait too.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PendingQuery {
+    pending_below: u32,
+    start_time: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Approval(ApprovalRequest),
+    Pending(PendingQuery),
+}
+
 impl ApprovalRequest {
     fn is_valid(&self) -> bool {
         let unique = self.options.iter().collect::<HashSet<_>>().len() == self.options.len();
@@ -109,9 +137,9 @@ impl ApprovalRequest {
     }
 }
 
-/// Root and the `secrets-broker` user's uid, when that user exists.
-fn approval_peers(broker_uid: Option<u32>) -> Vec<u32> {
-    std::iter::once(ROOT_UID).chain(broker_uid).collect()
+/// Root, the user of this server (appfw) and the `secrets-broker` user, when that user exists.
+fn approval_peers(server_uid: u32, broker_uid: Option<u32>) -> Vec<u32> {
+    [ROOT_UID, server_uid].into_iter().chain(broker_uid).collect()
 }
 
 fn lookup_broker_uid() -> Option<u32> {
@@ -124,10 +152,11 @@ fn lookup_broker_uid() -> Option<u32> {
     }
 }
 
-/// Starts `@pi-approve-<uid>` for peers running as root (authd) or the `secrets-broker` user.
+/// Starts `@pi-approve-<uid>` for authd, appfw and the Secrets Broker.
 pub(super) fn launch(state: &Arc<ServerState>) {
-    let peer_uids = approval_peers(lookup_broker_uid());
-    let name = format!("pi-approve-{}", rustix::process::getuid().as_raw());
+    let server_uid = rustix::process::getuid().as_raw();
+    let peer_uids = approval_peers(server_uid, lookup_broker_uid());
+    let name = format!("pi-approve-{server_uid}");
     let listener = match bind_listener(&name) {
         Ok(listener) => listener,
         Err(error) => {
@@ -162,6 +191,7 @@ pub(super) fn question_summaries() -> Vec<JsObject> {
         .lock()
         .expect("approval prompts lock")
         .iter()
+        .filter(|(_, approval)| approval.kept_decision.is_none())
         .map(|(question_id, approval)| {
             let mut summary = approval
                 .resolved
@@ -184,6 +214,13 @@ pub(super) fn resolve(
 }
 
 impl Approval {
+    /// The same program asks the same question for the same session tree.
+    fn asks_the_same(&self, other: &Self) -> bool {
+        self.peer_uid == other.peer_uid
+            && self.root_ref == other.root_ref
+            && self.question.questions == other.question.questions
+    }
+
     fn mark_source(&self, summary: &mut JsObject) {
         if self.authsudo {
             summary.insert("authsudo".into(), JsValue::Bool(true));
@@ -225,6 +262,11 @@ impl Approval {
             }
         }
         self.mark_source(&mut summary);
+        if self.unclaimed_until.is_some() && self.kept_decision.is_none() {
+            self.kept_decision = Some(decision);
+            self.unclaimed_until = Some(Instant::now() + UNCLAIMED_LIFETIME);
+            return Ok(summary);
+        }
         let Some(decide) = self.decide.take() else {
             return Err(("already_resolved", "The approval is no longer pending"));
         };
@@ -259,7 +301,7 @@ async fn serve(listener: UnixListener, approver: Arc<Approver>) {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
                     if let Some(uid) = approval_peer(&stream, &approver.peer_uids) {
-                        clients.spawn(serve_client(stream, Arc::clone(&approver), uid == approver.authd_uid));
+                        clients.spawn(serve_client(stream, Arc::clone(&approver), uid));
                     }
                 }
                 Err(error) => {
@@ -286,9 +328,10 @@ fn approval_peer(stream: &UnixStream, peer_uids: &[u32]) -> Option<u32> {
     }
 }
 
-async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, authsudo: bool) {
+async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, peer_uid: u32) {
     let reply = match read_request(&mut stream).await {
-        Some(request) => ask(&mut stream, request, &approver, authsudo).await,
+        Some(Request::Approval(request)) => ask(&mut stream, request, &approver, peer_uid).await,
+        Some(Request::Pending(query)) => Some(pending_reply(&query)),
         None => Some(json!({"status":"error"})),
     };
     let Some(reply) = reply else { return };
@@ -300,20 +343,42 @@ async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, authsudo:
     }
 }
 
-async fn read_request(stream: &mut UnixStream) -> Option<ApprovalRequest> {
+async fn read_request(stream: &mut UnixStream) -> Option<Request> {
     let mut bytes = Vec::with_capacity(1024);
     let mut reader = BufReader::new(stream).take((LIMIT + 1) as u64);
     let read = tokio::time::timeout(REQUEST_DEADLINE, reader.read_until(b'\n', &mut bytes)).await;
     if !matches!(read, Ok(Ok(_))) || bytes.len() > LIMIT || bytes.last() != Some(&b'\n') {
         return None;
     }
-    serde_json::from_slice::<ApprovalRequest>(&bytes)
+    serde_json::from_slice::<Request>(&bytes)
         .ok()
-        .filter(ApprovalRequest::is_valid)
+        .filter(|request| match request {
+            Request::Approval(request) => request.is_valid(),
+            Request::Pending(_) => true,
+        })
 }
 
-/// Shows the prompt until a decision, the timeout or the broker's disconnect; `None` means no reply.
-async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver, authsudo: bool) -> Option<Value> {
+fn pending_reply(query: &PendingQuery) -> Value {
+    let waiting = APPROVALS
+        .lock()
+        .expect("approval prompts lock")
+        .values()
+        .filter(|approval| approval.decide.is_some())
+        .map(|approval| approval.requester)
+        .collect::<Vec<_>>();
+    let ancestor = ProcessRequest {
+        pid: query.pending_below,
+        start_time: query.start_time,
+    };
+    let pending = waiting
+        .into_iter()
+        .any(|(pid, start_time)| runs_below(ProcessRequest { pid, start_time }, &ancestor));
+    json!({"status": if pending { "pending" } else { "none" }})
+}
+
+/// Shows the prompt until a decision, the timeout or the requester's disconnect; `None` means no reply.
+async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver, peer_uid: u32) -> Option<Value> {
+    let authsudo = peer_uid == approver.authd_uid;
     let (session_id, root_ref) = match attested_session(&request, approver, authsudo).await {
         Ok(identity) => identity,
         Err(reply) => return Some(reply),
@@ -323,13 +388,18 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         return Some(json!({"status":"error"}));
     };
     let timeout = Duration::from_secs(request.timeout_secs);
-    let (question_id, mut decided) = register(
+    let approval = new_approval(
         session_id,
         root_ref,
         format!("approval-{dialog_id}").into(),
         request,
+        peer_uid,
         authsudo,
     );
+    let (question_id, mut decided) = match claim_or_register(approval) {
+        Claim::Answered(decision) => return Some(decision.reply()),
+        Claim::Waiting(question_id, decided) => (question_id, decided),
+    };
     (approver.publish)();
     let mut byte = [0];
     let ended = tokio::select! {
@@ -337,6 +407,9 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         () = tokio::time::sleep(timeout) => Ended::Timeout,
         _ = stream.read(&mut byte) => Ended::Disconnected,
     };
+    if !authsudo && !matches!(ended, Ended::Decided(_)) {
+        return leave_unclaimed(question_id, &ended, &mut decided, &approver.publish);
+    }
     let reply = closing_reply(&question_id, ended, &mut decided);
     // Clients see the answered or cancelled state before the prompt is withdrawn.
     (approver.publish)();
@@ -346,6 +419,71 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         .shift_remove(&question_id);
     (approver.publish)();
     reply
+}
+
+enum Claim {
+    Answered(Decision),
+    Waiting(JsString, oneshot::Receiver<Decision>),
+}
+
+/// Takes over the question of an identical earlier request whose requester ended, or adds a new one.
+fn claim_or_register(mut approval: Approval) -> Claim {
+    let now = Instant::now();
+    let mut approvals = APPROVALS.lock().expect("approval prompts lock");
+    approvals.retain(|_, open| open.unclaimed_until.is_none_or(|until| until > now));
+    let earlier = approvals
+        .iter()
+        .find(|(_, open)| open.unclaimed_until.is_some() && open.asks_the_same(&approval))
+        .map(|(question_id, _)| question_id.clone());
+    let (decide, decided) = oneshot::channel();
+    let Some(question_id) = earlier else {
+        approval.decide = Some(decide);
+        let question_id = super::server_worker::question_key(&approval.session_id, &approval.question.dialog_id);
+        approvals.insert(question_id.clone(), approval);
+        return Claim::Waiting(question_id, decided);
+    };
+    if let Some(decision) = approvals[&question_id].kept_decision.clone() {
+        approvals.shift_remove(&question_id);
+        return Claim::Answered(decision);
+    }
+    let open = &mut approvals[&question_id];
+    open.unclaimed_until = None;
+    open.decide = Some(decide);
+    open.requester = approval.requester;
+    Claim::Waiting(question_id, decided)
+}
+
+/// Keeps the question open after its requester ended, so that the user's answer is not lost.
+fn leave_unclaimed(
+    question_id: JsString,
+    ended: &Ended,
+    decided: &mut oneshot::Receiver<Decision>,
+    publish: &PublishUpdates,
+) -> Option<Value> {
+    let mut approvals = APPROVALS.lock().expect("approval prompts lock");
+    let open = approvals.get_mut(&question_id)?;
+    open.decide = None;
+    open.unclaimed_until = Some(Instant::now() + UNCLAIMED_LIFETIME);
+    // The answer can arrive in the same moment as the end of the requester.
+    open.kept_decision = decided.try_recv().ok();
+    drop(approvals);
+    publish();
+    tokio::spawn(withdraw_unclaimed(question_id, Arc::clone(publish)));
+    matches!(ended, Ended::Timeout).then(|| json!({"status":"timeout"}))
+}
+
+async fn withdraw_unclaimed(question_id: JsString, publish: PublishUpdates) {
+    tokio::time::sleep(UNCLAIMED_LIFETIME).await;
+    let now = Instant::now();
+    let mut approvals = APPROVALS.lock().expect("approval prompts lock");
+    let expired = approvals
+        .get(&question_id)
+        .is_some_and(|open| open.unclaimed_until.is_some_and(|until| until <= now));
+    if expired {
+        approvals.shift_remove(&question_id);
+        drop(approvals);
+        publish();
+    }
 }
 
 async fn attested_session(
@@ -442,42 +580,40 @@ async fn origin_authsudo_grant(
     )))
 }
 
-fn register(
+fn new_approval(
     session_id: JsString,
     root_ref: JsString,
     dialog_id: JsString,
     request: ApprovalRequest,
+    peer_uid: u32,
     authsudo: bool,
-) -> (JsString, oneshot::Receiver<Decision>) {
+) -> Approval {
+    let requester = (request.pid, request.start_time);
     let text = JsString::from(format!("{}\n\n{}", request.message, request.detail));
     let options = request.options.into_iter().map(JsString::from).collect::<Vec<_>>();
-    let questions = approval_questions(&text, request.title.into(), &options);
     let question = DirectQuestion {
         dialog_id: dialog_id.clone(),
-        tool_call_id: dialog_id.clone(),
+        tool_call_id: dialog_id,
         blocking: true,
         created_at: super::server_worker::now_iso(),
-        questions,
+        questions: approval_questions(&text, request.title.into(), &options),
         supervisor_review: false,
         supervisor_escalated: false,
     };
-    let question_id = super::server_worker::question_key(&session_id, &dialog_id);
-    let (decide, decided) = oneshot::channel();
-    let approval = Approval {
+    Approval {
+        requester,
+        peer_uid,
         authsudo,
         session_id,
         root_ref,
         question,
         text,
         options,
-        decide: Some(decide),
+        decide: None,
+        unclaimed_until: None,
+        kept_decision: None,
         resolved: None,
-    };
-    APPROVALS
-        .lock()
-        .expect("approval prompts lock")
-        .insert(question_id.clone(), approval);
-    (question_id, decided)
+    }
 }
 
 /// The single-choice `ask_questions` payload that shows one approval prompt.
