@@ -45,10 +45,9 @@ use values::{
 
 pub use storage::{FileSettingsStorage, InMemorySettingsStorage, SettingsStorage};
 pub use types::{
-    AgentProfileContext, AgentProfileSettings, AgentProfileThinkingLevel, BranchSummarySettings,
-    BranchSummarySettingsView, CompactionSettings, CompactionSettingsView, DefaultProjectTrust, DoubleEscapeAction,
-    ImageSettings, MarkdownSettings, MermaidRenderingMode, PackageFilter, PackageSource, ProviderRetrySettings,
-    ProviderRetrySettingsView, RetrySettings, RetrySettingsView, TerminalSettings, ThinkingBudgetsSettings,
+    AgentProfileContext, AgentProfileSettings, AgentProfileThinkingLevel, BranchSummarySettingsView,
+    CompactionSettings, CompactionSettingsView, DefaultProjectTrust, DoubleEscapeAction, MermaidRenderingMode,
+    PackageFilter, PackageSource, ProviderRetrySettingsView, RetrySettingsView, ThinkingBudgetsSettings,
     TreeFilterMode,
 };
 

@@ -18,55 +18,6 @@ pub struct CompactionSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BranchSummarySettings {
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub reserve_tokens: Option<f64>,
-    pub skip_prompt: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderRetrySettings {
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub timeout_ms: Option<f64>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub max_retries: Option<f64>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub max_retry_delay_ms: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RetrySettings {
-    pub enabled: Option<bool>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub max_retries: Option<f64>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub base_delay_ms: Option<f64>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub max_backoff_ms: Option<f64>,
-    pub provider: Option<ProviderRetrySettings>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TerminalSettings {
-    pub show_images: Option<bool>,
-    #[serde(serialize_with = "pi_js_compat::number::serialize_option")]
-    pub image_width_cells: Option<f64>,
-    pub clear_on_shrink: Option<bool>,
-    pub show_terminal_progress: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImageSettings {
-    pub auto_resize: Option<bool>,
-    pub block_images: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThinkingBudgetsSettings {
     #[serde(
         default,
@@ -110,13 +61,6 @@ impl MermaidRenderingMode {
             Self::Streaming => "streaming",
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MarkdownSettings {
-    pub code_block_indent: Option<JsString>,
-    pub mermaid: Option<MermaidRenderingMode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
