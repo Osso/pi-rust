@@ -5,6 +5,9 @@ use pi_js_compat::{
 use pi_orchestrator::rpc_process::RpcProcessInstance;
 #[path = "../../pi-coding-agent/tests/support/executable_script.rs"]
 mod executable_script;
+
+/// Ends a test that hangs. The first Node start took more than 3 s on a loaded CI runner.
+const HANG_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 #[tokio::test]
 async fn child_response_correlation_events_exit_and_disposal() {
     let dir = tempfile::tempdir().unwrap();
@@ -143,13 +146,10 @@ async fn child_ignores_invalid_frames_before_a_correlated_response() {
     let events = received.clone();
     rpc.on_event(std::sync::Arc::new(move |value| events.lock().unwrap().push(value)));
     for id in ["first", "second"] {
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            rpc.send(json!({"type":"malformed","id":id})),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let response = tokio::time::timeout(HANG_LIMIT, rpc.send(json!({"type":"malformed","id":id})))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             response,
             json!({"type":"response","id":id,"command":"malformed","success":true})
@@ -187,9 +187,7 @@ async fn child_spawn_and_closed_stdin_report_exact_errors() {
             notify.notify_one();
         }
     }));
-    tokio::time::timeout(std::time::Duration::from_secs(3), ready.notified())
-        .await
-        .unwrap();
+    tokio::time::timeout(HANG_LIMIT, ready.notified()).await.unwrap();
     assert_eq!(
         rpc.send(json!({"type":"get_state","id":"probe"})).await.unwrap_err(),
         "write EPIPE"
@@ -218,9 +216,7 @@ async fn child_disposal_rejects_a_pending_request_after_child_receipt() {
     }));
     let clone = rpc.clone();
     let pending = tokio::spawn(async move { clone.send(json!({"type":"hold","id":"pending"})).await });
-    tokio::time::timeout(std::time::Duration::from_secs(3), ready.notified())
-        .await
-        .unwrap();
+    tokio::time::timeout(HANG_LIMIT, ready.notified()).await.unwrap();
     rpc.dispose().await.unwrap();
     assert_eq!(pending.await.unwrap().unwrap_err(), "RPC process disposed");
     assert_eq!(
