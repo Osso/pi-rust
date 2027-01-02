@@ -415,9 +415,18 @@ fn recording_target(frames: Arc<Mutex<Vec<Value>>>) -> HubRequest {
     })
 }
 
-/// Sends the recorded transfer to this server, as a move back would.
+fn write_history_search_copy(transcript: &str) -> std::path::PathBuf {
+    let copy = std::path::PathBuf::from(format!("{transcript}.history-search"));
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, "stale history copy").unwrap();
+    copy
+}
+
+/// Sends the recorded transfer to this server, as a move back would. A history search copy of an
+/// earlier transcript lies at each target path and must be gone after the commit.
 async fn replay_transfer(frames: &[Value]) {
     let mut transfer = Value::Null;
+    let mut stale_copies = Vec::new();
     for frame in frames {
         let step = frame_step(frame);
         if !["begin", "chunk", "commit"].contains(&step) {
@@ -434,7 +443,17 @@ async fn replay_transfer(frames: &[Value]) {
         assert_eq!(response["success"], true, "{response}");
         if step == "begin" {
             transfer = response["data"]["transferId"].clone();
+            let targets = response["data"]["paths"].as_array().unwrap();
+            stale_copies.extend(
+                targets
+                    .iter()
+                    .map(|path| write_history_search_copy(path.as_str().unwrap())),
+            );
         }
+    }
+    assert_eq!(stale_copies.len(), 2);
+    for copy in stale_copies {
+        assert!(!copy.exists(), "{}", copy.display());
     }
 }
 
@@ -468,6 +487,7 @@ async fn compacted_move_sends_sub_agents_and_its_return_keeps_the_full_archive()
         )
         .unwrap();
 
+    let source_copy = write_history_search_copy(main_path.to_str().unwrap());
     let frames = Arc::new(Mutex::new(Vec::new()));
     let moved = run_move_command(
         json!({"id":"move-test","type":"move_session","sessionId":"main","toHostId":"move-target"}),
@@ -481,6 +501,8 @@ async fn compacted_move_sends_sub_agents_and_its_return_keeps_the_full_archive()
         "{}",
         stringify_lossless(&moved)
     );
+    assert!(!source_copy.exists(), "the archived transcript keeps no plain copy");
+    assert!(child_path.is_file(), "the source archives only the main transcript");
     let frames = frames.lock().unwrap().clone();
     let begin = frames.iter().find(|frame| frame_step(frame) == "begin").unwrap();
     let ids: Vec<_> = begin["files"]
