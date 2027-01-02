@@ -8,6 +8,10 @@ use crate::utils::executable::find_executable;
 
 const USER_BUS_ENV_KEYS: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];
 
+/// All jobs share the CPU share of this slice, which the host sets in its unit file. In the default
+/// `app.slice` each job gets the same share as a whole desktop application, whatever its `nice`.
+const JOBS_SLICE: &str = "pijobs.slice";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerInvocation {
     pub args: Vec<JsString>,
@@ -35,8 +39,10 @@ pub fn runner_invocation_outside_service(invocation: RunnerInvocation, cgroup: &
         .into_iter()
         .map(JsString::from)
         .collect::<Vec<_>>();
-    if let Some(slice) = worker_network_slice(cgroup) {
-        args.push(format!("--slice={slice}").into());
+    match worker_network_slice(cgroup) {
+        // The network grant needs the worker's slice. There the job yields only to its worker.
+        Some(slice) => args.extend([format!("--slice={slice}").into(), "--property=CPUWeight=idle".into()]),
+        None => args.push(format!("--slice={JOBS_SLICE}").into()),
     }
     args.push("--".into());
     args.push(invocation.executable);
@@ -117,6 +123,7 @@ mod tests {
             let invocation = runner_invocation_outside_service(runner(), cgroup);
             assert!(invocation.executable.ends_with("systemd-run"), "{cgroup}");
             assert!(invocation.args.contains(&"--scope".into()), "{cgroup}");
+            assert!(invocation.args.contains(&"--slice=pijobs.slice".into()), "{cgroup}");
             assert_eq!(invocation.args.last().unwrap(), "/tmp/launch.json");
         }
     }
@@ -129,6 +136,8 @@ mod tests {
         assert!(invocation.executable.ends_with("systemd-run"));
         assert!(invocation.args.contains(&"--scope".into()));
         assert!(invocation.args.contains(&format!("--slice={slice}").into()));
+        assert!(invocation.args.contains(&"--property=CPUWeight=idle".into()));
+        assert!(!invocation.args.contains(&"--slice=pijobs.slice".into()));
         assert_eq!(worker_network_slice(&format!("{path}/run-p123.scope\n")), Some(slice));
     }
 
@@ -139,6 +148,10 @@ mod tests {
             "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pi-server.service\n",
         );
         assert!(invocation.executable.ends_with("systemd-run"));
+        assert!(invocation.args.contains(&"--slice=pijobs.slice".into()));
+        // A job that a job starts stays in the slice.
+        let nested = "0::/user.slice/user-1000.slice/user@1000.service/pijobs.slice/run-p123.scope\n";
+        assert_eq!(runner_invocation_outside_service(runner(), nested), invocation);
     }
 
     #[test]
