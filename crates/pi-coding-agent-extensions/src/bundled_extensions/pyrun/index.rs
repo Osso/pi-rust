@@ -97,8 +97,6 @@ const PYRUN_PROMPT_GUIDELINES: [PyrunGuideline; 17] = [
     ),
 ];
 
-pub const PYRUN_PROMPT_GUIDELINE_COUNT: usize = PYRUN_PROMPT_GUIDELINES.len();
-
 #[derive(Clone, Default)]
 pub struct PyrunExtensionOptions {
     pub background_jobs_store: Option<Arc<crate::core::multi_agent_store::MultiAgentStore>>,

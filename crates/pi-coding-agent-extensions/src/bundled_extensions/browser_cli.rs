@@ -43,12 +43,6 @@ pub struct BrowserCliCommandExecution {
     pub exit_code: Option<i32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowserCliBatchResult {
-    pub commands: Vec<BrowserCliCommandExecution>,
-}
-
 pub type BrowserCliCommandRunner = Arc<
     dyn Fn(
             String,
