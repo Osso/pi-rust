@@ -1,0 +1,289 @@
+use super::*;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+const FIRST: &str = r#"{"type":"message","id":"first","parentId":null,"timestamp":"2026-01-02T00:00:00Z","message":{"role":"user","content":"needle first \u0041lpha a\/b ÉTÉ"}}"#;
+const TAIL: &str = r#"{"type":"message","id":"tail","parentId":"last","timestamp":"2026-01-03T00:00:00Z","message":{"role":"user","content":"needle appended"}}"#;
+const OTHER_ENTRIES: &[&str] = &[
+    r#"{"type":"message","id":"abandoned","parentId":"first","timestamp":"2026-01-03T00:00:00Z","message":{"role":"user","content":"needle abandoned"}}"#,
+    r#"{"type":"message","id":"neighbor","parentId":"first","timestamp":"2026-01-03T00:00:00Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden thought"},{"type":"toolCall","name":"fixture","arguments":{"fraction":1e-6,"huge":1e400}},{"type":"image","data":"hidden pixels"},{"type":"text","text":"neighbor text","textSignature":"hidden signature"}]}}"#,
+    r#"{"type":"message","id":"hosted","parentId":"neighbor","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":[{"type":"anthropicHostedTool","raw":{"type":"web_search_tool_result","content":[{"title":"hosted title","url":"https://example.test/"}]}}]}}"#,
+    r#"{"type":"compaction","id":"summary","parentId":"hosted","timestamp":"2026-01-03T00:00:00Z","summary":"needle summary","firstKeptEntryId":"hosted","tokensBefore":2}"#,
+    r#"{"type":"message","id":"last","parentId":"summary","timestamp":"2026-01-04T00:00:00Z","message":{"role":"toolResult","toolName":"fixture","content":[{"type":"text","text":"needle last"}],"details":{"hidden":"hidden detail"}}}"#,
+];
+
+fn search_fixture(large: bool) -> tempfile::NamedTempFile {
+    let mut file = tempfile::NamedTempFile::with_suffix(".jsonl").unwrap();
+    let mut output = BufWriter::new(file.as_file_mut());
+    writeln!(output, "{FIRST}").unwrap();
+    if large {
+        write_padding(&mut output);
+    }
+    for line in OTHER_ENTRIES {
+        writeln!(output, "{line}").unwrap();
+    }
+    output.flush().unwrap();
+    drop(output);
+    file
+}
+
+fn write_padding(output: &mut impl Write) {
+    let details = "p".repeat(256 * 1024);
+    let content = "q".repeat(24 * 1024);
+    // Large inactive branches keep the offsets different and the projection spans two frames.
+    for index in 0..70 {
+        writeln!(output, r#"{{"type":"message","id":"padding{index}","parentId":"first","timestamp":"2026-01-02T00:00:00Z","message":{{"role":"toolResult","toolName":"fixture","content":"{content}","details":"{details}"}}}}"#).unwrap();
+    }
+}
+
+fn sidecar(path: &Path) -> PathBuf {
+    path.with_extension("jsonl.history-search")
+}
+
+fn search_with(source: &HistorySearchSource, params: serde_json::Value) -> Value {
+    execute_search(source, &serde_json::from_value(params).unwrap())
+        .unwrap()
+        .details
+        .unwrap()
+}
+
+fn ids(details: &Value) -> Vec<String> {
+    details["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["matched"] == Value::Bool(true))
+        .map(|entry| entry["id"].as_string().unwrap().to_utf8_lossy())
+        .collect()
+}
+
+fn compare_pages(
+    cached: &HistorySearchSource,
+    original: &HistorySearchSource,
+    bounds: serde_json::Value,
+) -> Vec<String> {
+    let mut params = json!({"query":"needle", "limit":1, "context_entries":1});
+    params
+        .as_object_mut()
+        .unwrap()
+        .extend(bounds.as_object().unwrap().clone());
+    let mut matched = Vec::new();
+    for _ in 0..3 {
+        let page = search_with(cached, params.clone());
+        assert_eq!(page, search_with(original, params.clone()));
+        assert_eq!(page["totalMatches"], Value::Number(3.0));
+        matched.extend(ids(&page));
+        let Some(cursor) = page.get("nextCursor").and_then(Value::as_string) else {
+            return matched;
+        };
+        params["cursor"] = json!(cursor.to_utf8_lossy());
+    }
+    panic!("the third page still has a cursor");
+}
+
+fn current_source(file: &tempfile::NamedTempFile) -> HistorySearchSource {
+    let loaded = serde_json::from_str(r#"{"type":"message","id":"retained","parentId":"last","timestamp":"2026-01-05T00:00:00Z","message":{"role":"user","content":"after compaction"}}"#).unwrap();
+    HistorySearchSource {
+        kind: SearchSourceKind::CurrentSession,
+        session: HistorySession::Current {
+            branch: vec![loaded],
+            path: file.path().to_str().unwrap().into(),
+            parent: Some("last".into()),
+        },
+        context_entry_ids: Some(
+            [JsString::from("retained"), JsString::from("last")]
+                .into_iter()
+                .collect(),
+        ),
+    }
+}
+
+#[test]
+fn search_copy_preserves_branch_pages_compaction_and_stored_spellings() {
+    let large = search_fixture(true);
+    let small = search_fixture(false);
+    let cached = parent_source(&large);
+    let original = parent_source(&small);
+    let chronological = ["first", "summary", "last"];
+    assert_eq!(compare_pages(&cached, &original, json!({})), chronological);
+    assert_eq!(
+        compare_pages(
+            &cached,
+            &original,
+            json!({"since":"2026-01-02T00:00:00Z", "until":"2026-01-04T00:00:00Z"})
+        ),
+        ["last", "summary", "first"]
+    );
+    assert_eq!(
+        compare_pages(&current_source(&large), &current_source(&small), json!({})),
+        chronological
+    );
+    for (query, expected) in [
+        ("alpha", &["first"][..]),
+        ("a/b", &["first"]),
+        ("été", &["first"]),
+        ("0.000001", &["neighbor"]),
+        ("null", &["neighbor"]),
+        ("web_search: 1 result", &["hosted"]),
+        ("hosted title", &["hosted"]),
+        ("hidden thought", &[]),
+        ("hidden detail", &[]),
+        ("hidden pixels", &[]),
+        ("hidden signature", &[]),
+    ] {
+        let params = json!({"query":query, "context_entries":1});
+        let actual = search_with(&cached, params.clone());
+        assert_eq!(actual, search_with(&original, params), "{query}");
+        assert_eq!(ids(&actual), expected, "{query}");
+    }
+    assert!(sidecar(large.path()).exists());
+    assert!(!sidecar(small.path()).exists());
+}
+
+fn matching_ids(path: &Path, query: &str) -> Vec<String> {
+    let source = HistorySearchSource {
+        kind: SearchSourceKind::ParentSession,
+        session: HistorySession::Parent {
+            path: path.to_str().unwrap().into(),
+        },
+        context_entry_ids: None,
+    };
+    ids(&search_with(&source, json!({"query":query})))
+}
+
+#[test]
+fn search_copy_finds_complete_and_unterminated_appends() {
+    let file = search_fixture(true);
+    assert_eq!(matching_ids(file.path(), "needle"), ["first", "summary", "last"]);
+    let copy = sidecar(file.path());
+    let original_size = fs::metadata(&copy).unwrap().len();
+    let mut append = OpenOptions::new().append(true).open(file.path()).unwrap();
+    append.write_all(&TAIL.as_bytes()[..TAIL.len() - 1]).unwrap();
+    assert!(matching_ids(file.path(), "appended").is_empty());
+    append.write_all(b"}").unwrap();
+    assert_eq!(matching_ids(file.path(), "appended"), ["tail"]);
+    writeln!(append).unwrap();
+    assert_eq!(
+        matching_ids(file.path(), "needle"),
+        ["first", "summary", "last", "tail"]
+    );
+    assert!(fs::metadata(copy).unwrap().len() > original_size);
+}
+
+#[test]
+fn search_copy_recovers_from_rewrites_truncation_replacement_and_damage() {
+    let file = search_fixture(true);
+    let path = file.path();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+    let copy = sidecar(path);
+    let mut transcript = OpenOptions::new().write(true).open(path).unwrap();
+    transcript
+        .write_all(FIRST.replace("needle first", "fresh marker").as_bytes())
+        .unwrap();
+    assert_eq!(matching_ids(path, "fresh marker"), ["first"]);
+    assert_eq!(matching_ids(path, "needle"), ["summary", "last"]);
+    let truncate_at = transcript.metadata().unwrap().len() - OTHER_ENTRIES.last().unwrap().len() as u64 - 1;
+    transcript.set_len(truncate_at).unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["summary"]);
+    search_fixture(true).persist(path).unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+
+    let mut damaged = OpenOptions::new().write(true).open(&copy).unwrap();
+    let initial_len = damaged.metadata().unwrap().len();
+    damaged.write_all(b"broken frame").unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+    assert_eq!(&fs::read(&copy).unwrap()[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
+    File::options()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .set_len(initial_len / 2)
+        .unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+    assert_eq!(fs::metadata(copy).unwrap().len(), initial_len);
+}
+
+#[test]
+fn search_copy_write_failure_does_not_fail_search() {
+    let file = search_fixture(true);
+    fs::create_dir(sidecar(file.path())).unwrap();
+    assert_eq!(matching_ids(file.path(), "needle"), ["first", "summary", "last"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_copy_warm_search_reads_only_a_small_part_of_the_transcript() {
+    use std::os::unix::fs::PermissionsExt;
+    let file = search_fixture(true);
+    let transcript = file.as_file().metadata().unwrap();
+    assert_eq!(matching_ids(file.path(), "needle"), ["first", "summary", "last"]);
+    let cached = fs::metadata(sidecar(file.path())).unwrap();
+    let before = logical_reads();
+    assert_eq!(matching_ids(file.path(), "needle"), ["first", "summary", "last"]);
+    let reads = logical_reads() - before;
+    assert!(
+        reads < transcript.len() / 16,
+        "warm search read {reads} of {} bytes",
+        transcript.len()
+    );
+    assert_eq!(cached.permissions().mode(), transcript.permissions().mode());
+    assert_eq!(
+        fs::metadata(sidecar(file.path())).unwrap().modified().unwrap(),
+        cached.modified().unwrap()
+    );
+}
+
+#[test]
+fn search_copy_concurrent_searches_across_threads_and_processes() {
+    const FIXTURE: &str = "PI_HISTORY_COPY_CONCURRENT_FIXTURE";
+    if let Some(path) = std::env::var_os(FIXTURE) {
+        let path = Path::new(&path);
+        assert_concurrent_searches(path);
+        return;
+    }
+    let file = search_fixture(true);
+    let name = std::thread::current().name().unwrap().to_owned();
+    let runner = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/cargo-runner.sh");
+    let children: Vec<_> = (0..2)
+        .map(|_| {
+            std::process::Command::new(&runner)
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", &name])
+                .env(FIXTURE, file.path())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    assert_concurrent_searches(file.path());
+    for child in children {
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(sidecar(file.path()).exists());
+    let mut append = OpenOptions::new().append(true).open(file.path()).unwrap();
+    append.seek(SeekFrom::End(0)).unwrap();
+    writeln!(append, "{TAIL}").unwrap();
+    assert_concurrent_searches(file.path());
+    assert_eq!(matching_ids(file.path(), "appended"), ["tail"]);
+}
+
+fn assert_concurrent_searches(path: &Path) {
+    const THREADS: usize = 4;
+    let start = std::sync::Barrier::new(THREADS);
+    std::thread::scope(|scope| {
+        for _ in 0..THREADS {
+            scope.spawn(|| {
+                start.wait();
+                assert_eq!(matching_ids(path, "needle summary"), ["summary"]);
+            });
+        }
+    });
+}

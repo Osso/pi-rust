@@ -28,14 +28,13 @@ fn index_searchable_entries<'a>(
     let matches = options.normalized_query.lowercase_field_matcher();
     let line_filter = LineFilter::new(&options.normalized_query);
     let context = usize::try_from(options.context_entries).unwrap_or(0);
-    let mut entries = Vec::new();
-    let reader = source
+    let (mut entries, reader) = source
         .session
         .scan_reverse(
             options.since,
             options.until,
             |line| line_filter.may_match(line),
-            |position, entry| {
+            |entries, position, entry| {
                 let (id, matched) = match entry {
                     ScannedEntry::Skipped { id, entry_type } => {
                         if !entry_type.is_some_and(|kind| entry_text::is_searchable_type(&kind)) {
@@ -51,7 +50,7 @@ fn index_searchable_entries<'a>(
                         (entry.id().cloned(), searchable.matches(&matches))
                     }
                 };
-                push_near_match(&mut entries, IndexedEntry { matched, id, position }, context);
+                push_near_match(entries, IndexedEntry { matched, id, position }, context);
             },
         )
         .map_err(|cause| ToolError::new(cause.message()))?;

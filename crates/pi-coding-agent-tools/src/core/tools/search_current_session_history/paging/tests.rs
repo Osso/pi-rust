@@ -2,6 +2,8 @@ use super::*;
 use serde_json::json;
 
 mod field_matches;
+#[cfg(unix)]
+mod search_copy;
 
 fn parent_source(file: &tempfile::NamedTempFile) -> HistorySearchSource {
     HistorySearchSource {

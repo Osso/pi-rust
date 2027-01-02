@@ -71,6 +71,24 @@ fn compromised_claim_stops_after_compression_without_publication() {
 }
 
 #[test]
+fn published_archive_removes_the_plain_history_search_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let (db, path) = create_fixture(root.path());
+    let copy = root.path().join("case.jsonl.history-search");
+    let temporary = root.path().join("case.jsonl.archive-temp-test");
+    fs::write(&copy, "copied conversation").unwrap();
+    compress_transcript(&path, &temporary.to_str().unwrap().into(), 0o600).unwrap();
+    publish_archive(&db, &path, &temporary.to_str().unwrap().into()).unwrap();
+    assert!(!copy.exists());
+    assert!(!root.path().join("case.jsonl").exists());
+    let archived = root.path().join("case.jsonl.zst");
+    assert_eq!(
+        zstd::stream::decode_all(File::open(archived).unwrap()).unwrap(),
+        SESSION.as_bytes()
+    );
+}
+
+#[test]
 fn publication_rechecks_real_file_identity_and_live_reference_after_snapshot() {
     for mutation in ["unchanged", "open", "append", "rewrite", "replace", "mtime", "removed"] {
         let root = tempfile::tempdir().unwrap();

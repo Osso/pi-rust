@@ -192,6 +192,7 @@ fn replace_session_file(source: &str, target: &str, content: &[u8]) -> io::Resul
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
         }
+        let _copy = super::session_history::lock_and_remove_search_copy(Path::new(source))?;
         fs::rename(&temporary, target)?;
         fs::remove_file(source)
     })();

@@ -11,9 +11,13 @@ mod memory_tests;
 mod queued;
 mod restore;
 mod search;
+#[cfg(unix)]
+mod search_copy;
+mod search_copy_path;
 pub use queued::{QUEUED_MESSAGE_ENTRY, QUEUED_MESSAGES_CLEARED_ENTRY, read_undelivered_messages};
 pub use restore::RestoreHistory;
 pub use search::{HistoryPageReader, HistoryPosition, ScannedEntry};
+pub use search_copy_path::{is_search_copy_path, lock_and_remove_search_copy};
 use std::io::{Read, Seek, SeekFrom};
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
@@ -63,10 +67,7 @@ impl ReverseEntries {
 
     /// Refills seek independently, so page reads do not move the reverse scan's cursor.
     fn read_range(&mut self, range: FileRange) -> std::io::Result<Option<SessionEntry>> {
-        let mut line = vec![0; range.len];
-        self.file.seek(SeekFrom::Start(range.start))?;
-        self.file.read_exact(&mut line)?;
-        Ok(parse_entry(&line))
+        read_line_range(&mut self.file, range).map(|line| parse_entry(&line))
     }
 
     /// Next ancestor with id `expected` (any entry when `None`) that `keep` accepts, newest first.
@@ -94,10 +95,9 @@ impl ReverseEntries {
         keep: &EntryFilter,
     ) -> Result<Option<AncestorLine>, SessionManagerError> {
         while let Some((start, line)) = self.lines.read_line(&mut self.file).map_err(error)? {
-            let Some(mut link) = chain_link(&line, keep).filter(|link| link.follows(expected.as_ref())) else {
+            let Some(link) = advance_chain(&line, expected, keep) else {
                 continue;
             };
-            *expected = link.parent_id.take();
             if link.accepted {
                 let range = FileRange { start, len: line.len() };
                 let line = line.into_owned();
@@ -134,6 +134,13 @@ impl ReverseEntries {
             None => Ok(()),
         }
     }
+}
+
+fn read_line_range(file: &mut File, range: FileRange) -> std::io::Result<Vec<u8>> {
+    let mut line = vec![0; range.len];
+    file.seek(SeekFrom::Start(range.start))?;
+    file.read_exact(&mut line)?;
+    Ok(line)
 }
 
 /// Question delivery belongs to the session, not a branch. Scan all branches in a
@@ -279,6 +286,13 @@ impl ChainLink {
     fn follows(&self, expected: Option<&JsString>) -> bool {
         expected.is_none_or(|expected| self.id.as_ref() == Some(expected))
     }
+}
+
+/// Follow a link even when its time bound excludes the record.
+fn advance_chain(line: &[u8], expected: &mut Option<JsString>, keep: &EntryFilter) -> Option<ChainLink> {
+    let mut link = chain_link(line, keep).filter(|link| link.follows(expected.as_ref()))?;
+    *expected = link.parent_id.take();
+    Some(link)
 }
 
 /// `None` for lines that are not entries. A line serde rejects (invalid UTF-8, duplicate or

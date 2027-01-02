@@ -128,6 +128,10 @@ fn chunk_session_paths(paths: &[JsString]) -> Vec<&[JsString]> {
 }
 
 async fn delete_session_batch(paths: &[JsString], deleted: &mut Vec<JsString>) -> SessionDeleteResult {
+    let _copies = match lock_search_copies(paths).await {
+        Ok(guards) => guards,
+        Err(error) => return failure(error),
+    };
     let trash_error = trash_session_files(paths).await;
     let (remaining, removed): (Vec<&JsString>, Vec<&JsString>) = paths.iter().partition(|path| exists_sync(path));
     deleted.extend(removed.into_iter().cloned());
@@ -148,6 +152,24 @@ async fn delete_session_batch(paths: &[JsString], deleted: &mut Vec<JsString>) -
         deleted.push(path.clone());
     }
     SessionDeleteResult::Success { ok: true, method }
+}
+
+async fn lock_search_copies(paths: &[JsString]) -> Result<Vec<std::fs::File>, JsString> {
+    let mut paths = paths.to_vec();
+    paths.sort_unstable();
+    paths.dedup();
+    tokio::task::spawn_blocking(move || {
+        let mut guards = Vec::new();
+        for path in paths {
+            let encoded = encode_node_utf8(&path);
+            let guard = crate::core::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+                .map_err(|error| node_fs_error(&error, "unlink", &path))?;
+            guards.extend(guard);
+        }
+        Ok(guards)
+    })
+    .await
+    .map_err(|error| js_format!("Cannot remove history search copies: {}", error.to_string().as_str()))?
 }
 
 fn spawn_trash(paths: &[JsString]) -> std::io::Result<tokio::process::Child> {
@@ -286,6 +308,22 @@ mod tests {
         multibyte.push('x');
         let over = [exact[0].clone(), JsString::from(multibyte.as_str())];
         assert_eq!(chunk_session_paths(&over), vec![&over[..1], &over[1..]]);
+    }
+
+    #[tokio::test]
+    async fn deleting_a_transcript_also_removes_its_history_search_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript = directory.path().join("session.jsonl");
+        let copy = directory.path().join("session.jsonl.history-search");
+        std::fs::write(&transcript, "conversation\n").unwrap();
+        std::fs::write(&copy, "copied conversation").unwrap();
+        let path = JsString::from(transcript.to_str().unwrap());
+        assert!(matches!(
+            delete_session_tree(&path, None).await,
+            SessionDeleteResult::Success { ok: true, .. }
+        ));
+        assert!(!transcript.exists());
+        assert!(!copy.exists());
     }
 
     /// QA r145 EED F1: a transcript that is already gone is not reported as moved to trash.

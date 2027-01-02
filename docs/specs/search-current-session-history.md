@@ -27,6 +27,8 @@
 - [x] For a time-bounded search, skip full decoding of excluded file-backed ancestor payloads when the reader can get the timestamp and parent ID without it. The reader still scans the record bytes and can decode the full record if it cannot read the chain fields separately.
 - [x] (2026-12-12) Find all matches with one branch traversal per request. Read the selected page and its neighbors without another traversal or archive decompression in the same request. Each continuation request performs its own scan. Page selection does not retain intervening file-backed message bodies. Keep records only for matches and their requested neighbors, so that memory does not grow with the number of entries (2027-01-02).
 - [x] (2026-12-28) Do not decode a file-backed record whose stored bytes cannot contain the query. Decode it when a match can be stored in another form: a query with quotes, backslashes, control or non-ASCII characters; a record with escaped printable ASCII, `K` or `İ`, numbers with an exponent, or a hosted tool. Results do not change (`text_stored_in_another_form_than_the_query_still_matches`). On an 88 MB transcript a scan takes about 0.4 s instead of 0.9 s. (2027-01-02) A record with an exponent number is decoded only for a query that fits inside a written number or `null`; that pattern took about half of the scan time.
+- [ ] On Unix, searches of plain transcripts of at least 16 MiB use a compressed copy to reject nonmatches before reading candidate records from the original. The copy excludes fields that do not affect matching. It preserves results, counts, bounds, cursor order, compaction flags, and context selection. Small and archived transcripts are searched as before.
+- [ ] A repeat search for a selective query on an unchanged large transcript reads only a small fraction of that transcript's size. A search can still read every original record whose stored form cannot be ruled out.
 - [x] Default `limit` to 20 and cap direct execution at 50. Direct execution rejects non-positive, fractional, or unsafe integer limits. Model tool calls first pass shared argument validation, which truncates a fractional `integer` value (see [validation](validation.md)), so `1.5` arrives as `1`.
 - [x] Keep unbounded offset cursors. Scope bounded cursors to the normalized query and parsed time bounds; reject mismatched cursors and keep continuation stable when new matches are appended.
 
@@ -44,7 +46,7 @@
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` — shared search behavior, current and parent tool definitions and filtering; child modules `entry_text`, `time_bounds`, `cursor` and `paging` (pagination) and `render` (rendering).
-- `crates/pi-coding-agent-storage/src/core/session_history/search.rs` — scans the branch and reads page records by position.
+- `crates/pi-coding-agent-storage/src/core/session_history/search.rs` — scans the branch and reads candidate and page records by position; `search_copy` stores the disposable prefilter.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/session_factories/profile.rs` — registers parent search for child sessions.
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — native behavior tests for bounds, cursors, sources, and errors.
 - `crates/pi-coding-agent/tests/support/tool_context.rs` — test context with a parent persistence target.
@@ -67,7 +69,7 @@
 - Linux unit test `oldest_page_and_neighbors_do_not_rescan_parent_history` checks logical bytes read for the oldest page of a plain parent transcript and verifies cursor continuation.
 - `search_current_session_history_tool::part_1::parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch` checks archived parent pages, neighbors, inactive-branch exclusion, and archive preservation. It does not count decompressions.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs`
-- `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` unit tests
+- `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` unit tests, including `paging/tests/search_copy.rs` for result equivalence, cursor pages, append, repair, concurrency, and logical bytes read.
 
 ## Known gaps (current cycle)
 

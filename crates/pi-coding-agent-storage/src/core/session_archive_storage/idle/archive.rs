@@ -420,7 +420,10 @@ fn publish_archive(db: &JsString, source: &JsString, temp: &JsString) -> Result<
 }
 
 fn unlink(path: &JsString) -> Result<(), CallbackError> {
-    fs::remove_file(encode_node_utf8(path)).map_err(|error| node_io(&error, "unlink", path))
+    let encoded = encode_node_utf8(path);
+    let _copy = crate::core::session_history::lock_and_remove_search_copy(Path::new(&encoded))
+        .map_err(|error| node_io(&error, "unlink", path))?;
+    fs::remove_file(encoded).map_err(|error| node_io(&error, "unlink", path))
 }
 
 fn remove_force(path: &JsString) -> Result<(), CallbackError> {

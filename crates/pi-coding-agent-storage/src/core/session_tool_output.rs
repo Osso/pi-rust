@@ -507,8 +507,11 @@ fn write_session_file_atomically(
         .map_err(CallbackError::new)
         .and_then(|()| {
             // The session can append while the backup and the temporary file are written.
+            let encoded = encode_node_utf8(file_path);
+            let _copy = super::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+                .map_err(|error| node_rm_error(&error, file_path))?;
             require_unchanged(file_path, parsed)?;
-            fs::rename(encode_node_utf8(&temp_path), encode_node_utf8(file_path))
+            fs::rename(encode_node_utf8(&temp_path), encoded)
                 .map_err(|error| CallbackError::new(node_fs_dest_error(&error, "rename", &temp_path, file_path)))
         });
     remove_temp_file(&temp_path)?;

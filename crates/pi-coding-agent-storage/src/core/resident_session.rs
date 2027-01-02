@@ -141,8 +141,10 @@ fn remove_stale_resident_files(
     for file in matching_files.iter().filter(|file| *file != retained_file) {
         let stale_path = node_join(session_dir.clone(), file.clone());
         remove_session_metadata(control_db_path, &stale_path)?;
-        fs::remove_file(encode_node_utf8(&stale_path))
+        let encoded = encode_node_utf8(&stale_path);
+        let _copy = super::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
             .map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
+        fs::remove_file(encoded).map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
     }
     Ok(())
 }

@@ -97,15 +97,14 @@ fn probe(scan: impl FnOnce(JsString)) {
 #[test]
 fn history_walk_bounds_large_reverse_record_scratch() {
     probe(|path| {
-        let mut ids = Vec::new();
         let parent = HistorySession::Parent { path };
         let since = pi_js_compat::date::date_parse_utf16(JsString::from("2026-01-01T00:00:01Z").units());
-        parent
+        let (ids, _) = parent
             .scan_reverse(
                 Some(since),
                 None,
                 |_| true,
-                |_, entry| {
+                |ids: &mut Vec<_>, _, entry| {
                     if let super::ScannedEntry::Decoded(entry) = entry {
                         ids.push(entry.id().unwrap().clone());
                     }

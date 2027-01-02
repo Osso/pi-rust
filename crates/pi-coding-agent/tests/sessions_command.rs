@@ -492,6 +492,34 @@ fn redact_secrets_counts_first_and_overwrites_only_with_apply() {
 }
 
 #[test]
+fn redact_secrets_removes_a_search_copy_only_on_apply() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("tmp")).unwrap();
+    let session = root.path().join("one.jsonl");
+    let copy = root.path().join("one.jsonl.history-search");
+    let secret = "test-value-for-history-search-redaction";
+    std::fs::write(&session, format!("{{\"text\":\"{secret}\"}}\n")).unwrap();
+    std::fs::write(&copy, zstd::stream::encode_all(secret.as_bytes(), 3).unwrap()).unwrap();
+    let run = |apply: bool| {
+        let mut command = redact_secrets_command(root.path());
+        command
+            .args(["--name", "HISTORY_SEARCH_FIXTURE"])
+            .env("HISTORY_SEARCH_FIXTURE", secret)
+            .arg(&session);
+        if apply {
+            command.arg("--apply");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    };
+    run(false);
+    assert!(copy.exists());
+    run(true);
+    assert!(!copy.exists());
+    assert!(!std::fs::read_to_string(&session).unwrap().contains(secret));
+}
+
+#[test]
 fn redact_secrets_fails_when_a_chosen_variable_has_no_usable_value() {
     let root = tempfile::tempdir().unwrap();
     let output = redact_secrets_command(root.path())

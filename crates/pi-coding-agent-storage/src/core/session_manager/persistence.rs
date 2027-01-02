@@ -133,8 +133,11 @@ impl SessionManager {
         };
         let content = serialize_entries(entries)?;
         // A full disk or a kill during the write must not cost the saved history.
-        let path = encode_node_utf8(session_file);
-        crate::utils::atomic_file::replace_file_atomically(std::path::Path::new(&path), &content, None)
+        let encoded = encode_node_utf8(session_file);
+        let path = std::path::Path::new(&encoded);
+        let _copy = crate::core::session_history::lock_and_remove_search_copy(path)
+            .map_err(|cause| filesystem_error(&cause, "unlink", session_file))?;
+        crate::utils::atomic_file::replace_file_atomically(path, &content, None)
             .map_err(|cause| filesystem_error(&cause, "open", session_file))
     }
 

@@ -476,7 +476,10 @@ impl SessionManager {
         if let Some(old) = moved_from
             && exists_sync(old)
         {
-            fs::remove_file(encode_node_utf8(old)).map_err(|cause| filesystem_error(&cause, "unlink", old))?;
+            let encoded = encode_node_utf8(old);
+            let _copy = crate::core::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+                .map_err(|cause| filesystem_error(&cause, "unlink", old))?;
+            fs::remove_file(encoded).map_err(|cause| filesystem_error(&cause, "unlink", old))?;
         }
         self.write_metadata_snapshot()
     }

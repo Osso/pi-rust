@@ -71,11 +71,15 @@ pub fn remove_abandoned_empty_session(
     };
     remove_empty_sessions_control_data(db, &[session]).map_err(CallbackError::from)?;
     if exists_sync(file) {
-        std::fs::remove_file(encode_node_utf8(file)).map_err(|error| {
+        let encoded = encode_node_utf8(file);
+        let unlink_error = |error: std::io::Error| {
             CallbackError::from(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
                 &error, "unlink", file,
             )))
-        })?;
+        };
+        let _copy = super::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+            .map_err(unlink_error)?;
+        std::fs::remove_file(encoded).map_err(unlink_error)?;
     }
     Ok(())
 }

@@ -201,7 +201,10 @@ fn remove_archived_copies(files: &[ReceivingFile], replaced_ids: &HashSet<JsStri
         .collect::<Vec<_>>();
     for path in &stale_paths {
         for alias in archived_path_aliases(path) {
-            match fs::remove_file(encode_node_utf8(&alias)) {
+            let encoded = encode_node_utf8(&alias);
+            let _copy = crate::core::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+                .map_err(|error| node_rm_error(&error, &alias))?;
+            match fs::remove_file(encoded) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(node_rm_error(&error, &alias)),
@@ -513,7 +516,10 @@ fn persist_received_files(files: &[ReceivingFile]) -> Result<Option<JsString>, R
         }
     }
     for file in files {
-        fs::rename(encode_node_utf8(&file.temp_path), encode_node_utf8(&file.target_path))
+        let encoded = encode_node_utf8(&file.target_path);
+        let _copy = crate::core::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+            .map_err(|error| node_rm_error(&error, &file.target_path))?;
+        fs::rename(encode_node_utf8(&file.temp_path), encoded)
             .map_err(|error| node_fs_dest_error(&error, "rename", &file.temp_path, &file.target_path))?;
     }
     remove_archived_copies(files, &replaced_ids)?;

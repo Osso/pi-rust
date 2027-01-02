@@ -121,9 +121,12 @@ pub(super) fn append_trailing_newline(file_path: &JsString) -> Result<(), Sessio
 }
 
 pub(super) fn truncate_trailing_line(file_path: &JsString, line_start: u64) -> Result<(), SessionManagerError> {
+    let encoded = encode_node_utf8(file_path);
+    let _copy = crate::core::session_history::lock_and_remove_search_copy(std::path::Path::new(&encoded))
+        .map_err(|cause| filesystem_error(&cause, "unlink", file_path))?;
     let file = OpenOptions::new()
         .write(true)
-        .open(encode_node_utf8(file_path))
+        .open(encoded)
         .map_err(|cause| filesystem_error(&cause, "open", file_path))?;
     file.set_len(line_start)
         .map_err(|cause| filesystem_error(&cause, "truncate", file_path))

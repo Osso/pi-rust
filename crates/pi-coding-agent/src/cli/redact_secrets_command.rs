@@ -12,6 +12,7 @@ use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::encode_node_utf8;
 
 use super::sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome};
+use crate::core::session_history::{is_search_copy_path, lock_and_remove_search_copy};
 use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter, read_values_file};
 
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
@@ -175,6 +176,9 @@ fn list_temp_logs(report: &mut Report) -> Vec<PathBuf> {
 
 /// Adds the regular files at or below `path`. Symbolic links are not followed.
 fn list_files(path: &Path, files: &mut Vec<PathBuf>, report: &mut Report) {
+    if is_search_copy_path(path) {
+        return;
+    }
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => files.push(path.to_owned()),
         Ok(metadata) if metadata.is_dir() => {
@@ -231,7 +235,14 @@ fn mask_file(path: &Path, filter: &SecretFilter, apply: bool) -> io::Result<(Fil
     let mut counts = Counts::new();
     let count = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
     match kind {
-        FileKind::Record => filter.scan_file(path, apply, count)?,
+        FileKind::Record => {
+            let _copy = if apply {
+                lock_and_remove_search_copy(path)?
+            } else {
+                None
+            };
+            filter.scan_file(path, apply, count)?;
+        }
         FileKind::Other => filter.scan_file(path, false, count)?,
         FileKind::Archive => {
             mask_compressed(path, filter, &mut io::sink(), count)?;
