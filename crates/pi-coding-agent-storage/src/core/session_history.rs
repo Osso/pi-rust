@@ -495,29 +495,6 @@ pub enum HistorySession {
     },
 }
 
-impl HistorySession {
-    /// Inclusive millisecond bounds apply to both the in-memory branch and the file walk.
-    pub fn entries_reverse(
-        &self,
-        since: Option<f64>,
-        until: Option<f64>,
-    ) -> Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>> {
-        let keep = EntryFilter::time_bounds(since, until);
-        match self {
-            Self::Current { branch, path, parent } => Box::new(history_from_snapshot(
-                branch.clone(),
-                Some(path.clone()),
-                parent.clone(),
-                keep,
-            )),
-            Self::Parent { path } => Box::new(SessionFileHistoryReverse {
-                keep,
-                ..read_session_file_history_reverse(path.clone())
-            }),
-        }
-    }
-}
-
 /// Lazy newest-first traversal. Never installs historical entries into model context.
 pub fn read_session_history_reverse(
     branch: Vec<SessionEntry>,

@@ -2,12 +2,6 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HeaderTag {
-    Session,
-}
-
 /// The parsed header object is the only stored authority. Mutations update it in place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionHeader {

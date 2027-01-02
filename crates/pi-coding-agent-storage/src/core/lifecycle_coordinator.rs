@@ -61,13 +61,6 @@ pub struct OwnedLifecycleCommandInput {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SteeringDeliveryCommandInput {
-    pub agent: AgentSnapshot,
-    pub ownership: MultiAgentRuntimeOwnership,
-    pub message_id: JsString,
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct SteeringCommandInput {
     pub agent: AgentSnapshot,
     pub ownership: MultiAgentRuntimeOwnership,

@@ -163,12 +163,6 @@ pub fn read_process_identity(pid: u32) -> Result<ProcessIdentity, ProcessIdentit
     read_process_stat(pid).map(|stat| stat.identity)
 }
 
-/// Kernel process group used by the detached payload identity.
-#[cfg(unix)]
-pub fn read_process_group_id(pid: u32) -> Result<u64, ProcessIdentityError> {
-    read_process_stat(pid).map(|stat| stat.process_group_id)
-}
-
 /// File in a detached job's artifact directory that records its payload process.
 pub const PAYLOAD_IDENTITY_FILE: &str = "payload.json";
 

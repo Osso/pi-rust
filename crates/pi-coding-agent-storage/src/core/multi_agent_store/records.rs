@@ -8,12 +8,8 @@ use key_order::{
 };
 
 pub type AgentLifecycleState = AgentLifecycle;
-pub type TerminalAgentLifecycleState = TerminalAgentLifecycle;
-pub type MailboxMessageKind = MailboxMessageKindValue;
 pub type MailboxMessageStatus = MailboxMessageStatusValue;
 pub type AgentSnapshot = AgentNode;
-pub type SpawnAgentInput = SpawnAgent;
-
 pub(super) const DIRECT_MESSAGE_FIELDS: &[&str] = &[
     "id",
     "threadId",

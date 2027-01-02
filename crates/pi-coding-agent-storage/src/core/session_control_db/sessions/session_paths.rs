@@ -12,24 +12,6 @@ fn session_path_aliases(session_path: &JsString) -> (String, String) {
     (encode_node_utf8(&plain), encode_node_utf8(&archived))
 }
 
-/// `listSubagentSessionPaths`: both archive aliases address the same parent.
-pub fn list_subagent_session_paths(
-    control_db_path: impl Into<JsString>,
-    parent_session_path: impl Into<JsString>,
-) -> Result<Vec<JsString>, ControlDbError> {
-    let (plain, archived) = session_path_aliases(&parent_session_path.into());
-    with_control_db(&control_db_path.into(), |db| {
-        let mut statement = db.prepare(
-            "SELECT session_path FROM session_metadata WHERE is_subagent = 1 AND parent_session_path IN (?, ?)",
-        )?;
-        Ok(statement
-            .query_map(params![plain, archived], |row| {
-                row.get::<_, String>(0).map(JsString::from)
-            })?
-            .collect::<Result<Vec<_>, _>>()?)
-    })
-}
-
 /// `listDescendantSessionPaths`: recursive UNION also terminates parent cycles.
 pub fn list_descendant_session_paths(
     control_db_path: impl Into<JsString>,

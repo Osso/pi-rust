@@ -45,9 +45,8 @@ pub use extensions::{
 };
 pub use multi_agent_store::{
     AgentActivity, AgentCurrentActivity, AgentCurrentActivityOwner, AgentFileReference, AgentLifecycleState,
-    AgentMailboxMessage, AgentNode, AgentResult, AgentSnapshot, MailboxMessageKind, MailboxMessageStatus,
-    MultiAgentStore, MultiAgentStoreOptions, SendSteeringInput, SpawnAgentInput, SteeringCheckpoint,
-    TerminalAgentLifecycleState, is_active_lifecycle,
+    AgentMailboxMessage, AgentNode, AgentResult, AgentSnapshot, MailboxMessageStatus, MultiAgentStore,
+    MultiAgentStoreOptions, SendSteeringInput, SteeringCheckpoint, is_active_lifecycle,
 };
 pub use resource_loader::{
     DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader, load_project_context_files,

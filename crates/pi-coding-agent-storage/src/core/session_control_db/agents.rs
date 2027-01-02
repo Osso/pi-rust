@@ -206,15 +206,6 @@ pub struct SupervisorRuntimeOwnership {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcquireMultiAgentRuntimeOwnershipInput {
-    pub session_path: JsString,
-    pub agent_id: JsString,
-    pub process_identity: crate::core::runtime_process::ProcessIdentity,
-    pub owner: MultiAgentRuntimeOwnerIdentity,
-    pub now_iso: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcquireAttachedRuntimeOwnershipInput {
     pub session_path: JsString,
     pub agent_id: JsString,
