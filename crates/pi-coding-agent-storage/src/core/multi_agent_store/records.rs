@@ -61,14 +61,6 @@ pub enum AgentLifecycle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TerminalAgentLifecycle {
-    Completed,
-    Failed,
-    Aborted,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum SteeringCheckpoint {
     NextModelCall,
     AfterToolResult,

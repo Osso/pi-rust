@@ -727,7 +727,7 @@ pub use records::{
     AgentPermission, AgentRateLimit, AgentResult, AgentSlot, AgentSnapshot, AgentTokenBudget, AgentTranscriptMetadata,
     AgentWorkerAdapter, AgentWorkerAdapterKind, ContactParentInput, MailboxMessageKindValue, MailboxMessageStatus,
     MailboxMessageStatusValue, NetworkAccess, RecordOutboundSessionMessageInput, SendMailboxMessageInput,
-    SendSteeringInput, SpawnAgent, SteeringCheckpoint, TerminalAgentLifecycle,
+    SendSteeringInput, SpawnAgent, SteeringCheckpoint,
 };
 
 mod snapshot;
