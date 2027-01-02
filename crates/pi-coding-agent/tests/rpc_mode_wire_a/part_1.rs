@@ -559,7 +559,9 @@ fn daemon_worker_asks_for_its_schedule_on_the_next_prompt() {
         outcome.contains("Do all other work of the request or goal now"),
         "{outcome}"
     );
-    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
 
     session.send(r#"{"id":"prompt","type":"prompt","message":"Work now instead"}"#);
     let refresh = respond_to_resume_request(&mut session, "has_scheduled_resume");
@@ -591,7 +593,9 @@ fn daemon_worker_reminder_replaces_deferral_without_pausing() {
         request["payload"],
         json!({"at":at,"prompt":"Check the result","reminder":true})
     );
-    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
     assert_persisted_reminder_does_not_defer(&mut session);
 
     session.send(r#"{"id":"next","type":"prompt","message":"Keep working"}"#);
