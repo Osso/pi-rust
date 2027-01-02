@@ -84,8 +84,7 @@ fn a_reminded_child_gets_its_job_result_and_reports_again() {
     next("request after the detach");
     assert!(has_user_text(&next("steer"), "steer probe"));
     assert!(has_user_text(&next("reminder"), "still runs"));
-    rpc.send(json!({"id":"steerwake","type":"call_tool","toolName":"wait_agent","params":{}}));
-    assert!(rpc.response("steerwake").to_string().contains("after steering"));
+    // The own steering does not end this wait: its first result is the report.
     rpc.send(json!({"id":"mainwait","type":"call_tool","toolName":"wait_agent","params":{}}));
     std::thread::sleep(Duration::from_secs(1));
     std::fs::write(fixture.work.join("release"), "").unwrap();
