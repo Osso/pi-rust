@@ -214,6 +214,11 @@ pub(super) fn resolve(
 }
 
 impl Approval {
+    /// An answer on its way to an earlier requester belongs to that requester.
+    fn can_be_taken_over(&self) -> bool {
+        !self.authsudo && (self.resolved.is_none() || self.kept_decision.is_some())
+    }
+
     /// The same program asks the same question for the same session tree.
     fn asks_the_same(&self, other: &Self) -> bool {
         self.peer_uid == other.peer_uid
@@ -407,6 +412,9 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         () = tokio::time::sleep(timeout) => Ended::Timeout,
         _ = stream.read(&mut byte) => Ended::Disconnected,
     };
+    if matches!(ended, Ended::Decided(None)) {
+        return Some(json!({"status":"error"}));
+    }
     if !authsudo && !matches!(ended, Ended::Decided(_)) {
         return leave_unclaimed(question_id, &ended, &mut decided, &approver.publish);
     }
@@ -426,14 +434,15 @@ enum Claim {
     Waiting(JsString, oneshot::Receiver<Decision>),
 }
 
-/// Takes over the question of an identical earlier request whose requester ended, or adds a new one.
+/// Takes over the question of an identical earlier request, or adds a new one. Dropping the sender of
+/// the earlier requester tells it that the question is no longer its own.
 fn claim_or_register(mut approval: Approval) -> Claim {
     let now = Instant::now();
     let mut approvals = APPROVALS.lock().expect("approval prompts lock");
     approvals.retain(|_, open| open.unclaimed_until.is_none_or(|until| until > now));
     let earlier = approvals
         .iter()
-        .find(|(_, open)| open.unclaimed_until.is_some() && open.asks_the_same(&approval))
+        .find(|(_, open)| open.can_be_taken_over() && open.asks_the_same(&approval))
         .map(|(question_id, _)| question_id.clone());
     let (decide, decided) = oneshot::channel();
     let Some(question_id) = earlier else {
@@ -462,10 +471,14 @@ fn leave_unclaimed(
 ) -> Option<Value> {
     let mut approvals = APPROVALS.lock().expect("approval prompts lock");
     let open = approvals.get_mut(&question_id)?;
+    // The answer, or a takeover by a retry, can arrive in the same moment as the end of the requester.
+    open.kept_decision = match decided.try_recv() {
+        Ok(decision) => Some(decision),
+        Err(oneshot::error::TryRecvError::Empty) => None,
+        Err(oneshot::error::TryRecvError::Closed) => return None,
+    };
     open.decide = None;
     open.unclaimed_until = Some(Instant::now() + UNCLAIMED_LIFETIME);
-    // The answer can arrive in the same moment as the end of the requester.
-    open.kept_decision = decided.try_recv().ok();
     drop(approvals);
     publish();
     tokio::spawn(withdraw_unclaimed(question_id, Arc::clone(publish)));

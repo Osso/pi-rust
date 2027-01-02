@@ -484,6 +484,25 @@ async fn an_answer_after_the_requester_ended_serves_the_next_identical_request_o
     assert_eq!(fixture.wait_listed(2).await.len(), 2, "one answer serves one request");
 }
 
+/// The broker closes one request and sends the next at once, so the server can read the new one first.
+#[tokio::test]
+async fn a_retry_takes_over_the_question_while_the_old_connection_still_looks_open() {
+    let fixture = fixture(own_uid());
+    let command = Command::start();
+    let mut old = fixture.ask(command.child.id(), command.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    let mut retry = fixture.ask(command.child.id(), command.start, 60).await;
+    assert_eq!(reply_line(&mut old).await, Some(json!({"status":"error"})));
+    assert_eq!(fixture.listed().await, std::slice::from_ref(&question));
+
+    fixture.answer(&question, json!({"answers":{TEXT:"Allow once"}})).await;
+    assert_eq!(
+        reply_line(&mut retry).await,
+        Some(json!({"status":"answered","choice":"Allow once"}))
+    );
+    assert!(fixture.listed().await.is_empty());
+}
+
 #[tokio::test]
 async fn an_authsudo_question_ends_with_its_requester() {
     let key = Ed25519KeyPair::generate().unwrap();
