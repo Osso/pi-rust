@@ -75,7 +75,7 @@ fn spawn_children() {
 fn write_fake_rg(directory: &std::path::Path, args_path: &std::path::Path) {
     let path = directory.join("rg");
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf 'ripgrep 15.2.0\\n'\n  exit 0\nfi\nprintf '%s' \"$*\" > '{}'\nsearched=\"\"\nfor arg in \"$@\"; do searched=\"$arg\"; done\nprintf '{{\"type\":\"match\",\"data\":{{\"path\":{{\"text\":\"%s\"}},\"lines\":{{\"text\":\"match\\\\n\"}},\"line_number\":1}}}}\\n' \"$searched\"\n",
+        "#!/bin/sh\nprintf '%s' \"$*\" > '{}'\nsearched=\"\"\nfor arg in \"$@\"; do searched=\"$arg\"; done\nprintf '{{\"type\":\"match\",\"data\":{{\"path\":{{\"text\":\"%s\"}},\"lines\":{{\"text\":\"match\\\\n\"}},\"line_number\":1}}}}\\n' \"$searched\"\n",
         args_path.display()
     );
     executable_script::write_executable_script(&path, &script);
@@ -637,9 +637,7 @@ fn grep_protocol_fixture(bin: &std::path::Path, temp: &tempfile::TempDir) {
     let error = format!("{}{}", "z".repeat(20), "🦀".repeat(80));
     executable_script::write_executable_script(
         &bin.join("rg"),
-        &format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' '{wire}'\nprintf '%s\\n' '{error}' 'second error' >&2\nexit 2\n"
-        ),
+        &format!("#!/bin/sh\nprintf '%s\\n' '{wire}'\nprintf '%s\\n' '{error}' 'second error' >&2\nexit 2\n"),
     );
     let reads = Arc::new(Reads::default());
     let tool = GrepTool::with_options(
@@ -669,9 +667,7 @@ fn grep_keeps_errors_on_limit_stop(bin: &std::path::Path, temp: &tempfile::TempD
         .join("\n");
     executable_script::write_executable_script(
         &bin.join("rg"),
-        &format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\nprintf '%s\\n' 'locked: Permission denied' >&2\nprintf '%s\\n' '{wire}'\nexec sleep 30\n"
-        ),
+        &format!("#!/bin/sh\nprintf '%s\\n' 'locked: Permission denied' >&2\nprintf '%s\\n' '{wire}'\nexec sleep 30\n"),
     );
     let tool = GrepTool::new(temp.path().to_str().unwrap());
     let result = grep_result(&tool, json!({"pattern":"hit","limit":1}));
@@ -687,10 +683,7 @@ fn grep_abort_running_process(bin: &std::path::Path, temp: &tempfile::TempDir) {
     let ready = temp.path().join("rg-ready");
     executable_script::write_executable_script(
         &bin.join("rg"),
-        &format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then exit 0; fi\ntouch '{}'\nexec sleep 30\n",
-            ready.display()
-        ),
+        &format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", ready.display()),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {

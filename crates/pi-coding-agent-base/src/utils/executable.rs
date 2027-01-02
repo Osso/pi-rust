@@ -35,12 +35,29 @@ pub fn is_executable_available(
         return Ok(is_executable_file(&path));
     }
     let environment = options.env.clone().unwrap_or_else(read_process_environment);
-    let search_path = read_environment_value(&environment, "PATH").unwrap_or_else(|| DEFAULT_PATH.into());
+    Ok(find_on_path(&environment, &cwd, command).is_some())
+}
+
+/// Path of a command on the process PATH. Starting a program by its path lets the standard library
+/// use `posix_spawn`; a bare name with a replaced environment makes it `fork` the whole process.
+pub fn find_executable(command: &JsString) -> Option<JsString> {
+    find_on_path(&read_process_environment(), &".".into(), command)
+}
+
+fn find_on_path(
+    environment: &IndexMap<JsString, Option<JsString>>,
+    cwd: &JsString,
+    command: &JsString,
+) -> Option<JsString> {
+    let search_path = read_environment_value(environment, "PATH").unwrap_or_else(|| DEFAULT_PATH.into());
     let separator = if cfg!(windows) { ';' } else { ':' };
-    Ok(search_path.split(separator).any(|directory| {
-        let directory = if directory.is_empty() { cwd.clone() } else { directory };
-        is_executable_file(&node_join(directory, command))
-    }))
+    search_path
+        .split(separator)
+        .map(|directory| {
+            let directory = if directory.is_empty() { cwd.clone() } else { directory };
+            node_join(directory, command)
+        })
+        .find(is_executable_file)
 }
 
 fn read_environment_value(environment: &IndexMap<JsString, Option<JsString>>, name: &str) -> Option<JsString> {

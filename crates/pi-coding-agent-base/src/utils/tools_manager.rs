@@ -1,10 +1,9 @@
 //! PATH-only tool discovery.
 
-use std::process::{Command, Stdio};
-
 use pi_js_compat::js_json::JsString;
 
 use crate::utils::chalk::Chalk;
+use crate::utils::executable::find_executable;
 
 /// The supported tool names are `fd` and `rg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,25 +35,12 @@ impl Tool {
     }
 }
 
-fn command_exists(command: &str) -> bool {
-    Command::new(command)
-        .arg("--version")
-        .env_clear()
-        .envs(pi_js_compat::process_env::vars())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .is_ok()
-}
-
-/// Return the first spawnable PATH command; a nonzero version exit still counts.
+/// Path of the first of the tool's commands on PATH.
 pub fn get_tool_path(tool: Tool) -> Option<JsString> {
     tool.config()
         .commands
         .iter()
-        .find(|command| command_exists(command))
-        .map(|command| JsString::from(*command))
+        .find_map(|command| find_executable(&JsString::from(*command)))
 }
 
 /// Discover a tool without installation; optionally print the install hint.

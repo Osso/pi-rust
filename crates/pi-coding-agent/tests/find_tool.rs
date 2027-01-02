@@ -200,7 +200,6 @@ fn isolated_find_fixture(test_name: &str, script: Option<&str>) -> Option<std::p
 
 #[cfg(unix)]
 const FD_RECORDING_SCRIPT: &str = r#"#!/bin/sh
-if [ "$1" = --version ]; then exit 0; fi
 printf '%s\n' "$@" > "$PI_FIND_FIXTURE_ROOT/argv"
 /bin/cat "$PI_FIND_FIXTURE_ROOT/stdout"
 "#;
@@ -281,8 +280,8 @@ fn find_fd_decodes_line_endings_and_invalid_bytes_without_trimming_names() {
 
 #[cfg(unix)]
 #[test]
-fn find_fd_reports_missing_command_and_exec_disappearance() {
-    let Some(root) = isolated_find_fixture("find_fd_reports_missing_command_and_exec_disappearance", None) else {
+fn find_fd_reports_missing_command_and_failed_start() {
+    let Some(root) = isolated_find_fixture("find_fd_reports_missing_command_and_failed_start", None) else {
         return;
     };
     let tool = FindTool::new(root.to_str().unwrap());
@@ -290,13 +289,10 @@ fn find_fd_reports_missing_command_and_exec_disappearance() {
         execute(&tool, json!({"pattern":"*"})).unwrap_err(),
         "fd is not available on PATH"
     );
-    crate::shared_executable_script::write_executable_script(
-        &root.join("bin/fd"),
-        "#!/bin/sh\n/bin/rm -- \"$0\"\nexit 0\n",
-    );
+    crate::shared_executable_script::write_executable_script(&root.join("bin/fd"), "#!/missing/interpreter\n");
     assert_eq!(
         execute(&tool, json!({"pattern":"*"})).unwrap_err(),
-        "Failed to run fd: spawn fd ENOENT"
+        format!("Failed to run fd: spawn {} ENOENT", root.join("bin/fd").display())
     );
 }
 
@@ -344,10 +340,6 @@ async fn wait_for_find_fixture_file(path: &std::path::Path) {
 #[cfg(unix)]
 const FD_ABORT_SCRIPT: &str = r#"#!/bin/sh
 root=$PI_FIND_FIXTURE_ROOT
-if [ "$1" = --version ]; then
-    printf probed > "$root/version"
-    exit 0
-fi
 # Rename so the polling test never reads the created-but-unwritten marker.
 trap 'printf received > "$root/sigterm.tmp"; /bin/mv "$root/sigterm.tmp" "$root/sigterm"; exit 0' TERM
 printf '%s' "$$" > "$root/pid"
@@ -444,9 +436,8 @@ fn find_abort_during_git_discovery_does_not_start_fd() {
             Arc::new(|_| Ok(())),
             None,
         );
-        let version = root.join("version");
         tokio::select! {
-            () = wait_for_find_fixture_file(&version) => {},
+            () = tokio::time::sleep(std::time::Duration::from_millis(100)) => {},
             result = &mut execution => panic!("settled during blocked git discovery: {result:?}"),
         }
         assert!(!root.join("ready").exists());
@@ -468,7 +459,6 @@ fn find_abort_during_git_discovery_does_not_start_fd() {
 #[test]
 fn find_fd_drains_stdout_until_eof_after_parent_exits() {
     let script = r#"#!/bin/sh
-if [ "$1" = --version ]; then exit 0; fi
 (/bin/sleep 0.05; printf '%s/after-parent\n' "$PI_FIND_FIXTURE_ROOT") &
 exit 0
 "#;
@@ -531,7 +521,6 @@ fn find_fd_combined_caps_emit_refinement_then_byte_warning() {
 #[test]
 fn find_fd_preserves_stdout_on_failure_and_trims_stderr_with_js_whitespace() {
     let script = r#"#!/bin/sh
-if [ "$1" = --version ]; then exit 0; fi
 /bin/cat "$PI_FIND_FIXTURE_ROOT/stdout"
 /bin/cat "$PI_FIND_FIXTURE_ROOT/stderr" >&2
 exit 7

@@ -3,7 +3,7 @@ use pi_coding_agent::utils::tools_manager::{Tool, ensure_tool, get_tool_path};
 use std::{path::Path, process::Command};
 
 #[tokio::test]
-async fn path_lookup_probes_suppress_output_and_ignore_managed_binaries() {
+async fn path_lookup_starts_no_process_and_ignores_managed_binaries() {
     if let Ok(tool) = std::env::var("TEST_TOOLS_MANAGER_TOOL") {
         let tool = if tool == "fd" { Tool::Fd } else { Tool::Rg };
         println!("PROBE START");
@@ -31,36 +31,22 @@ async fn path_lookup_probes_suppress_output_and_ignore_managed_binaries() {
     write_probe(&bin, "fdfind", &probe, 0);
     write_probe(&bin, "rg", &probe, 0);
     for (tool, expected) in [("fd", "fd"), ("rg", "rg")] {
-        check_child(
-            root.path(),
-            tool,
-            false,
-            Some(expected),
-            "",
-            &format!("{expected}:--version\n{expected}:--version\n"),
-        );
+        check_child(root.path(), tool, false, Some(expected), "");
     }
     std::fs::remove_file(bin.join("fd")).unwrap();
-    check_child(
-        root.path(),
-        "fd",
-        false,
-        Some("fdfind"),
-        "",
-        "fdfind:--version\nfdfind:--version\n",
-    );
+    check_child(root.path(), "fd", false, Some("fdfind"), "");
     std::fs::remove_file(bin.join("fdfind")).unwrap();
     std::fs::remove_file(bin.join("rg")).unwrap();
     for (tool, hint) in [
         ("fd", "fd not found. Install it with your system package manager."),
         ("rg", "ripgrep not found. Install it with your system package manager."),
     ] {
-        check_child(root.path(), tool, true, None, "", "");
-        check_child(root.path(), tool, false, None, &format!("{hint}\n"), "");
+        check_child(root.path(), tool, true, None, "");
+        check_child(root.path(), tool, false, None, &format!("{hint}\n"));
     }
     assert!(managed.join("rg").is_file());
     std::fs::remove_dir_all(root.path().join("agent")).unwrap();
-    check_child(root.path(), "fd", true, None, "", "");
+    check_child(root.path(), "fd", true, None, "");
     assert!(!root.path().join("agent").exists());
 }
 
@@ -74,13 +60,13 @@ fn write_probe(bin: &Path, name: &str, probe: &Path, code: u8) {
     );
 }
 
-fn check_child(root: &Path, tool: &str, silent: bool, expected: Option<&str>, messages: &str, probes: &str) {
+fn check_child(root: &Path, tool: &str, silent: bool, expected: Option<&str>, messages: &str) {
     let probe = root.join("probes");
     std::fs::write(&probe, "").unwrap();
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "tools_manager::path_lookup_probes_suppress_output_and_ignore_managed_binaries",
+            "tools_manager::path_lookup_starts_no_process_and_ignores_managed_binaries",
             "--nocapture",
         ])
         .env("TEST_TOOLS_MANAGER_TOOL", tool)
@@ -102,7 +88,10 @@ fn check_child(root: &Path, tool: &str, silent: bool, expected: Option<&str>, me
         .unwrap();
     assert_eq!(transcript.0, messages);
     let result = transcript.1.lines().next().unwrap();
-    let expected = expected.unwrap_or("NONE");
+    let expected = expected.map_or_else(
+        || "NONE".into(),
+        |name| root.join("path").join(name).display().to_string(),
+    );
     assert_eq!(result, format!("{expected}|{expected}"));
-    assert_eq!(std::fs::read_to_string(probe).unwrap(), probes);
+    assert_eq!(std::fs::read_to_string(probe).unwrap(), "");
 }
