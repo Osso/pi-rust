@@ -97,7 +97,6 @@ async fn steer_agent_turn_with(
             control_db_path: env.control_db.clone().into(),
             session_id: session_id(&env),
         },
-        None,
     )
     .expect("steering request");
     let AgentSteeringRequestResult::Ok { message, .. } = steered else {
@@ -224,7 +223,6 @@ async fn selected_agent_steering_reaches_child_as_interactive_user_message() {
     .expect("register sender listener");
     request_interactive_agent_steering(
         &store,
-        &Default::default(),
         &child.id,
         &JsString::from("Also say goodbye"),
         &AgentSteeringRuntimeBinding {
@@ -300,7 +298,6 @@ async fn failed_steering_turn_records_the_provider_error_on_the_agent() {
             control_db_path: env.control_db.clone().into(),
             session_id: session_id(&env),
         },
-        None,
     )
     .expect("steering request");
     let AgentSteeringRequestResult::Ok { message, .. } = steered else {
@@ -387,7 +384,6 @@ async fn steer_parent_until_its_active_child_completes(agent_type: &str) -> Agen
             control_db_path: env.control_db.clone().into(),
             session_id: session_id(&env),
         },
-        None,
     )
     .expect("steering request");
     let AgentSteeringRequestResult::Ok { message, .. } = steered else {

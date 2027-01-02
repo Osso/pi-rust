@@ -5,10 +5,8 @@ async fn steer_without_runtime_identity_reports_unavailable_identity() {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, true).await;
-    let handles = create_multi_agent_runtime_handles();
     let result = steer_agent(
         &store,
-        &handles,
         &pi_coding_agent::bundled_extensions::agents_core::control_runtime::SteerAgentParams {
             agent_id: "missing".to_owned().into(),
             message: "hello".to_owned().into(),
@@ -43,7 +41,6 @@ async fn steering_requests_reject_unknown_agents() {
             control_db_path: test.control_db_path.clone().into(),
             session_id: test.session_path,
         },
-        None,
     )
     .expect("steering");
     match result {

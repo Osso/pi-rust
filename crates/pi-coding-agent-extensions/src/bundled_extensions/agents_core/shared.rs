@@ -63,16 +63,13 @@ pub enum WaitAgentsWakeKind {
 #[serde(rename_all = "camelCase")]
 pub struct WaitAgentsWakeUp {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordination_prompt: Option<pi_js_compat::js_json::JsString>,
     pub kind: WaitAgentsWakeKind,
 }
 
 impl WaitAgentsWakeUp {
-    pub fn steering(agent_id: Option<JsString>) -> Self {
+    pub fn steering() -> Self {
         Self {
-            agent_id,
             coordination_prompt: None,
             kind: WaitAgentsWakeKind::Steering,
         }
@@ -80,7 +77,6 @@ impl WaitAgentsWakeUp {
 
     pub fn coordination(prompt: pi_js_compat::js_json::JsString) -> Self {
         Self {
-            agent_id: None,
             coordination_prompt: Some(prompt),
             kind: WaitAgentsWakeKind::Coordination,
         }

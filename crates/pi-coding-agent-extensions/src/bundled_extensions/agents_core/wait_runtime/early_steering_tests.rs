@@ -46,21 +46,21 @@ async fn steering_queued_before_the_wait_starts_wakes_it() {
     let directory = tempfile::tempdir().unwrap();
     let listeners = WaitWakeListeners::default();
     let watcher = running_agent_watcher(&directory, &listeners, None);
-    listeners.emit(&WaitAgentsWakeUp::steering(None));
+    listeners.emit(&WaitAgentsWakeUp::steering());
     let wake = tokio::time::timeout(Duration::from_secs(5), watcher.wait())
         .await
         .expect("early steering wakes the wait instead of being lost");
     let WaitNotificationsWake::WakeUp { wake_up } = wake else {
         panic!("steering wake expected");
     };
-    assert_eq!(wake_up, WaitAgentsWakeUp::steering(None));
+    assert_eq!(wake_up, WaitAgentsWakeUp::steering());
 }
 
 #[tokio::test]
 async fn delivered_steering_and_coordination_do_not_wake_a_later_wait() {
     let directory = tempfile::tempdir().unwrap();
     let listeners = WaitWakeListeners::default();
-    listeners.emit(&WaitAgentsWakeUp::steering(None));
+    listeners.emit(&WaitAgentsWakeUp::steering());
     // The next model request delivered the steering.
     listeners.clear_undelivered_steering();
     listeners.emit(&WaitAgentsWakeUp::coordination("later".into()));

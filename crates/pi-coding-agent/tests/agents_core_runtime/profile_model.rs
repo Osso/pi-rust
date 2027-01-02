@@ -161,7 +161,6 @@ async fn acp_profile_gets_a_fresh_task_and_refuses_later_messages() {
             control_db_path: test.control_db_path.clone().into(),
             session_id: test.session_path.clone(),
         },
-        None,
     )
     .expect("steering");
     let pi_coding_agent::bundled_extensions::agents_core::control_runtime::AgentSteeringRequestResult::Err {

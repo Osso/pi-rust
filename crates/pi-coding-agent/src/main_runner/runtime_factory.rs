@@ -39,11 +39,9 @@ pub(super) fn create_interactive_orchestration_controls(
     };
     let wake_handles = orchestration.runtime_handles.clone();
     let store = Arc::clone(&orchestration.store);
-    let handles = orchestration.runtime_handles.clone();
     let steer_runtime = runtime.clone();
     let steer_multi_agent: SteerMultiAgent = Arc::new(move |agent_id, message, _session_id| {
         let store = Arc::clone(&store);
-        let handles = handles.clone();
         let control_db_path = control_db_path.clone();
         let session_id = steer_runtime.session().session_id();
         Box::pin(async move {
@@ -52,7 +50,6 @@ pub(super) fn create_interactive_orchestration_controls(
             }
             crate::bundled_extensions::agents_core::control_runtime::request_interactive_agent_steering(
                 &store,
-                &handles,
                 &agent_id,
                 &message,
                 &crate::bundled_extensions::agents_core::control_runtime::AgentSteeringRuntimeBinding {

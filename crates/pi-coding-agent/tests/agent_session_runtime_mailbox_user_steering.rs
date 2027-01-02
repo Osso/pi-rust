@@ -41,7 +41,6 @@ fn steer(env: &TestEnv, store: &Arc<MultiAgentStore>, text: &str, from_user: Opt
             control_db_path: env.control_db.clone().into(),
             session_id: session_id(env),
         },
-        None,
     )
     .expect("steering request");
     assert!(matches!(result, AgentSteeringRequestResult::Ok { .. }), "{result:?}");

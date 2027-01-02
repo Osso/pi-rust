@@ -55,7 +55,6 @@ fn enqueue_pending_steer(
             control_db_path: env.control_db.clone().into(),
             session_id: session_id(env),
         },
-        None,
     )
     .expect("steering request");
     let AgentSteeringRequestResult::Ok { message, .. } = result else {

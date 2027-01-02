@@ -596,7 +596,6 @@ fn register_steer_agent_tool(
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
     let store = Arc::clone(&registration.store);
-    let runtime_handles = registration.runtime_handles.clone();
     pi.register_tool(tool_definition(
         "steer_agent",
         "Steer Agent",
@@ -605,12 +604,11 @@ fn register_steer_agent_tool(
         steer_agent_schema(),
         Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
             let store = Arc::clone(&store);
-            let runtime_handles = runtime_handles.clone();
             Box::pin(async move {
                 let params = super::shared::with_absolute_file_refs(params, ctx.as_ref())?;
                 let params: SteerAgentParams =
                     pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
-                steer_agent(&store, &runtime_handles, &params, ctx.as_ref()).await
+                steer_agent(&store, &params, ctx.as_ref()).await
             })
         }),
     ))?;

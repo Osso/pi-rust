@@ -198,11 +198,6 @@ impl WaitAgentsWakeWatcher {
             return Some(wake);
         }
         if let Some(wake_up) = wake_up.lock().expect("wait wake up").take() {
-            if let Some(agent_id) = wake_up.agent_id.as_ref()
-                && !self.tracked_agent_ids.contains(agent_id)
-            {
-                return None;
-            }
             if wake_up.kind == super::shared::WaitAgentsWakeKind::Coordination {
                 return Some(WaitNotificationsWake::Coordination {
                     prompt: wake_up.coordination_prompt,
@@ -415,12 +410,11 @@ pub fn consume_notifications_runtime(
 ) -> Result<AgentToolResult, HandlerError> {
     match wake {
         WaitNotificationsWake::Agent { agent } => consume_agent_wake(store, agent, format_agent_status),
-        other => consume_non_agent_wake(store, other, ctx),
+        other => consume_non_agent_wake(other, ctx),
     }
 }
 
 fn consume_non_agent_wake(
-    store: &Arc<MultiAgentStore>,
     wake: &WaitNotificationsWake,
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
@@ -437,16 +431,10 @@ fn consume_non_agent_wake(
             json!({"timedOut":true}),
         )),
         WaitNotificationsWake::Unavailable { message } => Ok(error_tool_result(message.clone(), json!({}))),
-        WaitNotificationsWake::WakeUp { wake_up } => {
-            let agent = wake_up.agent_id.as_ref().and_then(|agent_id| store.get_agent(agent_id));
-            let text = match agent {
-                Some(agent) => {
-                    pi_js_compat::js_json::JsString::from("Woken after steering ") + &agent.display_name + "."
-                }
-                None => "Woken after supervisor steering.".into(),
-            };
-            Ok(tool_result(text, json!({"wakeUp": wake_up})))
-        }
+        WaitNotificationsWake::WakeUp { wake_up } => Ok(tool_result(
+            "Woken after supervisor steering.",
+            json!({"wakeUp": wake_up}),
+        )),
     }
 }
 

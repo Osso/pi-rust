@@ -328,14 +328,11 @@ fn cancellation_details(mut details: JsValue, reason: Option<&JsString>) -> JsVa
 }
 
 pub fn wake_wait_agents_after_steering(runtime_handles: &MultiAgentRuntimeHandles) {
-    runtime_handles
-        .wait_wake_listeners
-        .emit(&WaitAgentsWakeUp::steering(None));
+    runtime_handles.wait_wake_listeners.emit(&WaitAgentsWakeUp::steering());
 }
 
 pub fn request_interactive_agent_steering(
     store: &Arc<MultiAgentStore>,
-    runtime_handles: &MultiAgentRuntimeHandles,
     agent_id: &JsString,
     message: &JsString,
     binding: &AgentSteeringRuntimeBinding,
@@ -350,7 +347,6 @@ pub fn request_interactive_agent_steering(
             target_checkpoint: Some(SteeringCheckpoint::NextModelCall),
         },
         binding,
-        Some(runtime_handles),
     )
     .map_err(|error| error.message)?;
     match steered {
@@ -363,7 +359,6 @@ pub fn request_agent_steering(
     store: &Arc<MultiAgentStore>,
     params: &AgentSteeringRequest,
     binding: &AgentSteeringRuntimeBinding,
-    runtime_handles: Option<&MultiAgentRuntimeHandles>,
 ) -> Result<AgentSteeringRequestResult, HandlerError> {
     let (current, authority) = match read_steering_target(store, params, binding)? {
         Ok(target) => target,
@@ -390,9 +385,7 @@ pub fn request_agent_steering(
         })
         .map_err(|error| HandlerError::new(error.message()))?;
     match steered {
-        SteeringCommandResult::Ok { agent, message } => {
-            publish_accepted_steering(store, runtime_handles, *agent, *message)
-        }
+        SteeringCommandResult::Ok { agent, message } => publish_accepted_steering(store, *agent, *message),
         SteeringCommandResult::Err { error } => Ok(steering_rejected(&current, &params.message, error.as_str())),
     }
 }
@@ -491,24 +484,17 @@ fn remote_steering_message(
 
 fn publish_accepted_steering(
     store: &Arc<MultiAgentStore>,
-    runtime_handles: Option<&MultiAgentRuntimeHandles>,
     agent: AgentSnapshot,
     message: AgentMailboxMessage,
 ) -> Result<AgentSteeringRequestResult, HandlerError> {
     store
         .publish_lifecycle_coordinator_steering(&agent, &message)
         .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-    if let Some(runtime_handles) = runtime_handles {
-        runtime_handles
-            .wait_wake_listeners
-            .emit(&WaitAgentsWakeUp::steering(Some(agent.id.clone())));
-    }
     Ok(AgentSteeringRequestResult::Ok { agent, message })
 }
 
 pub async fn steer_agent(
     store: &Arc<MultiAgentStore>,
-    runtime_handles: &MultiAgentRuntimeHandles,
     params: &SteerAgentParams,
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
@@ -541,7 +527,7 @@ pub async fn steer_agent(
             )));
         }
     }
-    let steered = request_agent_steering(store, &request, &binding, Some(runtime_handles))?;
+    let steered = request_agent_steering(store, &request, &binding)?;
     Ok(steering_tool_result(steered))
 }
 
