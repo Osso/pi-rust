@@ -37,7 +37,7 @@ enum PartialJsonError {
 pub fn repair_json(json: impl Into<JsString>) -> JsString {
     let json = json.into();
     let characters = json.units();
-    let mut repaired = JsString::default();
+    let mut repaired = Vec::with_capacity(characters.len());
     let mut in_string = false;
     let mut index = 0;
 
@@ -45,7 +45,7 @@ pub fn repair_json(json: impl Into<JsString>) -> JsString {
         let character = characters[index];
 
         if !in_string {
-            repaired.push_unit(character);
+            repaired.push(character);
             if character == 0x22 {
                 in_string = true;
             }
@@ -54,7 +54,7 @@ pub fn repair_json(json: impl Into<JsString>) -> JsString {
         }
 
         if character == 0x22 {
-            repaired.push_unit(character);
+            repaired.push(character);
             in_string = false;
             index += 1;
             continue;
@@ -66,17 +66,17 @@ pub fn repair_json(json: impl Into<JsString>) -> JsString {
         }
 
         if is_control_character(character) {
-            repaired.push_str(escape_control_character(character));
+            repaired.extend(escape_control_character(character).encode_utf16());
         } else {
-            repaired.push_unit(character);
+            repaired.push(character);
         }
         index += 1;
     }
 
-    repaired
+    JsString::from_utf16(repaired)
 }
 
-fn repair_escape(characters: &[u16], index: usize, repaired: &mut JsString) -> usize {
+fn repair_escape(characters: &[u16], index: usize, repaired: &mut Vec<u16>) -> usize {
     let Some(&next_character) = characters.get(index + 1) else {
         return characters.len();
     };
@@ -85,8 +85,8 @@ fn repair_escape(characters: &[u16], index: usize, repaired: &mut JsString) -> u
         let digits = characters.iter().skip(index + 2).take(4).copied().collect::<Vec<_>>();
         let is_hex = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(|digit| digit.is_ascii_hexdigit());
         if digits.len() == 4 && digits.iter().all(is_hex) {
-            repaired.push_str("\\u");
-            repaired.push_str(JsString::from_utf16(digits));
+            repaired.extend("\\u".encode_utf16());
+            repaired.extend(digits);
             return index + 6;
         }
         if digits.len() < 4 && digits.iter().all(is_hex) && index + 6 > characters.len() {
@@ -95,12 +95,12 @@ fn repair_escape(characters: &[u16], index: usize, repaired: &mut JsString) -> u
     }
 
     if VALID_JSON_ESCAPES.iter().any(|known| *known as u16 == next_character) {
-        repaired.push_unit(0x5c);
-        repaired.push_unit(next_character);
+        repaired.push(0x5c);
+        repaired.push(next_character);
         return index + 2;
     }
 
-    repaired.push_str("\\\\");
+    repaired.extend("\\\\".encode_utf16());
     index + 1
 }
 
@@ -150,6 +150,16 @@ pub(crate) fn parse_streaming_tool_arguments(partial_json: Option<&JsString>) ->
     parse_streaming_json(partial_json).into_object().unwrap_or_default()
 }
 
+/// Parses `partial_json` again after its last `added` units. Each parse reads the whole text, so a long
+/// text is parsed only when it grew by about 1/64; the end of the tool call parses the complete text.
+pub(crate) fn update_streaming_tool_arguments(arguments: &mut JsObject, partial_json: &JsString, added: usize) {
+    let length = partial_json.len();
+    let step = (length.next_power_of_two() / 128).max(1);
+    if length / step != (length - added) / step {
+        *arguments = parse_streaming_tool_arguments(Some(partial_json));
+    }
+}
+
 pub fn parse_streaming_json(partial_json: Option<&JsString>) -> JsValue {
     let Some(partial_json) = partial_json else {
         return JsValue::Object(JsObject::new());
@@ -158,11 +168,17 @@ pub fn parse_streaming_json(partial_json: Option<&JsString>) -> JsValue {
         return JsValue::Object(JsObject::new());
     }
 
-    if let Ok(value) = parse_json_with_repair(partial_json) {
+    if let Ok(value) = parse_strict_json(partial_json) {
+        return value;
+    }
+    let repaired = repair_json(partial_json);
+    if repaired != *partial_json
+        && let Ok(value) = parse_strict_json(&repaired)
+    {
         return value;
     }
 
-    if let Ok(value) = partial_parse(&repair_json(partial_json)) {
+    if let Ok(value) = partial_parse(&repaired) {
         return convert_nullish_result(partial_json, value);
     }
 
@@ -462,4 +478,33 @@ fn js_substring(characters: &[u16], start: isize, end: isize) -> JsString {
         std::mem::swap(&mut from, &mut to);
     }
     JsString::from_utf16(characters[from as usize..to as usize].to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streamed_arguments_follow_the_text_without_a_parse_for_each_piece() {
+        let text = format!(r#"{{"path":"a.rs","content":"{}"}}"#, r"line\n".repeat(5_000));
+        let mut received = JsString::default();
+        let mut arguments = JsObject::new();
+        let mut updates = 0;
+        for piece in text.as_bytes().chunks(4) {
+            received.push_str(std::str::from_utf8(piece).unwrap());
+            let before = arguments.clone();
+            update_streaming_tool_arguments(&mut arguments, &received, piece.len());
+            updates += usize::from(arguments != before);
+            if received.len() == 20 {
+                assert_eq!(
+                    arguments["path"],
+                    JsValue::String("a.rs".into()),
+                    "a short text is parsed at once"
+                );
+            }
+        }
+        let shown = arguments["content"].as_string().unwrap().len();
+        assert!((4_900..=5_000).contains(&(shown / 5)), "{shown}");
+        assert!(updates < 700, "{updates} parses for {} pieces", text.len() / 4);
+    }
 }

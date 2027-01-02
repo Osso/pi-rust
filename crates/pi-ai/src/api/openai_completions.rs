@@ -24,7 +24,7 @@ use crate::types::{
 use crate::utils::event_stream::{AssistantMessageEventSender, paced_assistant_message_event_stream};
 use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash};
 use crate::utils::headers::headers_to_record;
-use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
+use crate::utils::json_parse::{parse_tool_call_argument_parts, update_streaming_tool_arguments};
 use crate::utils::openrouter_cost::apply_openrouter_reported_cost;
 use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{ProviderRequestError, ProviderRetryOptions, retry_provider_request};

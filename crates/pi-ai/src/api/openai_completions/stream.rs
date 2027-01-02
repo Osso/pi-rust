@@ -503,7 +503,7 @@ fn append_tool_function_delta(tool_call: &JsValue, content: &mut AssistantConten
     if let AssistantContent::ToolCall(block) = content {
         let partial = block.partial_args.get_or_insert_default();
         partial.push_str(arguments);
-        block.arguments = parse_streaming_tool_arguments(Some(partial.as_ref()));
+        update_streaming_tool_arguments(&mut block.arguments, partial, arguments.len());
     }
     arguments.clone()
 }

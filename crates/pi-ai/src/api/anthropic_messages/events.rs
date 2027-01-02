@@ -193,8 +193,9 @@ fn append_anthropic_tool_delta(
 ) {
     let partial_json = delta["partial_json"].as_string().cloned().unwrap_or_default();
     if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(position) {
-        block.partial_json.get_or_insert_default().push_str(&partial_json);
-        block.arguments = parse_streaming_tool_arguments(block.partial_json.as_ref());
+        let received = block.partial_json.get_or_insert_default();
+        received.push_str(&partial_json);
+        update_streaming_tool_arguments(&mut block.arguments, received, partial_json.len());
         sender.push(AssistantMessageEvent::ToolCallDelta {
             content_index: position,
             delta: partial_json,

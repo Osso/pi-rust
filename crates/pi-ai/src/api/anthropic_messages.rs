@@ -37,7 +37,7 @@ use crate::utils::event_stream::{
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{
-    parse_json_with_repair, parse_streaming_tool_arguments, parse_tool_call_argument_parts,
+    parse_json_with_repair, parse_tool_call_argument_parts, update_streaming_tool_arguments,
 };
 use crate::utils::provider_env::resolve_cache_retention;
 use crate::utils::provider_retry::{

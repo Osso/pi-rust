@@ -346,7 +346,7 @@ fn append_responses_tool_arguments_delta(
         return;
     };
     partial_json.push_str(&delta);
-    block.arguments = parse_streaming_tool_arguments(Some(partial_json));
+    update_streaming_tool_arguments(&mut block.arguments, partial_json, delta.len());
     push_tool_call_delta(sender, content_index, Some(delta.to_owned()), output);
 }
 
