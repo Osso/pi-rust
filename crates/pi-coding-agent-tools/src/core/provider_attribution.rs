@@ -77,6 +77,13 @@ fn get_session_headers(model: &Model, session_id: Option<&JsString>) -> Option<P
     )
 }
 
+/// The host proxy passes the client name on to its upstream providers. Name Pi there, not the SDK
+/// whose protocol it uses. Vercel refuses requests that carry the name of the proxy itself.
+fn get_proxy_headers(model: &Model) -> Option<ProviderHeaders> {
+    let user_agent = || crate::utils::pi_user_agent::get_pi_user_agent(crate::config::version());
+    (model.provider == "proxy").then(|| [("User-Agent".to_owned(), Some(user_agent()))].into_iter().collect())
+}
+
 /// Merges attribution/session defaults with provider and request headers.
 ///
 /// Later provider/request sources replace earlier headers case-insensitively.
@@ -91,6 +98,9 @@ pub fn merge_provider_attribution_headers(
         merged.extend(headers);
     }
     if let Some(headers) = get_default_attribution_headers(model, settings_manager) {
+        merged.extend(headers);
+    }
+    if let Some(headers) = get_proxy_headers(model) {
         merged.extend(headers);
     }
     for headers in header_sources.iter().flatten() {

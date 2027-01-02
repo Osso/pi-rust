@@ -269,6 +269,21 @@ fn cloudflare_providers_and_hosts_get_a_user_agent() {
     }
 }
 
+/// Alessio 2027-01-01: "Repair it, all projects may use Vercel (Recommended)", with Pi's own client name.
+#[test]
+fn the_host_proxy_gets_the_name_of_pi_also_without_telemetry() {
+    let proxy = model("proxy", "http://127.0.0.1:8317/v1", "deepseek-flash");
+    for telemetry in [true, false] {
+        let headers = merged(&proxy, &settings(telemetry), None, &[]).unwrap();
+        let name = headers["User-Agent"].as_ref().unwrap().to_utf8_lossy();
+        assert!(name.starts_with("pi/") && name.contains("; rust; "), "{name}");
+    }
+    let own = Some(headers(&[("user-agent", "own")]));
+    let configured = merged(&proxy, &settings(true), None, &[own]).unwrap();
+    assert_eq!(configured.len(), 1);
+    assert_eq!(configured["user-agent"], Some(JsString::from("own")));
+}
+
 #[test]
 fn opencode_session_headers_are_added_and_overridable() {
     let opencode = model("opencode", "https://opencode.ai/zen/v1", "opencode-model");
