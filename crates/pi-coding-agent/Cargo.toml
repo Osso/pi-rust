@@ -99,6 +99,8 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Allocator of the `pi` program: its background thread gives freed memory back to the system, glibc keeps it.
+tikv-jemallocator = { version = "=0.8.0", features = ["background_threads"] }
 secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "2ab02c2e01f0e3401364a5ace968e26eaa9f4a6d" }
 
 [[bin]]

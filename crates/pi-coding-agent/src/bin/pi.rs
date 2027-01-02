@@ -11,6 +11,10 @@ use pi_coding_agent::core::self_restart::capture_process_executable;
 #[cfg(windows)]
 use pi_coding_agent::{main_runner::console_error, utils::chalk::Chalk};
 
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn exit_code(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
