@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue as Value};
+use pi_js_compat::node_fs::exists_sync;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -241,10 +242,6 @@ fn should_detach(options: &PyrunRunnerOptions) -> bool {
     options.detached.unwrap_or(!cfg!(windows))
 }
 
-fn spawn_error(command: &JsString, error: &std::io::Error) -> PyrunRunnerError {
-    PyrunRunnerError::new(node_spawn_error_message("spawn", command, error))
-}
-
 impl PyrunRunner {
     pub fn new(options: PyrunRunnerOptions) -> Self {
         Self {
@@ -324,6 +321,15 @@ impl PyrunRunner {
             .map_err(|error| PyrunRunnerError::new(error.message()))
     }
 
+    fn spawn_error(&self, command: &JsString, error: &std::io::Error) -> PyrunRunnerError {
+        // The system reports a missing folder like a missing program.
+        let missing = self.options.cwd.as_ref().filter(|cwd| !exists_sync(cwd));
+        PyrunRunnerError::new(match missing {
+            Some(cwd) => js_format!("Working directory does not exist: {}", cwd),
+            None => node_spawn_error_message("spawn", command, error),
+        })
+    }
+
     fn spawn_runner_process(&self) -> Result<RunnerProcess, PyrunRunnerError> {
         let resolved = resolve_pyrun_runner_options(None)?;
         let command = self.options.command.clone().unwrap_or(resolved.command);
@@ -352,7 +358,9 @@ impl PyrunRunner {
                 process_command.env(js_json::encode_node_utf8(name), js_json::encode_node_utf8(value));
             }
         }
-        let child = process_command.spawn().map_err(|error| spawn_error(&command, &error))?;
+        let child = process_command
+            .spawn()
+            .map_err(|error| self.spawn_error(&command, &error))?;
         let pid = child.id();
         #[cfg(target_os = "linux")]
         crate::utils::child_process::adopted::set_call_process(pid.unwrap_or_default());

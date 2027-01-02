@@ -127,31 +127,45 @@ fn reports_etxtbsy_for_the_bwrap_availability_check() {
     );
 }
 
+async fn pyrun_spawn_error(program: &Path, cwd: Option<&Path>) -> String {
+    let text = |path: &Path| JsString::from(path.display().to_string());
+    let runner = PyrunRunner::new(PyrunRunnerOptions {
+        command: Some(text(program)),
+        args: Some(Vec::new()),
+        cwd: cwd.map(text),
+        detached: Some(false),
+        ..Default::default()
+    });
+    let params = CanonicalPyrunEvalParams {
+        code: JsString::from("print(1)"),
+        pi: None,
+        pi_bridge: Some(false),
+        stream_console: Some(true),
+    };
+    let result = runner.evaluate(params, None, None, None).await;
+    result.expect_err("spawn must fail").to_string()
+}
+
 #[tokio::test]
 async fn reports_etxtbsy_for_the_pyrun_runner_spawn() {
     let dir = temp_dir();
     let path = script(dir.path(), "fake-pyrun", 0o755);
     let _open_for_writing = fs::OpenOptions::new().write(true).open(&path).expect("open for write");
-    let runner = PyrunRunner::new(PyrunRunnerOptions {
-        command: Some(JsString::from(path.display().to_string())),
-        args: Some(Vec::new()),
-        detached: Some(false),
-        ..Default::default()
-    });
+    let error = pyrun_spawn_error(&path, None).await;
+    assert_eq!(error, format!("spawn {} ETXTBSY", path.display()));
+}
 
-    let error = runner
-        .evaluate(
-            CanonicalPyrunEvalParams {
-                code: JsString::from("print(1)"),
-                pi: None,
-                pi_bridge: Some(false),
-                stream_console: Some(true),
-            },
-            None,
-            None,
-            None,
-        )
-        .await
-        .expect_err("spawn must fail");
-    assert_eq!(error.to_string(), format!("spawn {} ETXTBSY", path.display()));
+/// The system returns ENOENT for both, which reads as a missing program.
+#[tokio::test]
+async fn names_the_missing_working_directory_of_a_pyrun_runner() {
+    let dir = temp_dir();
+    let program = script(dir.path(), "fake-pyrun", 0o755);
+    let missing = dir.path().join("missing");
+    let error = pyrun_spawn_error(&program, Some(&missing)).await;
+    assert_eq!(
+        error,
+        format!("Working directory does not exist: {}", missing.display())
+    );
+    let error = pyrun_spawn_error(&missing, Some(dir.path())).await;
+    assert_eq!(error, format!("spawn {} ENOENT", missing.display()));
 }
