@@ -10,6 +10,7 @@ fn variants_return_exact_source_literals() {
     assert_eq!(ModuleToolExecutionMode::Sequential.as_str(), "sequential");
     assert_eq!(ModuleToolExecutionMode::Parallel.as_str(), "parallel");
     assert_eq!(ModuleToolExecutionMode::AfterBatch.as_str(), "after-batch");
+    assert_eq!(ModuleToolExecutionMode::BeforeLater.as_str(), "before-later");
 }
 
 #[test]

@@ -481,6 +481,7 @@ pub fn create_write_tool_definition(cwd: impl Into<JsString>, options: WriteTool
     let tool: Arc<dyn AgentTool> = Arc::new(WriteTool::with_options(cwd, options));
     let mut definition = create_tool_definition_from_agent_tool(tool);
     definition.prompt_snippet = Some(WRITE_TOOL_SYSTEM_PROMPT_CONTRIBUTION.snippet.into());
+    definition.execution_mode = Some(pi_agent_core::harness::types::ToolExecutionMode::BeforeLater);
     definition.prompt_guidelines = Some(
         WRITE_TOOL_SYSTEM_PROMPT_CONTRIBUTION
             .guidelines

@@ -49,6 +49,7 @@ pub const EDIT_TOOL_SYSTEM_PROMPT_CONTRIBUTION: super::ToolSystemPromptContribut
             "When changing multiple separate locations in one file, use one edit call with multiple entries in edits[] instead of multiple edit calls",
             "Each edits[].oldText is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits. Merge nearby changes into one edit.",
             "Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
+            "An edit or write ends before the later calls of the same response start. Send it together with the command that formats, builds or tests it.",
         ],
     };
 
@@ -373,6 +374,7 @@ pub fn create_edit_tool_definition(cwd: impl Into<JsString>, options: EditToolOp
     let tool: Arc<dyn AgentTool> = Arc::new(EditTool::with_options(cwd, options));
     let mut definition = create_tool_definition_from_agent_tool(tool);
     definition.prompt_snippet = Some(EDIT_TOOL_SYSTEM_PROMPT_CONTRIBUTION.snippet.into());
+    definition.execution_mode = Some(pi_agent_core::harness::types::ToolExecutionMode::BeforeLater);
     definition.prompt_guidelines = Some(
         EDIT_TOOL_SYSTEM_PROMPT_CONTRIBUTION
             .guidelines

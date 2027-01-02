@@ -77,6 +77,8 @@ pub enum ToolExecutionMode {
     Parallel,
     /// Starts when the other calls of its batch have finished; the others still run in parallel.
     AfterBatch,
+    /// The later calls of its batch start when it has ended; the earlier ones run in parallel.
+    BeforeLater,
 }
 
 impl ToolExecutionMode {
@@ -86,6 +88,7 @@ impl ToolExecutionMode {
             Self::Sequential => "sequential",
             Self::Parallel => "parallel",
             Self::AfterBatch => "after-batch",
+            Self::BeforeLater => "before-later",
         }
     }
 }

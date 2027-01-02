@@ -204,6 +204,7 @@ async fn execute_tool_calls_parallel(
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut entries = Vec::with_capacity(tool_calls.len());
+    let mut blocking_calls = Vec::new();
     let snapshot = std::sync::LazyLock::new(|| AfterSnapshot::capture(config, current_context, assistant_message));
     for tool_call in tool_calls {
         let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
@@ -218,13 +219,17 @@ async fn execute_tool_calls_parallel(
                 };
                 finish_immediate_entry(outcome, started_at, emit).await?
             }
-            Preparation::Prepared(prepared) => pending_entry(
-                prepared,
-                snapshot.clone(),
-                signal.cloned(),
-                Arc::clone(emit),
-                started_at,
-            ),
+            Preparation::Prepared(prepared) => {
+                let mode = prepared.tool.execution_mode();
+                let call = pending_call(
+                    prepared,
+                    snapshot.clone(),
+                    signal.cloned(),
+                    Arc::clone(emit),
+                    started_at,
+                );
+                ordered_entry(mode, call, &mut blocking_calls)
+            }
         };
         entries.push(entry);
     }
@@ -306,15 +311,14 @@ impl AfterSnapshot {
     }
 }
 
-fn pending_entry(
+fn pending_call(
     prepared: PreparedToolCall,
     after: Option<Arc<AfterSnapshot>>,
     signal: Option<AbortSignal>,
     emit: FinalizingEventSink,
     started_at: f64,
-) -> FinalizedEntry {
-    let after_batch = prepared.tool.execution_mode() == Some(crate::harness::types::ToolExecutionMode::AfterBatch);
-    let call: PendingToolCall = Box::pin(async move {
+) -> PendingToolCall {
+    Box::pin(async move {
         let inputs = after
             .as_ref()
             .map(|snapshot| (&snapshot.hook, &snapshot.context, &snapshot.message));
@@ -322,8 +326,32 @@ fn pending_entry(
         let finalized = cap_finalized_tool_call_outcome(finalized);
         emit_tool_execution_end(&finalized, started_at, &emit).await?;
         Ok(finalized)
+    })
+}
+
+/// Lets `call` start when the earlier `blocking_calls` of its batch have ended. Each of them keeps
+/// the sender of its channel, so its end closes the channel, also after an error.
+fn ordered_entry(
+    mode: Option<crate::harness::types::ToolExecutionMode>,
+    call: PendingToolCall,
+    blocking_calls: &mut Vec<tokio::sync::watch::Receiver<()>>,
+) -> FinalizedEntry {
+    use crate::harness::types::ToolExecutionMode;
+    let earlier = blocking_calls.clone();
+    let running = (mode == Some(ToolExecutionMode::BeforeLater)).then(|| {
+        let (running, ended) = tokio::sync::watch::channel(());
+        blocking_calls.push(ended);
+        running
     });
-    if after_batch {
+    let call: PendingToolCall = Box::pin(async move {
+        for mut blocking in earlier {
+            while blocking.changed().await.is_ok() {}
+        }
+        let finalized = call.await;
+        drop(running);
+        finalized
+    });
+    if mode == Some(ToolExecutionMode::AfterBatch) {
         FinalizedEntry::AfterBatch(call)
     } else {
         FinalizedEntry::Pending(call)

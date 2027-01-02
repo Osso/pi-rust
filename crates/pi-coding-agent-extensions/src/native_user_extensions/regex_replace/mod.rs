@@ -25,7 +25,7 @@ pub fn regex_replace_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         render_shell: None,
         prepare_arguments: None,
         prepare_execution: None,
-        execution_mode: None,
+        execution_mode: Some(pi_agent_core::harness::types::ToolExecutionMode::BeforeLater),
         execute: Arc::new(|_call_id, params, signal, _on_update, ctx| {
             Box::pin(async move {
                 if signal.as_ref().is_some_and(pi_js_compat::abort::AbortSignal::aborted) {

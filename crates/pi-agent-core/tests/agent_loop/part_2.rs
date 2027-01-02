@@ -570,6 +570,65 @@ async fn an_after_batch_tool_starts_when_its_siblings_have_finished() {
     assert_eq!(*events.lock().unwrap(), ["work", "work", "wait"]);
 }
 
+/// An `edit` beside the test run that checks it: the run started before the file was changed.
+#[tokio::test]
+async fn a_before_later_tool_ends_before_the_later_calls_start() {
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let recording = |name: &str, mode, delay: u64| {
+        let mut tool = echo_tool_with_mode(mode);
+        tool.name = name.to_owned();
+        let (events, name) = (Arc::clone(&events), name.to_owned());
+        tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
+            let (events, name) = (Arc::clone(&events), name.clone());
+            events.lock().unwrap().push(format!("{name} starts"));
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                events.lock().unwrap().push(format!("{name} ends"));
+                if name == "edit" {
+                    return Err(pi_agent_core::agent::ToolError::new("no match"));
+                }
+                Ok(text_result(name))
+            })
+        });
+        Arc::new(tool)
+    };
+    let tools: Vec<Arc<dyn pi_agent_core::agent::AgentTool>> = vec![
+        recording("long", None, 300),
+        recording("edit", Some(ToolExecutionMode::BeforeLater), 50),
+        recording("check", None, 0),
+    ];
+    let calls = Arc::new(AtomicUsize::new(0));
+    let stream_fn: pi_agent_core::agent::StreamFn = Arc::new(move |_model, _context, _options| {
+        let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move {
+            let (sender, stream) = create_assistant_message_event_stream();
+            let call = |name: &str| AssistantContent::ToolCall(tool_call(name, name, json!({"value": name})));
+            let (reason, message) = if first {
+                let batch = vec![call("long"), call("edit"), call("check")];
+                (pi_ai::types::DoneReason::ToolUse, tool_use(batch))
+            } else {
+                (pi_ai::types::DoneReason::Stop, text_assistant("done"))
+            };
+            sender.push(AssistantMessageEvent::Done { reason, message });
+            Ok(stream)
+        })
+    });
+    let prompt = vec![agent_message(user("edit, then check"))];
+    let stream = agent_loop(prompt, context(Vec::new(), tools), config(), None, Some(stream_fn));
+    collect_events(stream).await.1.unwrap();
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "long starts",
+            "edit starts",
+            "edit ends",
+            "check starts",
+            "check ends",
+            "long ends"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn allows_parallel_execution_when_all_tools_declare_parallel() {
     let first_resolved = Arc::new(AtomicBool::new(false));
