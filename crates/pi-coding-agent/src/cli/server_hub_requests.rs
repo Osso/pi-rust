@@ -436,14 +436,15 @@ impl LinkRequestHandler {
         {
             return true;
         }
+        // The hub's `trackerHosts` decides which hosts may use the tracker, and for which project.
+        #[cfg(target_os = "linux")]
+        if command == super::server_user_requests::COMMAND {
+            return true;
+        }
         if self.control_only {
             return false;
         }
         if command == "move_session_receive" {
-            return true;
-        }
-        #[cfg(target_os = "linux")]
-        if command == super::server_user_requests::COMMAND {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);

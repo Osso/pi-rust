@@ -136,26 +136,32 @@ async fn a_host_bound_link_admits_only_that_machine_and_starts_no_work_on_the_hu
     let start = json!({"id":"start","type":"start_session","cwd":"/tmp","toolSession":true});
     let channel = json!({"type":"link_channel","channel":"c1","frame":start});
     let receive = json!({"type":"link_request","frame":{"id":"move","type":"move_session_receive"}});
-    let mut child = connector(vec![link("bound"), channel, receive]).await;
+    let requests = json!({"type":"link_request","frame":{"id":"requests","type":"user_requests","request":"{\"action\":\"list\"}"}});
+    let mut child = connector(vec![link("bound"), channel, receive, requests]).await;
     let mut output = tokio::io::BufReader::new(child.stdout.take().unwrap());
-    let mut refused = Vec::new();
+    let mut replies = std::collections::HashMap::new();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while refused.len() < 2 {
+        while replies.len() < 3 {
             let mut line = String::new();
             assert_ne!(output.read_line(&mut line).await.unwrap(), 0, "the link closed");
             let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
             assert_ne!(frame["type"], "link_hello_rejected", "{frame}");
             if frame["type"] == "link_channel_frame" || frame["type"] == "link_reply" {
-                refused.push(frame["frame"].clone());
+                replies.insert(
+                    frame["frame"]["id"].as_str().unwrap().to_owned(),
+                    frame["frame"].clone(),
+                );
             }
         }
     })
     .await
-    .expect("the hub answers both requests");
-    for (frame, id) in refused.iter().zip(["start", "move"]) {
-        assert_eq!(frame["id"], id, "{frame}");
-        assert_eq!(frame["error"]["code"], "not_allowed", "{frame}");
+    .expect("the hub answers all requests");
+    for id in ["start", "move"] {
+        assert_eq!(replies[id]["error"]["code"], "not_allowed", "{replies:?}");
     }
+    // The stored requests depend on `trackerHosts` of the hub, not on the kind of link.
+    let refusal = replies["requests"]["error"]["message"].as_str().unwrap();
+    assert!(refusal.contains("no trackerHosts entry for bound"), "{refusal}");
     drop(child);
     hub.stop(&mut server).await;
 }
