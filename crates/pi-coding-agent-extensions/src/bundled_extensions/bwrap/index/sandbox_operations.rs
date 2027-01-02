@@ -11,7 +11,7 @@ pub(super) fn path_payload(path: &JsString) -> Map {
 
 pub(super) struct SandboxReadOperations {
     pub(super) params: SandboxParams,
-    pub(super) external_skill: Option<ExternalUserSkill>,
+    pub(super) external_file: Option<ExternalFile>,
 }
 
 impl ReadOperations for SandboxReadOperations {
@@ -20,7 +20,7 @@ impl ReadOperations for SandboxReadOperations {
             let value = run_sandbox_operation(
                 &self.params,
                 "readFile",
-                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                sandbox_read_path_payload(absolute_path, self.external_file.as_ref()),
                 None,
             )
             .await
@@ -42,11 +42,11 @@ impl ReadOperations for SandboxReadOperations {
                 payload.insert("end".into(), json!(end));
                 payload.insert(
                     "path".into(),
-                    Value::String(path_for_registered_skill(absolute_path, self.external_skill.as_ref())),
+                    Value::String(path_for_external_file(absolute_path, self.external_file.as_ref())),
                 );
                 payload.insert("start".into(), json!(start));
-                if let Some(skill) = &self.external_skill {
-                    payload.insert("readOnlySkill".into(), Value::String(skill.real_path.clone()));
+                if let Some(skill) = &self.external_file {
+                    payload.insert("readOnlyFile".into(), Value::String(skill.real_path.clone()));
                 }
                 let value = run_sandbox_operation(&self.params, "readRange", payload, None)
                     .await
@@ -67,7 +67,7 @@ impl ReadOperations for SandboxReadOperations {
             let value = run_sandbox_operation(
                 &self.params,
                 "stat",
-                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                sandbox_read_path_payload(absolute_path, self.external_file.as_ref()),
                 None,
             )
             .await
@@ -81,7 +81,7 @@ impl ReadOperations for SandboxReadOperations {
             run_sandbox_operation(
                 &self.params,
                 "access",
-                sandbox_read_path_payload(absolute_path, self.external_skill.as_ref()),
+                sandbox_read_path_payload(absolute_path, self.external_file.as_ref()),
                 None,
             )
             .await

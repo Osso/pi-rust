@@ -396,6 +396,13 @@ fn merge_output_details(
     JsValue::Object(merged)
 }
 
+const FULL_OUTPUT_PREFIXES: [&str; 3] = ["pi-tool-", "pi-bash-", "pi-pyrun-"];
+
+/// Whether a file in the temporary directory holds the full output of a tool call.
+pub fn is_full_output_name(name: &str) -> bool {
+    FULL_OUTPUT_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) && name.ends_with(".log")
+}
+
 fn create_full_output_path() -> Result<JsString, ToolError> {
     let mut bytes = [0_u8; 8];
     getrandom::fill(&mut bytes).map_err(|error| ToolError::new(error.to_string()))?;

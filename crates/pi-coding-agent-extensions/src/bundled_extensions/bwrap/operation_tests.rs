@@ -200,7 +200,7 @@ async fn registered_user_skill_is_readable_under_another_path_of_its_file() {
     .unwrap();
     let commands = [user_skill_command(&path("registered.md"))];
 
-    let skill = find_external_user_skill(&commands, &path("second.md"), &path("home"))
+    let skill = find_readable_external_file(&commands, &path("second.md"), &path("home"))
         .unwrap()
         .expect("the skill is registered under its other path");
     let mut payload = sandbox_read_path_payload(&path("second.md"), Some(&skill));
@@ -231,7 +231,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let workspace = JsString::from(workspace.to_str().unwrap());
     let commands = vec![user_skill_command(&requested_skill_path)];
 
-    let skill = find_external_user_skill(&commands, &requested_skill_path, &workspace)
+    let skill = find_readable_external_file(&commands, &requested_skill_path, &workspace)
         .unwrap()
         .unwrap();
     let worker_payload = sandbox_read_path_payload(&requested_skill_path, Some(&skill));
@@ -246,7 +246,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let invocation = build_sandbox_worker_invocation(&params, "readText", &worker_payload).unwrap();
     let wire = invocation.argv.last().unwrap();
     let expected_wire = format!(
-        "{{\"path\":\"{}\",\"workspace\":\"{}\",\"readOnlySkill\":\"{}\"}}",
+        "{{\"path\":\"{}\",\"workspace\":\"{}\",\"readOnlyFile\":\"{}\"}}",
         real_skill_path.to_str().unwrap(),
         workspace.to_utf8().unwrap(),
         real_skill_path.to_str().unwrap(),
@@ -255,7 +255,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let payload = js_json::parse_lossless(wire).unwrap();
     let real_skill_path = JsString::from(real_skill_path.to_str().unwrap());
     assert_eq!(payload["path"].as_string(), Some(&real_skill_path));
-    assert_eq!(payload["readOnlySkill"].as_string(), Some(&real_skill_path));
+    assert_eq!(payload["readOnlyFile"].as_string(), Some(&real_skill_path));
     assert_eq!(payload["workspace"].as_string(), Some(&workspace));
     assert!(invocation.argv.windows(3).any(|arguments| {
         arguments[0] == "--ro-bind" && arguments[1] == real_skill_path && arguments[2] == real_skill_path
@@ -270,7 +270,7 @@ async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
 
     let requested_sibling_path = JsString::from(user_skill_dir.join("notes.md").to_str().unwrap());
     assert!(
-        find_external_user_skill(&commands, &requested_sibling_path, &workspace)
+        find_readable_external_file(&commands, &requested_sibling_path, &workspace)
             .unwrap()
             .is_none()
     );

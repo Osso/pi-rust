@@ -52,17 +52,17 @@ fn create_sandboxed_read_tool_definition(
     params: SandboxParams,
     tool_params: &Value,
 ) -> Result<ToolDefinition, HandlerError> {
-    let external_skill = if let Some(path) = tool_params.get("path").and_then(Value::as_string) {
+    let external_file = if let Some(path) = tool_params.get("path").and_then(Value::as_string) {
         let requested_path = resolve_to_cwd(path, cwd).map_err(|error| HandlerError::new(error.message().clone()))?;
         let commands = extension_api.get_commands()?;
-        find_external_user_skill(&commands, &requested_path, cwd)?
+        find_readable_external_file(&commands, &requested_path, cwd)?
     } else {
         None
     };
     Ok(create_read_tool_definition(
         cwd,
         ReadToolOptions {
-            operations: Some(Arc::new(SandboxReadOperations { params, external_skill })),
+            operations: Some(Arc::new(SandboxReadOperations { params, external_file })),
             ..Default::default()
         },
     ))
@@ -91,7 +91,7 @@ fn create_edit_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefi
         Arc::new(SandboxEditOperations {
             read: SandboxReadOperations {
                 params: params.clone(),
-                external_skill: None,
+                external_file: None,
             },
             write: SandboxWriteOperations { params: params.clone() },
         }) as _

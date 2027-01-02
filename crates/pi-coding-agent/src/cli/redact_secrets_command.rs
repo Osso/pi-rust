@@ -13,10 +13,10 @@ use pi_js_compat::js_json::encode_node_utf8;
 
 use super::sessions_command::{SessionsCommandDependencies, SessionsCommandOutcome};
 use crate::core::session_history::{is_search_copy_path, lock_and_remove_search_copy};
+use crate::core::tools::tool_definition_wrapper::is_full_output_name;
 use crate::utils::secret_filter::{SecretFilter, SecretStreamFilter, read_values_file};
 
 const ZSTD_MAGIC: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd];
-const TEMP_LOG_PREFIXES: [&str; 3] = ["pi-tool-", "pi-bash-", "pi-pyrun-"];
 const READ_CHUNK_BYTES: usize = 1024 * 1024;
 /// A job reads its launch file directly after its start.
 const LAUNCH_READ_TIME: Duration = Duration::from_secs(60);
@@ -168,8 +168,7 @@ fn list_temp_logs(report: &mut Report) -> Vec<PathBuf> {
     let directory = PathBuf::from(encode_node_utf8(&pi_js_compat::node_os::tmpdir()));
     let mut files = Vec::new();
     list_files_matching(&directory, &mut files, report, |path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        TEMP_LOG_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) && name.ends_with(".log")
+        is_full_output_name(&path.file_name().unwrap_or_default().to_string_lossy())
     });
     files
 }

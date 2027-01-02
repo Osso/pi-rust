@@ -34,6 +34,7 @@ use crate::core::tools::grep::{GrepToolOptions, create_grep_tool_definition};
 use crate::core::tools::ls::{LsToolOptions, create_ls_tool_definition};
 use crate::core::tools::path_utils::resolve_to_cwd;
 use crate::core::tools::read::{ReadOperations, ReadRange, ReadToolOptions, create_read_tool_definition};
+use crate::core::tools::tool_definition_wrapper::is_full_output_name;
 use crate::core::tools::write::{WriteOperations, WriteToolOptions, create_write_tool_definition};
 use crate::internal_runner::BWRAP_FS_WORKER_MODE;
 use crate::modes::interactive::theme::ThemeColor;
@@ -112,35 +113,50 @@ struct SandboxParams {
 }
 
 #[derive(Clone)]
-struct ExternalUserSkill {
+struct ExternalFile {
     path: JsString,
     real_path: JsString,
 }
 
-/// A skill can have several paths, for example bind mounts of one folder; instructions may name any of them.
-fn find_external_user_skill(
+/// The file outside the workspace that `read` may open: a registered user skill, or a file to which Pi
+/// saved the full output of a tool call. A skill can have several paths, for example bind mounts of one
+/// folder; instructions may name any of them.
+fn find_readable_external_file(
     commands: &[SlashCommandInfo],
     requested_path: &JsString,
     cwd: &JsString,
-) -> Result<Option<ExternalUserSkill>, HandlerError> {
+) -> Result<Option<ExternalFile>, HandlerError> {
     let is_registered = commands.iter().any(|command| {
         command.source == SlashCommandSource::Skill
             && command.source_info.scope == SourceScope::User
             && is_same_existing_file(&command.source_info.path, requested_path)
     });
-    if !is_registered {
+    if !is_registered && !is_full_output_file(requested_path) {
         return Ok(None);
     }
-    let Some(real_path) = find_external_skill_real_path(requested_path, cwd)? else {
+    let Some(real_path) = find_external_real_path(requested_path, cwd)? else {
         return Ok(None);
     };
-    Ok(Some(ExternalUserSkill {
+    Ok(Some(ExternalFile {
         path: requested_path.clone(),
         real_path,
     }))
 }
 
-fn find_external_skill_real_path(requested_path: &JsString, cwd: &JsString) -> Result<Option<JsString>, HandlerError> {
+/// The random name protects the files of other sessions. A sandboxed command has its own `/tmp`, so it
+/// cannot make such a file.
+fn is_full_output_file(path: &JsString) -> bool {
+    let path = encode_node_utf8(path);
+    let path = Path::new(&path);
+    let directory = encode_node_utf8(&pi_js_compat::node_os::tmpdir());
+    path.parent() == Some(Path::new(&directory))
+        && path
+            .file_name()
+            .is_some_and(|name| is_full_output_name(&name.to_string_lossy()))
+        && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
+fn find_external_real_path(requested_path: &JsString, cwd: &JsString) -> Result<Option<JsString>, HandlerError> {
     let requested_native_path = encode_node_utf8(requested_path);
     let requested_native_path = Path::new(&requested_native_path);
     if !requested_native_path.exists() {
@@ -157,17 +173,17 @@ fn find_external_skill_real_path(requested_path: &JsString, cwd: &JsString) -> R
     Ok(Some(real_path))
 }
 
-fn path_for_registered_skill(path: &JsString, skill: Option<&ExternalUserSkill>) -> JsString {
+fn path_for_external_file(path: &JsString, skill: Option<&ExternalFile>) -> JsString {
     match skill {
         Some(skill) if skill.path == *path => skill.real_path.clone(),
         _ => path.clone(),
     }
 }
 
-fn sandbox_read_path_payload(path: &JsString, skill: Option<&ExternalUserSkill>) -> Map {
-    let mut payload = path_payload(&path_for_registered_skill(path, skill));
+fn sandbox_read_path_payload(path: &JsString, skill: Option<&ExternalFile>) -> Map {
+    let mut payload = path_payload(&path_for_external_file(path, skill));
     if let Some(skill) = skill {
-        payload.insert("readOnlySkill".into(), Value::String(skill.real_path.clone()));
+        payload.insert("readOnlyFile".into(), Value::String(skill.real_path.clone()));
     }
     payload
 }
@@ -326,7 +342,7 @@ fn register_before_agent_start_handler(pi: &ExtensionApi) -> Result<(), String> 
 
 fn sandbox_prompt_line(cwd: &JsString, profile: BwrapSandboxProfile) -> JsString {
     js_format!(
-        "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; read can open registered user skill files read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
+        "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; file tools cannot use /tmp, and commands get an empty /tmp for each call; read can open registered user skill files and the \"Full output\" files of tool results read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
         cwd,
         profile.label()
     )

@@ -35,11 +35,11 @@ fn is_inside_workspace(candidate: &Path, workspace: &Path) -> bool {
         .any(|component| matches!(component, std::path::Component::ParentDir))
 }
 
-fn is_designated_skill_file(path: &Path, read_only_skill: Option<&JsString>) -> bool {
-    let Some(read_only_skill) = read_only_skill else {
+fn is_designated_file(path: &Path, read_only_file: Option<&JsString>) -> bool {
+    let Some(read_only_file) = read_only_file else {
         return false;
     };
-    let skill_path = encode_node_utf8(read_only_skill);
+    let skill_path = encode_node_utf8(read_only_file);
     Path::new(&skill_path) == path
 }
 
@@ -128,11 +128,11 @@ fn resolve_workspace_path(
     value: Option<&JsString>,
     workspace: &Path,
     allow_missing: bool,
-    read_only_skill: Option<&JsString>,
+    read_only_file: Option<&JsString>,
 ) -> Result<PathBuf, String> {
     let resolved = resolve_node_path(value, workspace)?;
     let display = value.map(encode_node_utf8).unwrap_or_default();
-    if is_designated_skill_file(&resolved, read_only_skill) {
+    if is_designated_file(&resolved, read_only_file) {
         let metadata = std::fs::symlink_metadata(&resolved).map_err(fs_error("lstat", &resolved))?;
         if metadata.is_file() {
             return Ok(resolved);
@@ -262,16 +262,16 @@ pub async fn run_operation_json(operation: &str, payload: &Value) -> Result<Valu
 
 async fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, CallbackError> {
     let path_value = payload.get("path").and_then(Value::as_string);
-    let read_only_skill = payload.get("readOnlySkill").and_then(Value::as_string);
-    let resolve = |allow_missing| resolve_workspace_path(path_value, workspace, allow_missing, read_only_skill);
+    let read_only_file = payload.get("readOnlyFile").and_then(Value::as_string);
+    let resolve = |allow_missing| resolve_workspace_path(path_value, workspace, allow_missing, read_only_file);
     match operation {
         "access" => {
             resolve(false)?;
             Ok(json!({"ok": true}))
         }
-        "readFile" => read_worker_file(path_value, workspace, read_only_skill),
-        "readRange" => read_worker_range(path_value, workspace, read_only_skill, payload),
-        "writeFile" => write_worker_file(path_value, workspace, read_only_skill, payload),
+        "readFile" => read_worker_file(path_value, workspace, read_only_file),
+        "readRange" => read_worker_range(path_value, workspace, read_only_file, payload),
+        "writeFile" => write_worker_file(path_value, workspace, read_only_file, payload),
         "mkdir" => {
             let path = resolve(true)?;
             std::fs::create_dir_all(&path).map_err(fs_error("mkdir", &path))?;
@@ -283,7 +283,7 @@ async fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path
             Ok(json!({"isDirectory": metadata.is_dir(), "size": metadata.len()}))
         }
         "grep" | "ls" | "find" => run_local_tool(operation, payload, workspace).await,
-        "readText" => read_worker_text(path_value, workspace, read_only_skill),
+        "readText" => read_worker_text(path_value, workspace, read_only_file),
         other => Err(format!("unknown op: {other}").into()),
     }
 }
@@ -291,9 +291,9 @@ async fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path
 fn read_worker_file(
     path_value: Option<&JsString>,
     workspace: &Path,
-    read_only_skill: Option<&JsString>,
+    read_only_file: Option<&JsString>,
 ) -> Result<Value, CallbackError> {
-    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_file)?;
     reject_named_pipe(&path)?;
     let content = std::fs::read(&path).map_err(promises_read_error(&path))?;
     Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
@@ -302,10 +302,10 @@ fn read_worker_file(
 fn read_worker_range(
     path_value: Option<&JsString>,
     workspace: &Path,
-    read_only_skill: Option<&JsString>,
+    read_only_file: Option<&JsString>,
     payload: &Value,
 ) -> Result<Value, CallbackError> {
-    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_file)?;
     reject_named_pipe(&path)?;
     let start = payload_usize(payload, "start").unwrap_or(0);
     let end = payload_usize(payload, "end").unwrap_or(0);
@@ -316,10 +316,10 @@ fn read_worker_range(
 fn write_worker_file(
     path_value: Option<&JsString>,
     workspace: &Path,
-    read_only_skill: Option<&JsString>,
+    read_only_file: Option<&JsString>,
     payload: &Value,
 ) -> Result<Value, CallbackError> {
-    let path = resolve_workspace_path(path_value, workspace, true, read_only_skill)?;
+    let path = resolve_workspace_path(path_value, workspace, true, read_only_file)?;
     reject_named_pipe(&path)?;
     let content = payload_string(payload, "content").unwrap_or_default();
     std::fs::write(&path, encode_node_utf8(&content)).map_err(fs_error("open", &path))?;
@@ -329,9 +329,9 @@ fn write_worker_file(
 fn read_worker_text(
     path_value: Option<&JsString>,
     workspace: &Path,
-    read_only_skill: Option<&JsString>,
+    read_only_file: Option<&JsString>,
 ) -> Result<Value, CallbackError> {
-    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_file)?;
     reject_named_pipe(&path)?;
     // readFile(filePath, "utf8")
     let bytes = std::fs::read(&path).map_err(promises_read_error(&path))?;

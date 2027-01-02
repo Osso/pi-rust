@@ -143,6 +143,40 @@ fn sandboxed_searches_expand_tool_paths_before_checking_the_root() {
     assert!(error && text.starts_with("sandbox path escapes workspace:"), "{text}");
 }
 
+/// The notice of a cut result names a file in the temporary directory of the host, which is outside the
+/// sandbox.
+#[test]
+fn sandboxed_read_opens_the_full_output_file_of_a_cut_result() {
+    let fixture = fixture();
+    let mut sandboxed = RpcSession::start(&fixture, "workspace-write");
+    let (text, error) = sandboxed.call("bash", json!({"command": "seq -f 'row %.0f' 1 5000"}));
+    assert!(!error && !text.contains("row 7\n"), "{text}");
+    let log = text.split("Full output: ").nth(1).expect("the notice names the file");
+    let log = log.split(']').next().unwrap();
+    assert_eq!(
+        sandboxed
+            .call("read", json!({"path": log, "offset": 7, "limit": 1}))
+            .0
+            .lines()
+            .next(),
+        Some("row 7")
+    );
+
+    let (text, error) = sandboxed.call("write", json!({"path": log, "content": "x"}));
+    assert!(error && text.starts_with("sandbox path escapes workspace:"), "{text}");
+    let other = tempfile::Builder::new()
+        .prefix("other-")
+        .suffix(".log")
+        .tempfile()
+        .unwrap();
+    let other = other.path().to_str().unwrap();
+    assert_eq!(
+        sandboxed.call("read", json!({"path": other})),
+        (format!("sandbox path escapes workspace: {other}"), true)
+    );
+    std::fs::remove_file(log).unwrap();
+}
+
 /// F2/F3: sandboxed find applies ignore files, lists dotfiles, directories and unignored
 /// `node_modules`, and skips an unreadable directory, exactly like local find.
 #[test]

@@ -15,13 +15,13 @@ pub(super) fn build_sandbox_worker_invocation(
 ) -> Result<crate::bundled_extensions::bwrap::backend::BwrapInvocation, JsString> {
     let mut worker_payload = Map::new();
     for (key, value) in payload {
-        if key != "readOnlySkill" {
+        if key != "readOnlyFile" {
             worker_payload.insert(key.clone(), value.clone());
         }
     }
     worker_payload.insert("workspace".into(), Value::String(params.cwd.clone()));
-    if let Some(read_only_skill) = payload.get("readOnlySkill") {
-        worker_payload.insert("readOnlySkill".into(), read_only_skill.clone());
+    if let Some(read_only_file) = payload.get("readOnlyFile") {
+        worker_payload.insert("readOnlyFile".into(), read_only_file.clone());
     }
     let worker = worker_path()?;
     let command = vec![
@@ -31,8 +31,8 @@ pub(super) fn build_sandbox_worker_invocation(
         js_json::stringify_lossless(&Value::Object(worker_payload)).into(),
     ];
     let mut extra_read_only_paths = vec![node_dirname(&worker)];
-    if let Some(read_only_skill) = payload.get("readOnlySkill").and_then(Value::as_string) {
-        extra_read_only_paths.push(read_only_skill.clone());
+    if let Some(read_only_file) = payload.get("readOnlyFile").and_then(Value::as_string) {
+        extra_read_only_paths.push(read_only_file.clone());
     }
     build_bwrap_invocation(&BwrapInvocationOptions {
         bwrap_command: params.bwrap_command.clone(),
