@@ -123,11 +123,12 @@ impl<T: Default> SearchScan<'_, T> {
         parent: &Option<JsString>,
     ) -> Result<T, SessionManagerError> {
         #[cfg(unix)]
-        if reader.directory.is_none() && reader.file.metadata().map_err(error)?.len() >= search_copy::MIN_BYTES {
+        if reader.directory.is_none() && reader.snapshot_end >= search_copy::MIN_BYTES {
             use search_copy::ScanError;
             let path = encode_node_utf8(path);
+            let end = reader.snapshot_end;
             let result = search_copy::search(std::path::Path::new(&path), &mut reader.file, |copy, file| {
-                self.read_copy(copy, file, parent.clone())
+                self.read_copy(copy, file, end, parent.clone())
             });
             match result {
                 Ok(entries) => return Ok(entries),
@@ -176,41 +177,135 @@ impl<T: Default> SearchScan<'_, T> {
         &self,
         mut copy: search_copy::CopyScan<'_>,
         file: &mut File,
+        end: u64,
         mut parent: Option<JsString>,
     ) -> Result<T, search_copy::ScanError<SessionManagerError>> {
-        use search_copy::ScanError;
         let mut entries = self.read_branch();
-        let mut at_root = false;
-        if copy.tail.len > 0 {
-            let tail = read_line_range(file, copy.tail).map_err(|cause| ScanError::Transcript(error(cause)))?;
-            if let Some(link) = advance_chain(&tail, &mut parent, self.keep) {
-                at_root = parent.is_none();
-                if link.accepted {
-                    self.visit_line(&mut entries, link, copy.tail, &tail);
-                }
-            }
+        let uncovered = copy.covered..end;
+        if !uncovered.is_empty() && self.read_uncovered(file, uncovered, &mut entries, &mut parent)? {
+            return Ok(entries);
         }
         while let Some((range, reduced)) = copy.frames.next_line()? {
-            // Still check older frames for damage after reaching the root.
-            if at_root {
+            if range.start >= end {
                 continue;
             }
-            let Some(link) = advance_chain(reduced, &mut parent, self.keep) else {
-                continue;
-            };
-            at_root = parent.is_none();
-            if !link.accepted {
-                continue;
-            }
-            if (self.may_match)(reduced) {
-                let line = read_line_range(file, range).map_err(|cause| ScanError::Transcript(error(cause)))?;
-                self.visit_line(&mut entries, link, range, &line);
-            } else {
-                self.visit_skipped(&mut entries, link, range);
+            if self.visit_projected_line(file, range, reduced, end, &mut entries, &mut parent)? {
+                break;
             }
         }
         Ok(entries)
     }
+
+    #[cfg(unix)]
+    fn read_uncovered(
+        &self,
+        file: &mut File,
+        range: std::ops::Range<u64>,
+        entries: &mut T,
+        parent: &mut Option<JsString>,
+    ) -> Result<bool, search_copy::ScanError<SessionManagerError>> {
+        let mut lines = ReverseLines::between(range.start, range.end, READ_BUFFER_SIZE);
+        while let Some((start, line)) = lines.read_line(file).map_err(transcript_read_error)? {
+            if self.visit_original_line(entries, parent, FileRange { start, len: line.len() }, &line) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[cfg(unix)]
+    fn visit_original_line(
+        &self,
+        entries: &mut T,
+        parent: &mut Option<JsString>,
+        range: FileRange,
+        line: &[u8],
+    ) -> bool {
+        let Some(link) = advance_chain(line, parent, self.keep) else {
+            return false;
+        };
+        if link.accepted {
+            self.visit_line(entries, link, range, line);
+        }
+        parent.is_none()
+    }
+
+    #[cfg(unix)]
+    fn visit_projected_line(
+        &self,
+        file: &mut File,
+        mut range: FileRange,
+        reduced: &[u8],
+        end: u64,
+        entries: &mut T,
+        parent: &mut Option<JsString>,
+    ) -> Result<bool, search_copy::ScanError<SessionManagerError>> {
+        if end - range.start < range.len as u64 {
+            // An append completed a record that was cut at the captured EOF.
+            range.len = (end - range.start) as usize;
+            let line = read_line_range(file, range).map_err(transcript_read_error)?;
+            return Ok(self.visit_original_line(entries, parent, range, &line));
+        }
+        let Some(link) = advance_chain(reduced, parent, self.keep) else {
+            return Ok(false);
+        };
+        if link.accepted {
+            if (self.may_match)(reduced) {
+                let line = read_line_range(file, range).map_err(transcript_read_error)?;
+                self.visit_line(entries, link, range, &line);
+            } else {
+                self.visit_skipped(entries, link, range);
+            }
+        }
+        Ok(parent.is_none())
+    }
+}
+
+#[cfg(unix)]
+fn transcript_read_error(cause: std::io::Error) -> search_copy::ScanError<SessionManagerError> {
+    search_copy::ScanError::Transcript(error(cause))
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn search_copy_keeps_captured_eof_after_another_search_copies_a_completed_line() {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let padding = "p".repeat(search_copy::MIN_BYTES as usize);
+    writeln!(
+        file,
+        r#"{{"type":"custom","id":"padding","customType":"fixture","data":"{padding}"}}"#
+    )
+    .unwrap();
+    writeln!(
+        file,
+        r#"{{"type":"message","id":"before","parentId":null,"message":"before"}}"#
+    )
+    .unwrap();
+    write!(
+        file,
+        r#"{{"type":"message","id":"after","parentId":"before","message":"after""#
+    )
+    .unwrap();
+    let path = JsString::from(file.path().to_str().unwrap());
+    let mut opened_early = ReverseEntries::open(&path).unwrap();
+    writeln!(file, "}}").unwrap();
+    let scan = SearchScan {
+        branch: &[],
+        keep: &EntryFilter::All,
+        may_match: &|_| true,
+        visit: &|ids: &mut Vec<JsString>, _, entry| {
+            if let ScannedEntry::Decoded(entry) = entry {
+                ids.push(entry.id().unwrap().clone());
+            }
+        },
+    };
+    let mut opened_later = ReverseEntries::open(&path).unwrap();
+    assert_eq!(
+        scan.read_file(&path, &mut opened_later, &None).unwrap(),
+        ["after", "before"]
+    );
+    assert_eq!(scan.read_file(&path, &mut opened_early, &None).unwrap(), ["before"]);
 }
 
 impl<'a> HistoryPageReader<'a> {

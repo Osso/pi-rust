@@ -157,7 +157,8 @@ fn search_copy_finds_complete_and_unterminated_appends() {
     let file = search_fixture(true);
     assert_eq!(matching_ids(file.path(), "needle"), ["first", "summary", "last"]);
     let copy = sidecar(file.path());
-    let original_size = fs::metadata(&copy).unwrap().len();
+    let saved = fs::read(&copy).unwrap();
+    let copy_time = fs::metadata(&copy).unwrap().modified().unwrap();
     let mut append = OpenOptions::new().append(true).open(file.path()).unwrap();
     append.write_all(&TAIL.as_bytes()[..TAIL.len() - 1]).unwrap();
     assert!(matching_ids(file.path(), "appended").is_empty());
@@ -168,7 +169,15 @@ fn search_copy_finds_complete_and_unterminated_appends() {
         matching_ids(file.path(), "needle"),
         ["first", "summary", "last", "tail"]
     );
-    assert!(fs::metadata(copy).unwrap().len() > original_size);
+    let small = search_fixture(false);
+    writeln!(OpenOptions::new().append(true).open(small.path()).unwrap(), "{TAIL}").unwrap();
+    let params = json!({"query":"needle", "limit":2, "context_entries":1});
+    assert_eq!(
+        search_with(&parent_source(&file), params.clone()),
+        search_with(&parent_source(&small), params)
+    );
+    assert_eq!(fs::read(&copy).unwrap(), saved);
+    assert_eq!(fs::metadata(copy).unwrap().modified().unwrap(), copy_time);
 }
 
 #[test]
@@ -202,6 +211,93 @@ fn search_copy_recovers_from_rewrites_truncation_replacement_and_damage() {
         .unwrap();
     assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
     assert_eq!(fs::metadata(copy).unwrap().len(), initial_len);
+}
+
+fn append_large_batch(path: &Path, id: &str, text: &str) -> u64 {
+    let mut file = BufWriter::new(OpenOptions::new().append(true).open(path).unwrap());
+    let start = file.get_ref().metadata().unwrap().len();
+    let padding = "x".repeat(5 * 1024 * 1024);
+    writeln!(
+        file,
+        r#"{{"type":"custom","id":"padding","parentId":"last","customType":"fixture","data":"{padding}"}}"#
+    )
+    .unwrap();
+    writeln!(
+        file,
+        r#"{{"type":"message","id":"{id}","parentId":"padding","message":{{"role":"user","content":"{text}"}}}}"#
+    )
+    .unwrap();
+    file.flush().unwrap();
+    file.get_ref().metadata().unwrap().len() - start
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_copy_appends_large_batches_without_rereading_the_prefix() {
+    let file = search_fixture(true);
+    let path = file.path();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+    let saved_size = fs::metadata(sidecar(path)).unwrap().len();
+    let added = append_large_batch(path, "new", "recent fixture");
+    let before = logical_reads();
+    assert_eq!(matching_ids(path, "recent fixture"), ["new"]);
+    let reads = logical_reads() - before;
+    assert!(
+        reads < added + 512 * 1024,
+        "update read {reads} bytes for {added} new bytes"
+    );
+    assert!(fs::metadata(sidecar(path)).unwrap().len() > saved_size);
+}
+
+#[test]
+fn search_copy_rejects_a_cached_batch_that_was_rolled_back_then_replaced() {
+    let file = search_fixture(true);
+    let path = file.path();
+    let original_end = file.as_file().metadata().unwrap().len();
+    let discarded = append_large_batch(path, "batch-a", "discarded text");
+    assert_eq!(matching_ids(path, "discarded text"), ["batch-a"]);
+    assert!(sidecar(path).exists());
+    file.as_file().set_len(original_end).unwrap();
+    assert_eq!(append_large_batch(path, "batch-b", "different text"), discarded);
+    let extra = TAIL.replace("\"last\"", "\"batch-b\"");
+    writeln!(OpenOptions::new().append(true).open(path).unwrap(), "{extra}").unwrap();
+    assert_eq!(matching_ids(path, "different text"), ["batch-b"]);
+    assert!(matching_ids(path, "discarded text").is_empty());
+}
+
+#[test]
+fn search_copy_reads_small_appends_without_an_exclusive_lock() {
+    let file = search_fixture(true);
+    let path = file.path();
+    assert_eq!(matching_ids(path, "needle"), ["first", "summary", "last"]);
+    file.as_file().lock_shared().unwrap();
+    writeln!(OpenOptions::new().append(true).open(path).unwrap(), "{TAIL}").unwrap();
+    let (results, received) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        scope.spawn(move || results.send(matching_ids(path, "appended")).unwrap());
+        let result = received.recv_timeout(std::time::Duration::from_secs(10));
+        file.as_file().unlock().unwrap();
+        result
+    });
+    assert_eq!(result.unwrap(), ["tail"]);
+}
+
+#[test]
+fn search_copy_ignores_damage_before_the_active_root() {
+    let file = search_fixture(true);
+    let path = file.path();
+    let root = TAIL.replace("\"last\"", "null");
+    writeln!(OpenOptions::new().append(true).open(path).unwrap(), "{root}").unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["tail"]);
+    let copy = sidecar(path);
+    OpenOptions::new()
+        .write(true)
+        .open(&copy)
+        .unwrap()
+        .write_all(b"broken frame")
+        .unwrap();
+    assert_eq!(matching_ids(path, "needle"), ["tail"]);
+    assert!(fs::read(copy).unwrap().starts_with(b"broken frame"));
 }
 
 #[test]

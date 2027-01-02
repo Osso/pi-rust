@@ -14,7 +14,7 @@ Search-only history reads the active branch and its compacted ancestors. It must
 - [x] Read archived history without restoring or modifying the archive. The reverse scan uses a read chunk and scratch space proportional to the largest record it reads. The shared startup scan also keeps one byte range per visited custom ancestor and a key per custom type, not a cache of payloads. It scans record bytes and can parse a full record to recover its chain fields. Temporary plaintext belongs to the scan: it can remain open between startup lookups and is cleaned up when the shared scan is released if it was not removed earlier.
 - [x] (2026-12-12) For history and current-version restore, assemble records that span chunks without copying all accumulated bytes at each refill. Preserve record bytes and their start offsets across chunk boundaries. If a refill reaches EOF inside the range captured at open, report the read error instead of joining fragments across the gap. A final record without a newline at open is not a read error.
 - [ ] On Unix, use a disposable compressed prefilter for history-tool searches of plain transcripts of at least 16 MiB. Keep original byte ranges and record order, preserve complete original lines when their searchable form is uncertain, and do not use the copy as the authority for content.
-- [ ] Add complete appended records without rereading the already covered transcript, except to check the copy's anchor and read search candidates. Keep a readable final record without a newline searchable without copying it. Rebuild after invalidation or damage. Concurrent processes and threads must not publish or read a partial frame. Log a failed copy operation once per search and read the transcript instead.
+- [ ] For a growing transcript, search the uncovered part directly up to the byte length captured at open. Add complete records to the copy once the uncovered part exceeds 4 MiB. Do not reread the covered transcript, except to check the anchor and read candidates. Keep a readable final record without a newline searchable without copying it. Rebuild when a search encounters invalid or damaged copy data. Concurrent processes and threads must not publish or read a partial frame. Log a failed copy operation once per search and read the transcript instead.
 - [ ] Give the copy the transcript's permissions. Remove it when Pi deletes, archives, moves, rewrites, or redacts the source transcript. Do not list the copy as a session, or alter archive search or restore.
 - [x] Preserve original Node open errors when the transcript disappears after manager creation.
 - [x] Preserve original decoder Error, code and errno when an archive becomes corrupt after manager creation.
@@ -52,5 +52,7 @@ Search-only history reads the active branch and its compacted ancestors. It must
 Current history tests pass; history has no scoped lint diagnostics. Storage-wide strict lint still reports inherited diagnostics outside this module.
 
 ## Out of scope
+
+Redaction through a hard-link alias does not remove the copy under the Pi-managed name. A changed stamp invalidates that copy on the next search at unchanged length; an append before that search can conceal the in-place change.
 
 Adversarial persisted shapes and OS/runtime faults follow the repository parity exclusions. Whole manager/control-store acceptance is separate.

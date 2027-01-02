@@ -13,6 +13,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 pub(super) const MIN_BYTES: u64 = 16 * 1024 * 1024;
+/// Do not write one small frame for every search of a growing transcript.
+const UPDATE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_REPAIRS: usize = 2;
 const FORMAT: &str = "pi-history-search/1";
 const TAIL_BYTES: usize = 8;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -113,6 +116,10 @@ struct Manifest {
 }
 
 impl Manifest {
+    fn needs_update(&self, meta: &Metadata) -> bool {
+        meta.len() > self.source.len && meta.len() - self.covered > UPDATE_BYTES
+    }
+
     fn read(file: &mut File) -> io::Result<Self> {
         let len = file.metadata()?.len();
         let tail = len
@@ -169,7 +176,7 @@ fn read_manifest(copy: &mut File) -> io::Result<Option<Manifest>> {
 
 /// On failure the partial copy has no committed manifest. Readers hold a shared lock and
 /// writers hold an exclusive lock until the new manifest has replaced the old one.
-fn update_copy(copy: &mut File, transcript: &mut File, meta: &Metadata, old: Option<Manifest>) -> io::Result<Manifest> {
+fn update_copy(copy: &mut File, transcript: &mut File, meta: &Metadata, old: Option<Manifest>) -> io::Result<()> {
     copy.set_permissions(meta.permissions())?;
     let (frames_end, covered) = old
         .as_ref()
@@ -190,13 +197,12 @@ fn update_copy(copy: &mut File, transcript: &mut File, meta: &Metadata, old: Opt
         last,
         frames_end: copy.stream_position()?,
     };
-    manifest.write(copy)?;
-    Ok(manifest)
+    manifest.write(copy)
 }
 
 pub(super) struct CopyScan<'a> {
     pub(super) frames: Frames<'a>,
-    pub(super) tail: FileRange,
+    pub(super) covered: u64,
 }
 
 pub(super) enum ScanError<E> {
@@ -210,19 +216,6 @@ impl<E> From<io::Error> for ScanError<E> {
     }
 }
 
-fn scan_with<T, E>(
-    copy: &mut File,
-    manifest: &Manifest,
-    transcript: &mut File,
-    scan: &impl Fn(CopyScan<'_>, &mut File) -> Result<T, ScanError<E>>,
-) -> Result<T, ScanError<E>> {
-    let covered = manifest.covered;
-    let len = usize::try_from(manifest.source.len - covered).map_err(|_| invalid("search tail is too large"))?;
-    let tail = FileRange { start: covered, len };
-    let frames = Frames::new(copy, manifest.frames_end, covered);
-    scan(CopyScan { frames, tail }, transcript)
-}
-
 /// Search a committed snapshot. Only an absent, outdated, or damaged copy needs the write lock.
 pub(super) fn search<T, E>(
     path: &Path,
@@ -231,19 +224,24 @@ pub(super) fn search<T, E>(
 ) -> Result<T, ScanError<E>> {
     let path = fs::canonicalize(path)?;
     let copy = copy_path(&path);
-    transcript.lock_shared()?;
-    let read = search_existing(&path, &copy, transcript, &scan);
-    transcript.unlock()?;
-    let rebuild = match read {
-        Ok(Some(value)) => return Ok(value),
-        Ok(None) => false,
-        Err(ScanError::Copy(cause)) if cause.raw_os_error().is_none() => true,
-        Err(cause) => return Err(cause),
-    };
-    transcript.lock()?;
-    let result = search_updated(&path, &copy, transcript, &scan, rebuild);
-    transcript.unlock()?;
-    result
+    for attempt in 0..=MAX_REPAIRS {
+        transcript.lock_shared()?;
+        let read = search_existing(&path, &copy, transcript, &scan);
+        transcript.unlock()?;
+        let rebuild = match read {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => false,
+            Err(ScanError::Copy(cause)) if cause.raw_os_error().is_none() && attempt < MAX_REPAIRS => true,
+            Err(cause) => return Err(cause),
+        };
+        if attempt < MAX_REPAIRS {
+            transcript.lock()?;
+            let updated = update_if_needed(&path, &copy, transcript, rebuild);
+            transcript.unlock()?;
+            updated?;
+        }
+    }
+    Err(invalid("search copy still needs an update").into())
 }
 
 fn search_existing<T, E>(
@@ -258,46 +256,38 @@ fn search_existing<T, E>(
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(cause) => return Err(cause.into()),
     };
-    let Some(saved) = read_manifest(&mut file)? else {
+    let saved = read_valid_manifest(&mut file, transcript, &meta)?;
+    let Some(saved) = saved.filter(|saved| !saved.needs_update(&meta)) else {
         return Ok(None);
     };
-    if saved.source != FileStamp::from(&meta) || !saved.matches(transcript, &meta)? {
-        return Ok(None);
-    }
-    scan_with(&mut file, &saved, transcript, scan).map(Some)
+    let covered = saved.covered;
+    let frames = Frames::new(&mut file, saved.frames_end, covered);
+    scan(CopyScan { frames, covered }, transcript).map(Some)
 }
 
-fn search_updated<T, E>(
-    path: &Path,
-    copy: &Path,
-    transcript: &mut File,
-    scan: &impl Fn(CopyScan<'_>, &mut File) -> Result<T, ScanError<E>>,
-    rebuild: bool,
-) -> Result<T, ScanError<E>> {
+fn update_if_needed(path: &Path, copy: &Path, transcript: &mut File, rebuild: bool) -> io::Result<()> {
     let meta = require_current(path, transcript)?;
     let mut file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .mode(meta.mode() & 0o777)
         .open(copy)?;
-    let old = if rebuild { None } else { read_manifest(&mut file)? };
-    let old = filter_manifest(old, transcript, &meta)?;
-    if let Some(saved) = old.as_ref().filter(|saved| saved.source == FileStamp::from(&meta)) {
-        return scan_with(&mut file, saved, transcript, scan);
+    let old = if rebuild {
+        None
+    } else {
+        read_valid_manifest(&mut file, transcript, &meta)?
+    };
+    if old.as_ref().is_none_or(|saved| saved.needs_update(&meta)) {
+        update_copy(&mut file, transcript, &meta, old)?;
     }
-    let saved = update_copy(&mut file, transcript, &meta, old)?;
-    match scan_with(&mut file, &saved, transcript, scan) {
-        // The old frames were still damaged. Rebuild from only the transcript.
-        Err(ScanError::Copy(cause)) if cause.raw_os_error().is_none() && !rebuild => {
-            let saved = update_copy(&mut file, transcript, &meta, None)?;
-            scan_with(&mut file, &saved, transcript, scan)
-        }
-        result => result,
-    }
+    Ok(())
 }
 
-fn filter_manifest(old: Option<Manifest>, transcript: &mut File, meta: &Metadata) -> io::Result<Option<Manifest>> {
-    let Some(old) = old else { return Ok(None) };
-    Ok(old.matches(transcript, meta)?.then_some(old))
+fn read_valid_manifest(file: &mut File, transcript: &mut File, meta: &Metadata) -> io::Result<Option<Manifest>> {
+    match read_manifest(file)? {
+        Some(saved) if saved.matches(transcript, meta)? => Ok(Some(saved)),
+        _ => Ok(None),
+    }
 }

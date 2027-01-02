@@ -9,6 +9,7 @@ type Line<'a> = (u64, Cow<'a, [u8]>);
 pub(super) struct ReverseLines {
     /// File offset of the current chunk. Other users may seek between refills.
     position: u64,
+    floor: u64,
     chunk: Vec<u8>,
     /// End of the unread prefix, or None after returning the first line.
     end: Option<usize>,
@@ -16,9 +17,15 @@ pub(super) struct ReverseLines {
 
 impl ReverseLines {
     pub(super) fn new(file_size: u64, chunk_size: usize) -> Self {
+        Self::between(0, file_size, chunk_size)
+    }
+
+    /// Start at `end` and read no bytes before `floor`, the start of a line.
+    pub(super) fn between(floor: u64, end: u64, chunk_size: usize) -> Self {
         Self {
-            position: file_size,
-            chunk: vec![0; file_size.min(chunk_size as u64) as usize],
+            position: end,
+            floor,
+            chunk: vec![0; (end - floor).min(chunk_size as u64) as usize],
             end: Some(0),
         }
     }
@@ -28,7 +35,7 @@ impl ReverseLines {
         let mut reversed = Vec::new();
         while let Some(end) = self.end {
             let newline = memchr::memrchr(b'\n', &self.chunk[..end]);
-            if newline.is_some() || self.position == 0 {
+            if newline.is_some() || self.position == self.floor {
                 self.end = newline;
                 let start = newline.map_or(0, |index| index + 1);
                 let offset = self.position + start as u64;
@@ -44,7 +51,7 @@ impl ReverseLines {
     }
 
     fn refill(&mut self, file: &mut File) -> io::Result<()> {
-        let size = self.position.min(self.chunk.len() as u64) as usize;
+        let size = (self.position - self.floor).min(self.chunk.len() as u64) as usize;
         self.position -= size as u64;
         file.seek(SeekFrom::Start(self.position))?;
         file.read_exact(&mut self.chunk[..size])?;
@@ -76,6 +83,19 @@ fn reverse_scan_rejects_a_gap_in_a_split_line_after_truncation() {
     file.set_len(2).unwrap();
     let error = reader.read_line(&mut file).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+}
+
+#[test]
+fn reverse_subrange_stops_at_its_first_line() {
+    use std::io::Write;
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"old\nnew\npartial suffix").unwrap();
+    let mut reader = ReverseLines::between(4, 15, 2);
+    let (start, partial) = reader.read_line(&mut file).unwrap().unwrap();
+    assert_eq!((start, partial.as_ref()), (8, b"partial".as_slice()));
+    let (start, new) = reader.read_line(&mut file).unwrap().unwrap();
+    assert_eq!((start, new.as_ref()), (4, b"new".as_slice()));
+    assert!(reader.read_line(&mut file).unwrap().is_none());
 }
 
 #[test]

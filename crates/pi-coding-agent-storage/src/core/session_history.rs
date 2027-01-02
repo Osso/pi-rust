@@ -35,6 +35,8 @@ struct FileRange {
 struct ReverseEntries {
     file: File,
     lines: ReverseLines,
+    #[cfg(unix)]
+    snapshot_end: u64,
     directory: Option<tempfile::TempDir>,
 }
 impl ReverseEntries {
@@ -61,8 +63,15 @@ impl ReverseEntries {
         } else {
             (open_history_file(&source)?, None)
         };
-        let lines = ReverseLines::new(file.metadata().map_err(error)?.len(), READ_BUFFER_SIZE);
-        Ok(Self { file, lines, directory })
+        let end = file.metadata().map_err(error)?.len();
+        let lines = ReverseLines::new(end, READ_BUFFER_SIZE);
+        Ok(Self {
+            file,
+            lines,
+            #[cfg(unix)]
+            snapshot_end: end,
+            directory,
+        })
     }
 
     /// Refills seek independently, so page reads do not move the reverse scan's cursor.
