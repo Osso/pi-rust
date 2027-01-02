@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use pi_coding_agent::utils::windows_self_update::{
     cleanup_windows_self_update_quarantine, get_quarantine_root, loaded_shared_objects_in_package_dir,
-    process_shared_objects, quarantine_windows_native_dependencies,
+    quarantine_windows_native_dependencies,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -136,14 +136,6 @@ fn cleanup_removes_the_quarantine_root() {
 
     cleanup_windows_self_update_quarantine(&package);
     assert!(!node_modules.join(".pi-native-quarantine").exists());
-}
-
-#[test]
-fn process_shared_objects_are_absolute_paths() {
-    let shared = process_shared_objects();
-    #[cfg(target_os = "linux")]
-    assert!(!shared.is_empty(), "the process maps shared objects");
-    assert!(shared.iter().all(|path| path.starts_with('/')));
 }
 
 #[test]

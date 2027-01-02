@@ -46,29 +46,6 @@ pub fn loaded_shared_objects_in_package_dir(package_dir: &Path, shared_objects: 
     loaded
 }
 
-/// Default shared-object source: `/proc/self/maps` on Linux, nothing elsewhere.
-pub fn process_shared_objects() -> Vec<String> {
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else {
-            return Vec::new();
-        };
-        let mut paths: Vec<String> = maps
-            .lines()
-            .filter_map(|line| line.split_whitespace().nth(5))
-            .filter(|path| path.starts_with('/'))
-            .map(str::to_owned)
-            .collect();
-        paths.sort();
-        paths.dedup();
-        paths
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        Vec::new()
-    }
-}
-
 /// `cleanupWindowsSelfUpdateQuarantine`: best-effort removal of a previous quarantine.
 pub fn cleanup_windows_self_update_quarantine(package_dir: &Path) {
     let Some(root) = get_quarantine_root(package_dir) else {
