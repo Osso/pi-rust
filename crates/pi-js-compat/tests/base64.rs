@@ -1,6 +1,6 @@
 //! Base64 parity for `atob`/`btoa` and Node `Buffer`.
 
-use pi_js_compat::base64::{atob, btoa, buffer_decoded_len, buffer_from_base64, buffer_to_base64};
+use pi_js_compat::base64::{atob, btoa, buffer_from_base64, buffer_to_base64};
 
 #[test]
 fn atob_matches_web_api_leniency_and_errors() {
@@ -66,21 +66,4 @@ fn image_gap_base64_high_bits_alphabet_boundaries_and_multiple_groups() {
     let encoded = buffer_to_base64(&many);
     assert_eq!(encoded, "/".repeat(80));
     assert_eq!(encoded.len(), 80);
-}
-
-#[test]
-fn buffer_decoded_len_counts_standard_symbols_before_padding() {
-    for (value, expected) in [
-        ("AAAA", 3),
-        ("AAA=", 2),
-        ("AA==", 1),
-        ("A", 0),
-        ("AAAAA", 3),
-        ("AA==AAAA", 1),
-        ("", 0),
-        ("A A A A", 3),
-        ("!!!!", 0),
-    ] {
-        assert_eq!(buffer_decoded_len(value), expected, "{value:?}");
-    }
 }

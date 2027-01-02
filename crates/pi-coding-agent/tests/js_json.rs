@@ -1,6 +1,4 @@
-use pi_js_compat::js_json::{
-    object_entries, parse, parse_lossless, stringify, stringify_lossless_pretty, stringify_pretty,
-};
+use pi_js_compat::js_json::{object_entries, parse, parse_lossless, stringify, stringify_lossless_pretty};
 use serde_json::json;
 
 fn parse_error(text: &str) -> String {
@@ -120,15 +118,6 @@ fn stringify_orders_array_index_keys_first_like_javascript_objects() {
 fn numbers_round_trip_as_javascript_doubles() {
     let value = parse("[1e5, -0, 0.1, 1E+2, 1e-7, 123456789012345678901234, 1.0]").unwrap();
     assert_eq!(stringify(&value), "[100000,0,0.1,100,1e-7,1.2345678901234569e+23,1]");
-}
-
-#[test]
-fn pretty_output_matches_json_stringify_with_two_space_indent() {
-    let value = json!({"a": [], "b": {}, "c": [1, {"d": "\u{1}\u{1f}\u{7f}é"}], "e": 1e21, "f": 1.5e-7});
-    assert_eq!(
-        stringify_pretty(&value),
-        "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": \"\\u0001\\u001f\u{7f}é\"\n    }\n  ],\n  \"e\": 1e+21,\n  \"f\": 1.5e-7\n}"
-    );
 }
 
 #[test]

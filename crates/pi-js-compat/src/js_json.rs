@@ -420,11 +420,6 @@ pub fn stringify(value: &Value) -> String {
     write_json(WriteStep::Value(&JsValue::from(value), 0), None)
 }
 
-/// `JSON.stringify(value, null, 2)`.
-pub fn stringify_pretty(value: &Value) -> String {
-    write_json(WriteStep::Value(&JsValue::from(value), 0), Some(2))
-}
-
 /// `JSON.stringify(value)` retaining lone surrogate escapes.
 pub fn stringify_lossless(value: &JsValue) -> String {
     write_json(WriteStep::Value(value, 0), None)

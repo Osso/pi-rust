@@ -116,26 +116,6 @@ pub fn buffer_to_base64(bytes: &[u8]) -> String {
     output
 }
 
-/// Decoded byte length of a Base64 payload, counting only valid standard
-/// alphabet symbols and stopping at the first `=`.
-pub fn buffer_decoded_len(value: &str) -> usize {
-    let mut count = 0;
-    for byte in value.bytes() {
-        if byte == b'=' {
-            break;
-        }
-        if symbol_value(byte).is_ok() {
-            count += 1;
-        }
-    }
-    count / 4 * 3
-        + match count % 4 {
-            2 => 1,
-            3 => 2,
-            _ => 0,
-        }
-}
-
 fn symbol_value(byte: u8) -> Result<u8, Base64Error> {
     match byte {
         b'A'..=b'Z' => Ok(byte - b'A'),
