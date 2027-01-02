@@ -53,13 +53,6 @@ pub struct AnsiCode {
     pub length: usize,
 }
 
-/// Terminal-cell range occupied by a grapheme.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GraphemeCellRange {
-    pub start: usize,
-    pub end: usize,
-}
-
 /// Visible text extracted from a column range, plus its width.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SliceWithWidth {
